@@ -52,8 +52,8 @@ func meetingKey(channelID string) string {
 // rotated TokenEncryptionKey -- surfaces as an error the caller treats as an
 // orphan. It is NOT a key-rotation recovery path: rotating the key makes live
 // records undecodable, not plaintext-readable.
-func decodeActiveMeeting(encKey, raw []byte) (*ActiveMeeting, error) {
-	if plain, dErr := crypto.Decrypt(encKey, raw); dErr == nil {
+func decodeActiveMeeting(encKey []byte, key string, raw []byte) (*ActiveMeeting, error) {
+	if plain, dErr := crypto.Decrypt(encKey, raw, []byte(key)); dErr == nil {
 		raw = plain
 	}
 	var am ActiveMeeting
@@ -68,7 +68,7 @@ func encodeActiveMeeting(encKey []byte, am *ActiveMeeting) ([]byte, error) {
 	if err != nil {
 		return nil, fmt.Errorf("marshal ActiveMeeting: %w", err)
 	}
-	return crypto.Encrypt(encKey, raw)
+	return crypto.Encrypt(encKey, raw, []byte(meetingKey(am.ChannelID)))
 }
 
 func (s *Store) SaveActiveMeeting(encKey []byte, am *ActiveMeeting) error {
@@ -101,21 +101,23 @@ func (s *Store) CreateActiveMeetingAtomic(encKey []byte, am *ActiveMeeting) erro
 }
 
 func (s *Store) LoadActiveMeeting(encKey []byte, channelID string) (*ActiveMeeting, error) {
-	raw, err := s.Get(meetingKey(channelID))
+	key := meetingKey(channelID)
+	raw, err := s.Get(key)
 	if err != nil {
 		return nil, err
 	}
-	return decodeActiveMeeting(encKey, raw)
+	return decodeActiveMeeting(encKey, key, raw)
 }
 
 // LoadActiveMeetingRaw also returns the stored ciphertext, for callers that
 // need it as the compare-and-set precondition of a later conditional write.
 func (s *Store) LoadActiveMeetingRaw(encKey []byte, channelID string) (*ActiveMeeting, []byte, error) {
-	raw, err := s.Get(meetingKey(channelID))
+	key := meetingKey(channelID)
+	raw, err := s.Get(key)
 	if err != nil {
 		return nil, nil, err
 	}
-	am, dErr := decodeActiveMeeting(encKey, raw)
+	am, dErr := decodeActiveMeeting(encKey, key, raw)
 	if dErr != nil {
 		return nil, nil, dErr
 	}
@@ -171,7 +173,7 @@ func (s *Store) ListActiveMeetings(encKey []byte) ([]*ActiveMeeting, error) {
 			if err != nil {
 				continue
 			}
-			am, dErr := decodeActiveMeeting(encKey, raw)
+			am, dErr := decodeActiveMeeting(encKey, k, raw)
 			if dErr != nil {
 				_ = s.api.KVDelete(k)
 				s.api.LogWarn("[opentalk] deleted undecodable ActiveMeeting orphan", "key", k, "err", dErr.Error())

@@ -28,7 +28,7 @@ func connectedUserInfoBytes(t *testing.T) []byte {
 	}
 	raw, err := json.Marshal(info)
 	require.NoError(t, err)
-	enc, err := crypto.Encrypt(encKey, raw)
+	enc, err := crypto.Encrypt(encKey, raw, []byte(store.UserInfoKey(info.MattermostUserID)))
 	require.NoError(t, err)
 	return enc
 }

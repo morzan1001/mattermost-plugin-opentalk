@@ -18,7 +18,7 @@ type UserInfo struct {
 	ConnectedAt      time.Time `json:"connected_at"`
 }
 
-func userInfoKey(mmUserID string) string {
+func UserInfoKey(mmUserID string) string {
 	return hashKey("user_info_", mmUserID)
 }
 
@@ -27,19 +27,21 @@ func (s *Store) SaveUserInfo(encKey []byte, info *UserInfo) error {
 	if err != nil {
 		return fmt.Errorf("marshal UserInfo: %w", err)
 	}
-	encrypted, err := crypto.Encrypt(encKey, raw)
+	key := UserInfoKey(info.MattermostUserID)
+	encrypted, err := crypto.Encrypt(encKey, raw, []byte(key))
 	if err != nil {
 		return fmt.Errorf("encrypt UserInfo: %w", err)
 	}
-	return s.Set(userInfoKey(info.MattermostUserID), encrypted, 0)
+	return s.Set(key, encrypted, 0)
 }
 
 func (s *Store) LoadUserInfo(encKey []byte, mmUserID string) (*UserInfo, error) {
-	encrypted, err := s.Get(userInfoKey(mmUserID))
+	key := UserInfoKey(mmUserID)
+	encrypted, err := s.Get(key)
 	if err != nil {
 		return nil, err
 	}
-	raw, err := crypto.Decrypt(encKey, encrypted)
+	raw, err := crypto.Decrypt(encKey, encrypted, []byte(key))
 	if err != nil {
 		return nil, fmt.Errorf("decrypt UserInfo: %w", err)
 	}
@@ -51,5 +53,5 @@ func (s *Store) LoadUserInfo(encKey []byte, mmUserID string) (*UserInfo, error) 
 }
 
 func (s *Store) DeleteUserInfo(mmUserID string) error {
-	return s.Delete(userInfoKey(mmUserID))
+	return s.Delete(UserInfoKey(mmUserID))
 }

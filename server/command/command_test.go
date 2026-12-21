@@ -64,7 +64,7 @@ func TestConnect_NoticesAlreadyConnected(t *testing.T) {
 		AccessExpiry: time.Now().Add(time.Hour), ConnectedAt: time.Now(),
 	}
 	raw, _ := json.Marshal(info)
-	enc, _ := crypto.Encrypt(encKey, raw)
+	enc, _ := crypto.Encrypt(encKey, raw, []byte(store.UserInfoKey(info.MattermostUserID)))
 	api.On("KVGet", mock.AnythingOfType("string")).Return(enc, nil)
 	h := newHandler(api)
 	resp, _ := h.Execute(mkArgs("u1", "/opentalk connect"))
@@ -104,7 +104,7 @@ func TestInfo_Connected(t *testing.T) {
 		ConnectedAt:  time.Now().Add(-2 * time.Hour),
 	}
 	raw, _ := json.Marshal(info)
-	enc, _ := crypto.Encrypt(encKey, raw)
+	enc, _ := crypto.Encrypt(encKey, raw, []byte(store.UserInfoKey(info.MattermostUserID)))
 	api.On("KVGet", mock.AnythingOfType("string")).Return(enc, nil)
 	h := newHandler(api)
 	resp, _ := h.Execute(mkArgs("u1", "/opentalk info"))

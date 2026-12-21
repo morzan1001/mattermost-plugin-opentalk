@@ -134,7 +134,7 @@ func TestMeetingsCreate_HappyPath(t *testing.T) {
 	assert.Equal(t, "Bearer tok", startCall.auth, "the host joins its own room as moderator")
 	assert.Equal(t, map[string]any{"device_secret": "dev-secret-0123456789"}, startCall.body)
 
-	plain, err := crypto.Decrypt(h.EncryptionKey, saved)
+	plain, err := crypto.Decrypt(h.EncryptionKey, saved, []byte("meeting_ch-1"))
 	require.NoError(t, err)
 	var am store.ActiveMeeting
 	require.NoError(t, json.Unmarshal(plain, &am))
@@ -418,7 +418,7 @@ func TestMeetingsHeartbeat_FlipsHostHeartbeatReceived(t *testing.T) {
 
 	assert.Equal(t, nethttp.StatusNoContent, rr.Code)
 
-	plain, err := crypto.Decrypt(encKey, saved)
+	plain, err := crypto.Decrypt(encKey, saved, []byte("meeting_ch-1"))
 	require.NoError(t, err, "saved meeting must be encrypted at rest")
 	var got store.ActiveMeeting
 	require.NoError(t, json.Unmarshal(plain, &got))

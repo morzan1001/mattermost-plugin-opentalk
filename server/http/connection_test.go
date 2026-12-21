@@ -24,7 +24,7 @@ func encryptedUserInfoForMe(t *testing.T, info *store.UserInfo) []byte {
 	t.Helper()
 	raw, err := json.Marshal(info)
 	require.NoError(t, err)
-	enc, err := crypto.Encrypt(meEncKey, raw)
+	enc, err := crypto.Encrypt(meEncKey, raw, []byte(store.UserInfoKey(info.MattermostUserID)))
 	require.NoError(t, err)
 	return enc
 }

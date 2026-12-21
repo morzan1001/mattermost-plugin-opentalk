@@ -28,7 +28,7 @@ func TestUserInfo_RoundTrip(t *testing.T) {
 
 	var stored []byte
 	api.On("KVSetWithExpiry",
-		userInfoKey("mm-user-id-1"),
+		UserInfoKey("mm-user-id-1"),
 		mock.Anything, int64(0)).
 		Run(func(args mock.Arguments) { stored = args.Get(1).([]byte) }).
 		Return(nil)
@@ -37,7 +37,7 @@ func TestUserInfo_RoundTrip(t *testing.T) {
 	assert.NotEmpty(t, stored)
 	assert.NotContains(t, string(stored), "refresh-jwt", "tokens must be encrypted at rest")
 
-	api.On("KVGet", userInfoKey("mm-user-id-1")).
+	api.On("KVGet", UserInfoKey("mm-user-id-1")).
 		Return(stored, nil)
 
 	got, err := s.LoadUserInfo(testKey, "mm-user-id-1")
@@ -51,7 +51,7 @@ func TestUserInfo_RoundTrip(t *testing.T) {
 
 func TestUserInfo_LoadMissingReturnsNotFound(t *testing.T) {
 	api := &plugintest.API{}
-	api.On("KVGet", userInfoKey("absent")).Return([]byte(nil), nil)
+	api.On("KVGet", UserInfoKey("absent")).Return([]byte(nil), nil)
 
 	s := New(api)
 	_, err := s.LoadUserInfo(testKey, "absent")
@@ -60,9 +60,24 @@ func TestUserInfo_LoadMissingReturnsNotFound(t *testing.T) {
 
 func TestUserInfo_DeleteUserInfo(t *testing.T) {
 	api := &plugintest.API{}
-	api.On("KVDelete", userInfoKey("mm-user")).Return(nil)
+	api.On("KVDelete", UserInfoKey("mm-user")).Return(nil)
 
 	s := New(api)
 	require.NoError(t, s.DeleteUserInfo("mm-user"))
 	api.AssertExpectations(t)
+}
+
+func TestUserInfo_CiphertextIsBoundToItsUser(t *testing.T) {
+	api := &plugintest.API{}
+	s := New(api)
+
+	var victimRecord []byte
+	api.On("KVSetWithExpiry", UserInfoKey("victim"), mock.Anything, int64(0)).
+		Run(func(args mock.Arguments) { victimRecord = args.Get(1).([]byte) }).
+		Return(nil)
+	require.NoError(t, s.SaveUserInfo(testKey, &UserInfo{MattermostUserID: "victim", RefreshToken: "victim-rt"}))
+
+	api.On("KVGet", UserInfoKey("attacker")).Return(victimRecord, nil)
+	_, err := s.LoadUserInfo(testKey, "attacker")
+	assert.Error(t, err, "a record copied onto another user's key must not decrypt")
 }

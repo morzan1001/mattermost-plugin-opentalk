@@ -114,7 +114,7 @@ func TestPlugin_AccessTokenFor_ReturnsCachedTokenIfStillValid(t *testing.T) {
 	}
 	raw, err := json.Marshal(info)
 	require.NoError(t, err)
-	enc, err := crypto.Encrypt(testEncKey, raw)
+	enc, err := crypto.Encrypt(testEncKey, raw, []byte(store.UserInfoKey("u1")))
 	require.NoError(t, err)
 
 	api.On("KVGet", mock.AnythingOfType("string")).Return(enc, nil)
