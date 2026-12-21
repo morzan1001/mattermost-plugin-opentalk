@@ -590,7 +590,17 @@ export async function endActiveMeeting(): Promise<void> {
         try {
             // Dismiss everyone in-band where OpenTalk keeps the room; it survives until it idles out.
             if (await endMeeting(channelID) === 'mattermost_only') {
-                activeClient?.debrief();
+                if (activeClient) {
+                    activeClient.debrief();
+                } else {
+                    store.dispatch(noticeSet({
+                        kind: 'error',
+                        message: t({
+                            de: 'Das Meeting ist in Mattermost beendet, in OpenTalk ist das Beenden aber fehlgeschlagen: Wer noch im OpenTalk-Raum ist, bleibt verbunden.',
+                            en: 'The meeting has ended in Mattermost, but ending it in OpenTalk failed: anyone still in the OpenTalk room stays connected.',
+                        }),
+                    }));
+                }
             }
         } catch (err) {
             activeClient?.debrief();

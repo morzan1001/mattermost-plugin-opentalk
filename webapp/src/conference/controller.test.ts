@@ -1707,6 +1707,20 @@ describe('endActiveMeeting', () => {
         expect(dispatched.find((a) => a.type === 'opentalk/notice/set')).toBeUndefined();
     });
 
+    it('says who stays in the OpenTalk room when OpenTalk was not told and no session is left to debrief', async () => {
+        const store = makeTestStoreWithSession({channelID: 'ch-end', roomID: 'room-1'});
+        setActiveStore(store);
+        jest.mocked(endMeeting).mockResolvedValueOnce('mattermost_only');
+
+        await endActiveMeeting();
+
+        expect(endMeeting).toHaveBeenCalledWith('ch-end');
+        expect(dispatched.find((a) => a.type === 'opentalk/notice/set')?.payload).toEqual({
+            kind: 'error',
+            message: 'The meeting has ended in Mattermost, but ending it in OpenTalk failed: anyone still in the OpenTalk room stays connected.',
+        });
+    });
+
     it('surfaces a notice and still leaves when the end REST call fails', async () => {
         const store = makeTestStore('ch-end');
         setActiveStore(store);
