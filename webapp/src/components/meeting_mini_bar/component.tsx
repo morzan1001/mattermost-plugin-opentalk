@@ -12,7 +12,8 @@ import {useResizable} from '../../hooks/use_resizable';
 import {setMinimized} from '../../store/slice_session';
 import {useT} from '../../util/i18n';
 import {selectChannelType, selectIsRoomOwner, selectIsMinimized, selectLocalParticipantId, selectSession, selectParticipantOrder} from '../../util/selectors';
-import {ControlsBar} from '../controls_bar/component';
+import {ControlsBar, dangerButtonStyle} from '../controls_bar/component';
+import {HangupIcon} from '../icons';
 import {LeaveCallModal} from '../leave_call_modal';
 
 const MeetingMiniBar: React.FC = () => {
@@ -185,6 +186,26 @@ const MeetingMiniBar: React.FC = () => {
                 >
                     {session.status === 'connecting' && (
                         <span style={{padding: '0 12px', fontSize: 13}}>{t({de: 'Verbinde mit OpenTalk-Meeting …', en: 'Connecting to OpenTalk meeting …'})}</span>
+                    )}
+                    {session.status === 'waiting' && (
+                        <>
+                            <span
+                                data-testid='mini-bar-waiting'
+                                style={{padding: '0 12px', fontSize: 13}}
+                            >
+                                {t({de: 'Warte darauf, dass ein Moderator dich einlässt …', en: 'Waiting for a moderator to let you in …'})}
+                            </span>
+                            <button
+                                type='button'
+                                data-testid='mini-bar-waiting-leave'
+                                onClick={() => leaveActiveConference()}
+                                title={t({de: 'Warteraum verlassen', en: 'Leave the waiting room'})}
+                                aria-label={t({de: 'Warteraum verlassen', en: 'Leave the waiting room'})}
+                                style={dangerButtonStyle}
+                            >
+                                <HangupIcon/>
+                            </button>
+                        </>
                     )}
                     {session.status === 'leaving' && (
                         <span style={{padding: '0 12px', fontSize: 13}}>{t({de: 'Trenne …', en: 'Disconnecting …'})}</span>

@@ -14,11 +14,12 @@ import MeetingMiniBar from './component';
 
 import {leaveActiveConference, endActiveMeeting, toggleMic, toggleCam, toggleScreenShare} from '../../conference/controller';
 
+// Connected sessions have working media unless a test says otherwise.
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 function makeStore(session: any) {
     return createStore(() => ({
         'plugins-com.github.morzan1001.mattermost-plugin-opentalk': {
-            session,
+            session: {livekitConnected: true, screenSharePermitted: true, raiseHandsEnabled: true, ...session},
             participants: {byId: {}, order: []},
             tracks: {perParticipant: {}},
         },
@@ -50,6 +51,19 @@ describe('MeetingMiniBar', () => {
             </Provider>,
         );
         expect(screen.getByText(/Connecting/)).toBeInTheDocument();
+    });
+
+    it('renders the waiting room with a way out', () => {
+        render(
+            <Provider store={makeStore({status: 'waiting', participantCount: 0})}>
+                <MeetingMiniBar/>
+            </Provider>,
+        );
+        expect(screen.getByTestId('mini-bar-waiting')).toHaveTextContent('Waiting for a moderator to let you in');
+        expect(screen.queryByTitle('Mute microphone')).not.toBeInTheDocument();
+
+        fireEvent.click(screen.getByRole('button', {name: 'Leave the waiting room'}));
+        expect(leaveActiveConference).toHaveBeenCalled();
     });
 
     it('renders connected with mic/cam/screen/leave buttons', () => {

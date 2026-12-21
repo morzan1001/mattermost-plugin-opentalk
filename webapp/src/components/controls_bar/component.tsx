@@ -40,7 +40,7 @@ const activeButtonStyle: React.CSSProperties = {
     color: 'white',
 };
 
-const dangerButtonStyle: React.CSSProperties = {
+export const dangerButtonStyle: React.CSSProperties = {
     ...baseButtonStyle,
     background: '#e3354c',
     color: 'white',
