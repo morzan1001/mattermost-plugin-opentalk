@@ -268,9 +268,8 @@ export const DeviceConnectPanel: React.FC<Props> = ({offerBrowser, onClose}) => 
         window.open(code.verification_uri_complete ?? code.verification_uri, '_blank', 'noopener,noreferrer');
     };
     const copyCode = () => {
-        navigator.clipboard.writeText(code.user_code).then(() => setCopied(true), () => {
-            // The code stays selectable for a manual copy.
-        });
+        // Without a secure context there is no clipboard; the code stays selectable for a manual copy.
+        navigator.clipboard?.writeText(code.user_code).then(() => setCopied(true), () => {});
     };
 
     return (

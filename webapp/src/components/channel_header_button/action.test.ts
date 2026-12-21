@@ -137,7 +137,7 @@ describe('startMeetingAction', () => {
         await startMeetingAction(store)({id: 'ch-1'});
         expect(mockOpen).not.toHaveBeenCalled();
         expect(mockFetch).not.toHaveBeenCalled();
-        expect(store.dispatch.mock.calls).toEqual([[{type: 'opentalk/device_connect/opened'}]]);
+        expect(store.dispatch.mock.calls).toEqual([[{type: 'opentalk/notice/cleared'}], [{type: 'opentalk/device_connect/opened'}]]);
     });
 
     function noticeOf(store: ReturnType<typeof makeStore>) {

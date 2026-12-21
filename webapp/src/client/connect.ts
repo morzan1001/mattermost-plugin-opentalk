@@ -3,7 +3,7 @@ import type {Dispatch} from 'redux';
 import {pluginURL, type ConnectMethod} from './rest';
 
 import {deviceConnectOpened} from '../store/slice_device_connect';
-import {noticeSet} from '../store/slice_notice';
+import {noticeCleared, noticeSet} from '../store/slice_notice';
 import {t} from '../util/i18n';
 
 // Call straight from a click handler: browsers block a window.open that follows an await.
@@ -12,6 +12,9 @@ export function startConnectFlow(dispatch: Dispatch, method: ConnectMethod): voi
         openBrowserSignIn(dispatch);
         return;
     }
+
+    // The notice sits above dialogs; one that offered this connect has done its job.
+    dispatch(noticeCleared());
     dispatch(deviceConnectOpened());
 }
 

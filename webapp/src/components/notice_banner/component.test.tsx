@@ -62,6 +62,7 @@ describe('NoticeBanner', () => {
 
         expect(mockOpen).not.toHaveBeenCalled();
         expect(selectDeviceConnectOpen(store.getState())).toBe(true);
+        expect(screen.queryByTestId('opentalk-notice-banner')).not.toBeInTheDocument();
     });
 
     it('announces an error at once and an info notice politely', () => {
