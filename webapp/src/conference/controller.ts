@@ -87,7 +87,6 @@ function toParticipantInfo(p: Participant): ParticipantInfo {
 
 let activeClient: OpenTalkConferenceClient | null = null;
 let activeLiveKit: LiveKitRoom | null = null;
-let tearingDown = false;
 
 // Auto-rejoin after a recoverable drop; each attempt is a fresh REST join and signaling session.
 const REJOIN_MAX_ATTEMPTS = 5;
@@ -137,44 +136,37 @@ function disconnectQuietly(lk: LiveKitRoom | null): void {
     lk?.disconnect().catch(() => { /* already disconnecting */ });
 }
 
+// Safe to overlap: each call releases only what was active when it started.
 async function tearDownActiveConference(): Promise<void> {
-    if (tearingDown) {
-        return;
+    const c = activeClient;
+    activeClient = null;
+
+    // UI must observe disconnect synchronously; socket teardown happens after.
+    stopHeartbeat();
+    clearOpenTalkStatus();
+    const lk = releaseMedia(activeStore);
+    if (activeStore) {
+        activeStore.dispatch(participantsReset());
+        activeStore.dispatch(waitingRoomSet([]));
+        activeStore.dispatch(consentReset());
+        activeStore.dispatch(disconnected());
     }
-    tearingDown = true;
-    try {
-        const c = activeClient;
-        activeClient = null;
 
-        // UI must observe disconnect synchronously; socket teardown happens after.
-        stopHeartbeat();
-        clearOpenTalkStatus();
-        const lk = releaseMedia(activeStore);
-        if (activeStore) {
-            activeStore.dispatch(participantsReset());
-            activeStore.dispatch(waitingRoomSet([]));
-            activeStore.dispatch(consentReset());
-            activeStore.dispatch(disconnected());
+    // leave() drops the signaling listeners before anything here yields, so no
+    // late frame of this client reaches the store. It no-ops on a closed socket.
+    if (c) {
+        try {
+            await c.leave();
+        } catch {
+            // socket may already be closed
         }
-
-        if (lk) {
-            try {
-                await lk.disconnect();
-            } catch {
-                // already disconnecting
-            }
+    }
+    if (lk) {
+        try {
+            await lk.disconnect();
+        } catch {
+            // already disconnecting
         }
-
-        // A LiveKit drop leaves the socket joined; leave() closes it and no-ops when closed.
-        if (c) {
-            try {
-                await c.leave();
-            } catch {
-                // socket may already be closed
-            }
-        }
-    } finally {
-        tearingDown = false;
     }
 }
 

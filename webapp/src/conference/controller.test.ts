@@ -1109,6 +1109,46 @@ describe('stale session events after teardown', () => {
         expect(dispatched.find((a) => a.type === 'opentalk/session/disconnected')).toBeUndefined();
     });
 
+    it('closes signaling before waiting on the media disconnect', async () => {
+        const store = makeTestStore();
+        startConferenceConnection('room-1', 'ch-1', 'Alice', store);
+        await Promise.resolve();
+        c().trigger('connected', joinedEvent({livekit: {url: 'wss://lk.example', token: 'tok'}}));
+        await Promise.resolve();
+        const client = c();
+        const lk = lkRoom();
+        lk.disconnect.mockReturnValue(new Promise(() => { /* never settles */ }));
+
+        leaveActiveConference();
+        await flush();
+
+        expect(client.leave).toHaveBeenCalled();
+        expect(client.leave.mock.invocationCallOrder[0]).toBeLessThan(lk.disconnect.mock.invocationCallOrder[0]);
+    });
+
+    it('a join that fails while an earlier call is still disconnecting does not block later joins', async () => {
+        const store = makeTestStore();
+        startConferenceConnection('room-1', 'ch-1', 'Alice', store);
+        await Promise.resolve();
+        c().trigger('connected', joinedEvent({livekit: {url: 'wss://lk.example', token: 'tok'}}));
+        await Promise.resolve();
+        lkRoom().disconnect.mockReturnValue(new Promise(() => { /* never settles */ }));
+        leaveActiveConference();
+
+        helpers.reg.clientConnectFactory = () => Promise.reject(new RestError(404, 'not_found'));
+        await startConferenceConnection('room-2', 'ch-2', 'Alice', store);
+        const failed = c();
+
+        helpers.reg.clientConnectFactory = null;
+        dispatched = [];
+        startConferenceConnection('room-3', 'ch-3', 'Alice', store);
+        await Promise.resolve();
+
+        expect(c()).not.toBe(failed);
+        expect(c().connect).toHaveBeenCalledWith('room-3', 'ch-3', 'Alice', 'device-secret-xyz', undefined);
+        expect(dispatched.find((a) => a.type === 'opentalk/session/connect_started')?.payload).toEqual({channelID: 'ch-3', roomID: 'room-3'});
+    });
+
     it("a stale client's late closed/error cannot tear down a newer call", async () => {
         const store1 = makeTestStore();
         startConferenceConnection('room-1', 'ch-1', 'Alice', store1);
