@@ -78,7 +78,10 @@
                     {"key": "RequireMatchingEmail", "type": "bool",
                      "display_name": "Require matching email",
                      "help_text": "Only lets users connect an OpenTalk account whose email address equals their Mattermost email address (case-insensitive). Turn off only if the addresses differ between Mattermost and the identity provider.",
-                     "default": true}
+                     "default": true},
+                    {"key": "KeycloakClientExport", "type": "custom",
+                     "display_name": "Keycloak client",
+                     "help_text": "Downloads this plugin's Keycloak client for Clients > Import client in the realm of the OpenTalk deployment, built from the saved Site URL and OIDC Client ID. It contains the Audience mapper the controller requires and no secret: after the import, copy the secret from the client's Credentials tab into OIDC Client Secret."}
                 ]
             },
             {

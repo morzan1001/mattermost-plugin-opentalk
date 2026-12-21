@@ -10,6 +10,7 @@ import OpenTalkIcon from './components/channel_header_button/icon';
 import ConsentPrompt from './components/consent_prompt/component';
 import ExpandedView from './components/expanded_view/component';
 import IncomingCallModal from './components/incoming_call_modal/component';
+import KeycloakClientExport from './components/keycloak_client_export/component';
 import MeetingMiniBar from './components/meeting_mini_bar/component';
 import NoticeStack from './components/notice_stack/component';
 import PostTypeMeeting from './components/post_type_meeting/component';
@@ -284,6 +285,7 @@ export default class Plugin {
         registry.registerRootComponent(WaitingRoomPanel);
         registry.registerRootComponent(ConsentPrompt);
         registry.registerRootComponent(NoticeStack);
+        registry.registerAdminConsoleCustomSetting('KeycloakClientExport', KeycloakClientExport, {showTitle: true});
 
         // Re-seed the connection snapshot after a websocket reconnect: the
         // custom WS events deliver deltas, not snapshots, so a network blip or

@@ -14,9 +14,11 @@ jest.mock('./conference/controller', () => ({
 
 import type {Action, Store} from 'redux';
 
+import type {PluginManifest} from '@mattermost/types/plugins';
 import type {GlobalState} from '@mattermost/types/store';
 
 import {getConnectionStatus, setRingtonePref} from './client/rest';
+import KeycloakClientExport from './components/keycloak_client_export/component';
 import {activeConferenceChannelID, activeConferenceRoomID, leaveActiveConference, leaveEndedMeeting} from './conference/controller';
 import manifest from './manifest';
 import Plugin from './plugin';
@@ -53,6 +55,7 @@ describe('Plugin', () => {
             registerReconnectHandler: jest.fn(),
             unregisterComponent: jest.fn(),
             registerUserSettings: jest.fn(),
+            registerAdminConsoleCustomSetting: jest.fn(),
         };
         const dispatch = jest.fn();
         const fakeStore = {dispatch, getState: jest.fn(), subscribe: jest.fn()};
@@ -101,6 +104,15 @@ describe('Plugin', () => {
         const {plugin, registry, store, registerReducer} = setup();
         plugin.initialize(registry, store);
         expect(registerReducer).toHaveBeenCalledTimes(1);
+    });
+
+    it("initialize renders the manifest's custom setting with the Keycloak client export", () => {
+        const {plugin, registry, store} = setup();
+        plugin.initialize(registry, store);
+
+        expect(registry.registerAdminConsoleCustomSetting).toHaveBeenCalledWith('KeycloakClientExport', KeycloakClientExport, {showTitle: true});
+        const settings = (manifest as PluginManifest).settings_schema?.sections?.flatMap((s) => s.settings);
+        expect(settings?.find((s) => s.key === 'KeycloakClientExport')?.type).toBe('custom');
     });
 
     it("initialize seeds the imperative locale from the current user's profile", () => {
