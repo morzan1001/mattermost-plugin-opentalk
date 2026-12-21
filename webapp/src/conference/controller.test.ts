@@ -202,7 +202,7 @@ import {JoinCancelledError, SessionEndedError, type ConnectedEvent} from './sign
 import {endMeeting, getOrCreateDeviceSecret, heartbeat, joinMeeting, RestError} from '../client/rest';
 import pluginReducer from '../store/reducer';
 import {incomingCallReceived, INCOMING_CALL_FRESHNESS_MS} from '../store/slice_incoming_calls';
-import {sessionReducer, setAudioBlocked, setCamEnabled} from '../store/slice_session';
+import {sessionReducer, setAudioBlocked, setCamEnabled, setExpanded, setPinnedParticipant} from '../store/slice_session';
 import {selectIncomingCallsByChannelID, selectSession} from '../util/selectors';
 
 const helpers = require('./controller.test.helpers');
@@ -700,6 +700,63 @@ describe('auto rejoin', () => {
         expect(dispatched.map((a) => a.type)).toContain('opentalk/session/connected');
         expect(jest.getTimerCount()).toBeGreaterThan(0);
         expect(notices()).toHaveLength(0);
+    });
+
+    it('restores the layout, pin and call timer after rejoining', async () => {
+        const store = makeTestStoreWithSession({});
+        startConferenceConnection('room-1', 'ch-1', 'Alice', store);
+        await Promise.resolve();
+        c().trigger('connected', joinedEvent({peers: [{id: 'p1', displayName: 'Bob'}, {id: 'p2', displayName: 'Cleo'}]}));
+        await Promise.resolve();
+        const joinedAt = selectSession(store.getState()).joinedAt;
+        store.dispatch(setExpanded(true));
+        store.dispatch(setPinnedParticipant('p1'));
+
+        c().trigger('closed', {recoverable: true});
+        await flush();
+        expect(selectSession(store.getState())).toMatchObject({status: 'connecting', expanded: false});
+
+        jest.spyOn(Date, 'now').mockReturnValue((joinedAt ?? 0) + 60000);
+        try {
+            c().trigger('connected', joinedEvent({peers: [{id: 'p1', displayName: 'Bob'}]}));
+        } finally {
+            jest.mocked(Date.now).mockRestore();
+        }
+
+        expect(selectSession(store.getState())).toMatchObject({status: 'connected', expanded: true, pinnedParticipantId: 'p1', joinedAt});
+    });
+
+    it('drops a pin on someone who left while the call was rejoining', async () => {
+        const store = makeTestStoreWithSession({});
+        startConferenceConnection('room-1', 'ch-1', 'Alice', store);
+        await Promise.resolve();
+        c().trigger('connected', joinedEvent({peers: [{id: 'p1', displayName: 'Bob'}]}));
+        await Promise.resolve();
+        store.dispatch(setPinnedParticipant('p1'));
+
+        c().trigger('closed', {recoverable: true});
+        await flush();
+        c().trigger('connected', joinedEvent());
+
+        expect(selectSession(store.getState()).pinnedParticipantId).toBeUndefined();
+    });
+
+    it('starts a fresh join with a fresh view and timer', async () => {
+        const store = makeTestStoreWithSession({});
+        startConferenceConnection('room-1', 'ch-1', 'Alice', store);
+        await Promise.resolve();
+        c().trigger('connected', joinedEvent());
+        await Promise.resolve();
+        store.dispatch(setExpanded(true));
+        c().trigger('closed', {recoverable: true});
+        await flush();
+        await leaveActiveConference();
+
+        startConferenceConnection('room-2', 'ch-2', 'Alice', store);
+        await Promise.resolve();
+        c().trigger('connected', joinedEvent());
+
+        expect(selectSession(store.getState()).expanded).toBe(false);
     });
 
     it('retries every 5s and reports once after five failed attempts', async () => {

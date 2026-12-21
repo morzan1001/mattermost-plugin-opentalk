@@ -188,4 +188,14 @@ describe('ChannelCallToast', () => {
             ]),
         );
     });
+
+    it('stays hidden while a dropped call is rejoining', () => {
+        renderToast(makeStore({sessionOverrides: {status: 'idle', reconnectAttempt: 1}}));
+        expect(screen.queryByTestId('channel-call-toast')).toBeNull();
+    });
+
+    it('stays off the expanded call view', () => {
+        renderToast(makeStore({channelID: 'ch-1', sessionOverrides: {status: 'connected', channelID: 'ch-0', expanded: true}}));
+        expect(screen.queryByTestId('channel-call-toast')).toBeNull();
+    });
 });

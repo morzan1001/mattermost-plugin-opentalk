@@ -85,7 +85,11 @@ const initial: SessionState = {
 export function connectStarted(payload: {channelID: string; roomID: string}) {
     return {type: ACTION_TYPES.CONNECT_STARTED, payload};
 }
-export function connected(payload: {participantCount: number; isHost?: boolean; isRoomOwner?: boolean; localParticipantId?: string; raiseHandsEnabled?: boolean}) {
+
+// What the user arranged around a call; an auto-rejoin hands it to the new session.
+export type SessionView = Pick<SessionState, 'expanded' | 'minimized' | 'pinnedParticipantId'>;
+
+export function connected(payload: {participantCount: number; joinedAt: number; isHost?: boolean; isRoomOwner?: boolean; localParticipantId?: string; raiseHandsEnabled?: boolean; view?: SessionView}) {
     return {type: ACTION_TYPES.CONNECTED, payload};
 }
 export function waitingForAdmission() {
@@ -162,7 +166,8 @@ export function sessionReducer(state: SessionState = initial, action: AnyAction)
             localParticipantId: action.payload.localParticipantId,
             raiseHandsEnabled: action.payload.raiseHandsEnabled === true,
             error: undefined,
-            joinedAt: Date.now(),
+            joinedAt: action.payload.joinedAt,
+            ...action.payload.view,
             reconnectAttempt: 0,
         };
     case ACTION_TYPES.WAITING_FOR_ADMISSION:

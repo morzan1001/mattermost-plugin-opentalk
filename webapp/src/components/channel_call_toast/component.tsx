@@ -4,7 +4,7 @@ import {useDispatch, useSelector, useStore} from 'react-redux';
 import {startConferenceConnection, switchConference} from '../../conference/controller';
 import {activeMeetingDismissed, type ActiveMeeting} from '../../store/slice_active_meetings';
 import {useT} from '../../util/i18n';
-import {selectCurrentDisplayName, selectSessionStatus, selectCurrentChannelId, selectChannelType, selectActiveMeetingsByChannelID, selectChannelID, selectIsExpanded} from '../../util/selectors';
+import {selectCurrentDisplayName, selectSessionStatus, selectCurrentChannelId, selectChannelType, selectActiveMeetingsByChannelID, selectChannelID, selectIsExpanded, selectReconnectAttempt} from '../../util/selectors';
 import {PhoneIcon} from '../icons';
 
 const toastStyle: React.CSSProperties = {
@@ -58,9 +58,12 @@ const ChannelCallToast: React.FC = () => {
     const sessionStatus = useSelector(selectSessionStatus);
     const sessionChannelID = useSelector(selectChannelID);
     const expanded = useSelector(selectIsExpanded);
+    const reconnecting = useSelector(selectReconnectAttempt) > 0;
 
-    // The expanded call view covers the page; an offer for another meeting does not go on top of it.
-    if (!meeting || meeting.dismissed || (expanded && sessionStatus === 'connected')) {
+    // The expanded call view covers the page; an offer for another meeting does
+    // not go on top of it. Between rejoin attempts the session is idle, but the
+    // call being restored must not show up as one to join.
+    if (!meeting || meeting.dismissed || (expanded && sessionStatus === 'connected') || reconnecting) {
         return null;
     }
 

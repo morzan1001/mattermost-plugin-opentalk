@@ -68,7 +68,6 @@ describe('sessionReducer', () => {
     });
 
     it('reflects connected and clears error', () => {
-        const before = Date.now();
         const next = sessionReducer(
             {
                 status: 'connecting',
@@ -89,15 +88,13 @@ describe('sessionReducer', () => {
                 reconnectAttempt: 2,
                 audioBlocked: false,
             },
-            connected({participantCount: 3}),
+            connected({participantCount: 3, joinedAt: 1234}),
         );
-        const after = Date.now();
         expect(next.status).toBe('connected');
         expect(next.participantCount).toBe(3);
         expect(next.reconnectAttempt).toBe(0);
         expect(next.error).toBeUndefined();
-        expect(next.joinedAt).toBeGreaterThanOrEqual(before);
-        expect(next.joinedAt).toBeLessThanOrEqual(after);
+        expect(next.joinedAt).toBe(1234);
     });
 
     it('reflects participantsChanged', () => {
@@ -237,12 +234,12 @@ describe('sessionReducer', () => {
     });
 
     it('connected takes the room raise-hands state from the payload', () => {
-        expect(sessionReducer(undefined, connected({participantCount: 1, raiseHandsEnabled: true})).raiseHandsEnabled).toBe(true);
-        expect(sessionReducer(undefined, connected({participantCount: 1})).raiseHandsEnabled).toBe(false);
+        expect(sessionReducer(undefined, connected({participantCount: 1, joinedAt: 1, raiseHandsEnabled: true})).raiseHandsEnabled).toBe(true);
+        expect(sessionReducer(undefined, connected({participantCount: 1, joinedAt: 1})).raiseHandsEnabled).toBe(false);
     });
 
     it('waitingForAdmission keeps the session and collapses the expanded view', () => {
-        const joined = sessionReducer(sessionReducer(undefined, connectStarted({channelID: 'ch', roomID: 'r'})), connected({participantCount: 2}));
+        const joined = sessionReducer(sessionReducer(undefined, connectStarted({channelID: 'ch', roomID: 'r'})), connected({participantCount: 2, joinedAt: 1}));
         const next = sessionReducer({...joined, expanded: true}, waitingForAdmission());
         expect(next).toMatchObject({status: 'waiting', channelID: 'ch', roomID: 'r', expanded: false});
     });
@@ -276,16 +273,16 @@ describe('sessionReducer', () => {
     });
 
     it('connected sets isRoomOwner from the payload', () => {
-        expect(sessionReducer(undefined, connected({participantCount: 1, isRoomOwner: true})).isRoomOwner).toBe(true);
-        expect(sessionReducer(undefined, connected({participantCount: 1, isRoomOwner: false})).isRoomOwner).toBe(false);
-        expect(sessionReducer(undefined, connected({participantCount: 1})).isRoomOwner).toBe(false);
+        expect(sessionReducer(undefined, connected({participantCount: 1, joinedAt: 1, isRoomOwner: true})).isRoomOwner).toBe(true);
+        expect(sessionReducer(undefined, connected({participantCount: 1, joinedAt: 1, isRoomOwner: false})).isRoomOwner).toBe(false);
+        expect(sessionReducer(undefined, connected({participantCount: 1, joinedAt: 1})).isRoomOwner).toBe(false);
     });
 
     it('setIsHost does not touch isRoomOwner (mid-call moderator promotion)', () => {
-        const owned = sessionReducer(undefined, connected({participantCount: 1, isHost: true, isRoomOwner: true}));
+        const owned = sessionReducer(undefined, connected({participantCount: 1, joinedAt: 1, isHost: true, isRoomOwner: true}));
         expect(sessionReducer(owned, setIsHost(false)).isRoomOwner).toBe(true);
 
-        const guest = sessionReducer(undefined, connected({participantCount: 1, isHost: false, isRoomOwner: false}));
+        const guest = sessionReducer(undefined, connected({participantCount: 1, joinedAt: 1, isHost: false, isRoomOwner: false}));
         expect(sessionReducer(guest, setIsHost(true)).isRoomOwner).toBe(false);
     });
 
@@ -326,12 +323,21 @@ describe('sessionReducer', () => {
 
     it('forgets blocked audio when the session ends, so the next call does not inherit the prompt', () => {
         let state = sessionReducer(undefined, connectStarted({channelID: 'c', roomID: 'r'}));
-        state = sessionReducer(state, connected({participantCount: 1}));
+        state = sessionReducer(state, connected({participantCount: 1, joinedAt: 1}));
         state = sessionReducer(state, setAudioBlocked(true));
         expect(state.audioBlocked).toBe(true);
 
         state = sessionReducer(state, disconnected());
 
         expect(state.audioBlocked).toBe(false);
+    });
+
+    it('applies the view a rejoin hands over', () => {
+        const state = sessionReducer(
+            sessionReducer(undefined, connectStarted({channelID: 'c', roomID: 'r'})),
+            connected({participantCount: 2, joinedAt: 1, view: {expanded: true, minimized: false, pinnedParticipantId: 'p1'}}),
+        );
+
+        expect(state).toMatchObject({status: 'connected', expanded: true, minimized: false, pinnedParticipantId: 'p1', joinedAt: 1});
     });
 });

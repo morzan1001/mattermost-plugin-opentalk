@@ -60,6 +60,7 @@ import {
     setReconnectAttempt,
     setAudioBlocked,
     waitingForAdmission,
+    type SessionView,
 } from '../store/slice_session';
 import {tracksReset} from '../store/slice_tracks';
 import {waitingRoomSet} from '../store/slice_waiting_room';
@@ -76,6 +77,7 @@ import {
     selectRaiseHandsEnabled,
     selectReconnectAttempt,
     selectRoomID,
+    selectSession,
     selectVideoBlockedByConsent,
 } from '../util/selectors';
 
@@ -96,6 +98,9 @@ type LocalMediaState = {mic: boolean; cam: boolean};
 
 // What a rejoin restores once LiveKit is back up.
 let pendingMediaRestore: LocalMediaState | null = null;
+
+// What a rejoin restores once signaling is back up, so a network blip keeps the call timer and layout.
+let pendingViewRestore: (SessionView & {joinedAt?: number}) | null = null;
 
 // Media switched off, or held back at join, while consent is pending; restored once given.
 let consentHeldMedia: LocalMediaState = {mic: false, cam: false};
@@ -170,6 +175,7 @@ function readLocalMediaState(store: AnyStore): LocalMediaState {
 function cancelPendingRejoin(): void {
     cancelRejoin();
     pendingMediaRestore = null;
+    pendingViewRestore = null;
 }
 
 const JOIN_FAILED = {de: 'Meeting-Beitritt fehlgeschlagen', en: 'Could not join the meeting'};
@@ -239,10 +245,13 @@ async function establishConference(
     let joinSettled = false;
 
     const rejoinAfterDrop = (mediaWanted: LocalMediaState = readLocalMediaState(store)) => {
-        // Capture media intent before teardown wipes it and register the
-        // rejoin so a racing leave can cancel it.
+        // Capture media intent and view before teardown wipes them and register
+        // the rejoin so a racing leave can cancel it.
+        const session = selectSession(store.getState());
+        const view = {expanded: session.expanded, minimized: session.minimized, pinnedParticipantId: session.pinnedParticipantId, joinedAt: session.joinedAt};
         const teardown = tearDownActiveConference();
         pendingMediaRestore = mediaWanted;
+        pendingViewRestore = view;
         startRejoin({roomID, channelID, displayName, store}, rejoinAttempt, teardown);
     };
 
@@ -280,13 +289,18 @@ async function establishConference(
         // Moderation rights: ownership or moderator role at join; promotions arrive via role_updated.
         const isModerator = data.isRoomOwner || data.self.role === 'moderator';
         const participants = [data.self, ...data.peers];
+        const restore = pendingViewRestore;
+        pendingViewRestore = null;
+        const pinStillHere = participants.some((p) => p.id === restore?.pinnedParticipantId);
 
         store.dispatch(connected({
             participantCount: participants.length,
+            joinedAt: restore?.joinedAt ?? Date.now(),
             isHost: isModerator,
             isRoomOwner: data.isRoomOwner,
             localParticipantId: data.self.id,
             raiseHandsEnabled: data.raiseHandsEnabled,
+            view: restore ? {expanded: restore.expanded, minimized: restore.minimized, pinnedParticipantId: pinStillHere ? restore.pinnedParticipantId : undefined} : undefined,
         }));
 
         store.dispatch(participantsBulkSet({
