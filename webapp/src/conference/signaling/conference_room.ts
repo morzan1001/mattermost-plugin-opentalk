@@ -264,7 +264,8 @@ export class ConferenceRoom {
         };
     }
 
-    public connect(roomID: string, channelID: string, displayName: string, deviceSecret: string): Promise<void> {
+    // A signalingURL the caller already holds (the host's, from creating the meeting) saves a REST join.
+    public connect(roomID: string, channelID: string, displayName: string, deviceSecret: string, signalingURL?: string): Promise<void> {
         if (this.state !== 'idle') {
             return Promise.reject(new Error(`ConferenceRoom: connect() called from non-idle state (${this.state})`));
         }
@@ -282,7 +283,7 @@ export class ConferenceRoom {
             };
         });
 
-        this.auth.getSignalingURL(roomID, channelID, deviceSecret).
+        (signalingURL === undefined ? this.auth.getSignalingURL(roomID, channelID, deviceSecret) : Promise.resolve(signalingURL)).
             then((url) => {
                 // leave() while the REST join was in flight must not open a socket.
                 if (this.state === 'authenticating') {

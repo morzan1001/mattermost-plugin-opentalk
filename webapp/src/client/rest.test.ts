@@ -87,6 +87,16 @@ describe('createMeeting', () => {
         mockFetch.mockReset();
     });
 
+    it('returns the room and the host signaling URL', async () => {
+        mockFetch.mockResolvedValue({ok: true, json: async () => ({room_id: 'room-1', post_id: 'p', websocket_url: 'wss://ot.example/v1/signaling/t'})});
+        await expect(createMeeting('ch-1', 'dev')).resolves.toEqual({room_id: 'room-1', websocket_url: 'wss://ot.example/v1/signaling/t'});
+    });
+
+    it('rejects a success response without a signaling URL', async () => {
+        mockFetch.mockResolvedValue({ok: true, json: async () => ({room_id: 'room-1', post_id: 'p'})});
+        await expect(createMeeting('ch-1', 'dev')).rejects.toThrow('createMeeting: response carries no room_id or websocket_url');
+    });
+
     it('reports a meeting already running in the channel with its room', async () => {
         mockFetch.mockResolvedValue({ok: false, status: 409, json: async () => ({error: 'meeting_active', room_id: 'room-7', post_id: 'p', host_user_id: 'u'})});
         const err = await createMeeting('ch-1', 'dev').catch((e: unknown) => e);

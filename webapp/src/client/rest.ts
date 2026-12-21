@@ -112,7 +112,11 @@ export async function createMeeting(channelID: string, deviceSecret: string): Pr
     if (!r.ok) {
         throw await restError(r);
     }
-    return (await r.json()) as CreateMeetingResponse;
+    const body = (await r.json()) as Partial<CreateMeetingResponse>;
+    if (!body.room_id || !body.websocket_url) {
+        throw new Error('createMeeting: response carries no room_id or websocket_url');
+    }
+    return {room_id: body.room_id, websocket_url: body.websocket_url};
 }
 
 export interface JoinMeetingResponse {

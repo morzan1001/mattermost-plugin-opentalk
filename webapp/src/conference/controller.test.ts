@@ -335,7 +335,13 @@ describe('startConferenceConnection', () => {
     it('instantiates client and calls client.connect()', async () => {
         const store = makeTestStore();
         await startConferenceConnection('room-1', 'ch-1', 'Alice', store);
-        expect(c().connect).toHaveBeenCalledWith('room-1', 'ch-1', 'Alice', 'device-secret-xyz');
+        expect(c().connect).toHaveBeenCalledWith('room-1', 'ch-1', 'Alice', 'device-secret-xyz', undefined);
+    });
+
+    it('opens a signaling URL the caller already holds', async () => {
+        const store = makeTestStore();
+        await startConferenceConnection('room-1', 'ch-1', 'Alice', store, 'wss://ot.example/v1/signaling/host-tok');
+        expect(c().connect).toHaveBeenCalledWith('room-1', 'ch-1', 'Alice', 'device-secret-xyz', 'wss://ot.example/v1/signaling/host-tok');
     });
 
     it("joins with the current Mattermost account's device secret", async () => {
@@ -1046,7 +1052,7 @@ describe('auto rejoin', () => {
         startConferenceConnection('room-2', 'ch-2', 'Bob', store);
         await flush();
 
-        expect(c().connect).toHaveBeenLastCalledWith('room-2', 'ch-2', 'Bob', 'device-secret-xyz');
+        expect(c().connect).toHaveBeenLastCalledWith('room-2', 'ch-2', 'Bob', 'device-secret-xyz', undefined);
 
         // The superseded attempt's rejection must stay fully inert.
         attemptSink.reject?.(new Error('server down'));

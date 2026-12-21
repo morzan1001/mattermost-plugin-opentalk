@@ -139,6 +139,16 @@ describe('ConferenceRoom join', () => {
         expect(room.getState()).toBe('connecting');
     });
 
+    it('opens a signaling URL the caller already holds without a REST join', async () => {
+        const auth = makeFakeAuth();
+        const room = new ConferenceRoom(auth);
+        room.connect('room-1', 'ch-1', 'Alice', 'dev-1', 'wss://ot.example/v1/signaling/host-tok');
+        await flush();
+
+        expect(auth.getSignalingURL).not.toHaveBeenCalled();
+        expect(getWS().url).toBe('wss://ot.example/v1/signaling/host-tok');
+    });
+
     it('enters the room with the display name when joined_lobby allows entry', async () => {
         const {room, ws} = await startRoom('  Alice  ');
         emitCore(ws, joinedLobby());

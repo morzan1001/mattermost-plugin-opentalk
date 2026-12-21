@@ -251,11 +251,13 @@ export function setActiveStore(store: AnyStore): void {
     activeStore = store;
 }
 
+// signalingURL: one the caller already holds, such as the host's from creating the meeting.
 export async function startConferenceConnection(
     roomID: string,
     channelID: string,
     displayName: string,
     store: AnyStore,
+    signalingURL?: string,
 ): Promise<void> {
     // A manual join supersedes an in-flight rejoin; its client must be torn
     // down first or the join below would silently no-op.
@@ -266,7 +268,7 @@ export async function startConferenceConnection(
         await tearDownActiveConference();
     }
     try {
-        await establishConference(roomID, channelID, displayName, store, {notifyOnFailure: true});
+        await establishConference(roomID, channelID, displayName, store, {notifyOnFailure: true, signalingURL});
     } catch (e: unknown) {
         if (e instanceof SessionEndedError) {
             store.dispatch(noticeSet(endedNotice(e.reason)));
@@ -281,7 +283,7 @@ async function establishConference(
     channelID: string,
     displayName: string,
     store: AnyStore,
-    opts: {notifyOnFailure: boolean},
+    opts: {notifyOnFailure: boolean; signalingURL?: string},
 ): Promise<boolean> {
     if (activeClient) {
         return false;
@@ -467,7 +469,7 @@ async function establishConference(
     store.dispatch(connectStarted({channelID, roomID}));
 
     try {
-        await client.connect(roomID, channelID, displayName, getOrCreateDeviceSecret(selectCurrentUserId(store.getState())!));
+        await client.connect(roomID, channelID, displayName, getOrCreateDeviceSecret(selectCurrentUserId(store.getState())!), opts.signalingURL);
         joinSettled = true;
         return true;
     } catch (e: unknown) {

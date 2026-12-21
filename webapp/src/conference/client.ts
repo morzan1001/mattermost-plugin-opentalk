@@ -40,8 +40,8 @@ const restAuth: AuthProvider = {
 export class OpenTalkConferenceClient {
     private readonly room = new ConferenceRoom(restAuth);
 
-    public connect(roomID: string, channelID: string, displayName: string, deviceSecret: string): Promise<void> {
-        return this.room.connect(roomID, channelID, displayName, deviceSecret);
+    public connect(roomID: string, channelID: string, displayName: string, deviceSecret: string, signalingURL?: string): Promise<void> {
+        return this.room.connect(roomID, channelID, displayName, deviceSecret, signalingURL);
     }
 
     public leave(): Promise<void> {

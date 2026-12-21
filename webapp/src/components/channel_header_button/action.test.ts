@@ -4,6 +4,13 @@ import type {GlobalState} from '@mattermost/types/store';
 
 import {startMeetingAction} from './action';
 
+import {activeConferenceChannelID, startConferenceConnection} from '../../conference/controller';
+
+jest.mock('../../conference/controller', () => ({
+    activeConferenceChannelID: jest.fn(),
+    startConferenceConnection: jest.fn().mockResolvedValue(undefined),
+}));
+
 const mockFetch = jest.fn();
 const mockOpen = jest.fn();
 
@@ -12,6 +19,8 @@ beforeEach(() => {
     global.open = mockOpen;
     mockFetch.mockReset();
     mockOpen.mockReset();
+    jest.mocked(activeConferenceChannelID).mockReturnValue(undefined);
+    jest.mocked(startConferenceConnection).mockClear();
     window.localStorage.clear();
 });
 
@@ -19,7 +28,7 @@ function makeStore(connected: boolean, connectMethod = 'browser') {
     const store = {
         getState: () => ({
             'plugins-com.github.morzan1001.mattermost-plugin-opentalk': {oauth: {connected, connectMethod}},
-            entities: {users: {currentUserId: 'user-1'}},
+            entities: {users: {currentUserId: 'user-1', profiles: {'user-1': {username: 'alice'}}}},
         }),
         dispatch: jest.fn(),
         subscribe: jest.fn(),
@@ -65,6 +74,47 @@ describe('startMeetingAction', () => {
         const body = JSON.parse(init.body);
         expect(body.channel_id).toBe('ch-1');
         expect(body.device_secret).toBe(window.localStorage.getItem('opentalk:device-secret:v2:user-1'));
+    });
+
+    it('joins the host straight away with the signaling URL from creating the meeting', async () => {
+        mockFetch.mockResolvedValue({ok: true, json: async () => ({room_id: 'room-1', post_id: 'p', websocket_url: 'wss://ot.example/v1/signaling/host-tok'})});
+        const store = makeStore(true);
+        await startMeetingAction(store)({id: 'ch-1'});
+        expect(startConferenceConnection).toHaveBeenCalledWith('room-1', 'ch-1', 'alice', store, 'wss://ot.example/v1/signaling/host-tok');
+    });
+
+    it('joins a meeting already running in the channel through a fresh join', async () => {
+        mockFetch.mockResolvedValue({ok: false, status: 409, json: async () => ({error: 'meeting_active', room_id: 'room-7'})});
+        const store = makeStore(true);
+        await startMeetingAction(store)({id: 'ch-1'});
+        expect(startConferenceConnection).toHaveBeenCalledWith('room-7', 'ch-1', 'alice', store);
+    });
+
+    it.each([
+        ['this channel', 'ch-1', 'You are already in this meeting.'],
+        ['another channel', 'ch-2', 'You are already in a meeting. Leave it to start a new one.'],
+    ])('creates nothing while the user is in a meeting in %s', async (_name, current, message) => {
+        jest.mocked(activeConferenceChannelID).mockReturnValue(current);
+        const store = makeStore(true);
+        await startMeetingAction(store)({id: 'ch-1'});
+        expect(mockFetch).not.toHaveBeenCalled();
+        expect(store.dispatch.mock.calls[0][0].payload).toEqual({kind: 'info', message});
+    });
+
+    it('ignores clicks while a meeting is being created', async () => {
+        let respond!: (r: object) => void;
+        mockFetch.mockReturnValue(new Promise((resolve) => {
+            respond = resolve;
+        }));
+        const store = makeStore(true);
+        const action = startMeetingAction(store);
+        const first = action({id: 'ch-1'});
+        await action({id: 'ch-1'});
+        expect(mockFetch).toHaveBeenCalledTimes(1);
+
+        respond({ok: true, json: async () => ({room_id: 'room-1', websocket_url: 'wss://x'})});
+        await first;
+        expect(startConferenceConnection).toHaveBeenCalledTimes(1);
     });
 
     it('points to the slash command instead of a browser tab when only the device flow is allowed', async () => {
