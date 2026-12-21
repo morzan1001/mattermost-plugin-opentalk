@@ -102,7 +102,7 @@ The same settings, for setting the client up by hand or checking an existing one
 | Capability config | Client authentication | On (confidential client). See [public clients](#public-or-confidential). |
 | Capability config | Standard flow | On, for browser sign-in |
 | Capability config | OAuth 2.0 Device Authorization Grant | On only if Connect method is Device code or Both |
-| Capability config | Direct access grants, Implicit flow, Service account roles, Standard Token Exchange, OIDC CIBA Grant | Off |
+| Capability config | Direct access grants, Implicit flow, Service account roles, Standard Token Exchange, JWT Authorization Grant, OIDC CIBA Grant | Off |
 | Capability config | Require PKCE / PKCE Method | On / S256. The plugin sends a PKCE challenge in both sign-in flows. |
 | Access settings | Valid redirect URIs | `<Site URL>/plugins/com.github.morzan1001.mattermost-plugin-opentalk/oauth/callback`, exactly, without wildcards |
 | Access settings | Web origins | Mattermost's origin |
@@ -134,7 +134,7 @@ Add it under **Clients > mattermost-plugin-opentalk > Client scopes > mattermost
 
 #### Mirrored claim mappers
 
-The controller updates the user's OpenTalk profile from Keycloak's userinfo every time it sees a new token, the plugin's tokens included. Claims that the plugin's client does not provide are cleared: without `x_grp` the user drops out of all their OpenTalk groups until they next use the OpenTalk web app, and without `phone_number` their phone number is removed. Give the plugin's client the same claim mappers as OpenTalk's web client; in an ot-setup realm, `OtFrontend` has these two:
+The controller updates the user's OpenTalk profile from Keycloak's userinfo every time it sees a new token, the plugin's tokens included. Claims that the plugin's client does not provide are cleared: without `x_grp` the user drops out of all their OpenTalk groups until they next use the OpenTalk web app, and without `phone_number` their phone number is removed when call-in is configured on the controller. Give the plugin's client the same claim mappers as OpenTalk's web client; in an ot-setup realm, `OtFrontend` has these two:
 
 | Name | Mapper type | Configuration |
 |---|---|---|
@@ -162,6 +162,7 @@ A confidential client (client authentication on, secret in **OIDC Client Secret*
 |---|---|
 | The tariff of everyone who starts meetings includes `core::guests_allowed` | Every plugin meeting lets guests in, and everyone but the host joins as a guest. Without the feature, creating a meeting fails with `guests_not_allowed`. |
 | For dial-in: `[call_in]` configured in `controller.toml`, the host's tariff includes `core::call_in`, and **Show dial-in details** is on | Only then does the controller hand out a number, conference ID and PIN for the meeting. |
+| `[roomserver.conference] signaling_salt` in `controller.toml` has at least 24 characters | A guest keeps their place in the meeting across reconnects only while the salt stays the same. The room server replaces a shorter one by a random salt at every start. |
 | For screen sharing by guests: `screen_share_requires_permission = false` under `[roomserver.defaults]` in `controller.toml` | The room server's default is `true`: only moderators share, unless the host grants it per participant from the participant menu. |
 | The reverse proxy in front of the controller passes `Host` and `X-Forwarded-Proto` and upgrades WebSockets on `/v1/signaling/` | With the embedded room server, the controller builds the signaling address it hands out from the plugin's own request. See [Signaling URL override](#signaling-url-override). |
 | Optional: the controller's `adhoc-event-cleanup` job is scheduled | It removes ad-hoc events a while after creation (one day by default), including events the plugin could not delete when a meeting ended. |
@@ -186,7 +187,7 @@ All settings are in **System Console > Plugins > OpenTalk**.
 | Show dial-in details | `ShowDialInDetails` | off | Shows phone number, conference ID and PIN on the meeting card and in `/opentalk dial-in`, when the controller provides them. |
 | Enable waiting room by default | `DefaultWaitingRoom` | off | Off: everyone enters directly. On: everyone but the host waits until a moderator admits them. See [Waiting room](#waiting-room). |
 
-While the configuration is invalid, the server log names the reason (`invalid plugin configuration: ...`), every plugin route answers `not_configured`, and `/opentalk` replies that the plugin is not set up.
+An invalid configuration is not applied; the server log names the reason (`invalid plugin configuration: ...`). If the plugin has had no valid configuration since it was enabled, every plugin route answers `not_configured` and `/opentalk` replies that the plugin is not set up. Otherwise it keeps running with the last valid settings.
 
 ### Removed and renamed in 0.0.8
 
@@ -322,7 +323,7 @@ An end that answers 502 (`opentalk_unavailable` or `opentalk_error`) has ended t
 | This sign-in link has expired or was already used. | A sign-in link is valid for 10 minutes and once. Start again. |
 | This sign-in was started by a different Mattermost account. | The sign-in ended in a browser signed in to another Mattermost account. |
 | The sign-in was cancelled. | The user cancelled at Keycloak. |
-| This OpenTalk account has a different email address than your Mattermost account. | Require matching email refused the account. Sign in with the account of the Mattermost email address, or switch the setting off if the addresses legitimately differ. |
+| This OpenTalk account has a different email address than your Mattermost account. | Require matching email refused the account. Sign in with the account of the Mattermost email address, or switch the setting off if the addresses legitimately differ. If the addresses are the same, the plugin's Keycloak client does not deliver the `email` claim: add the `email` default scope. |
 | OpenTalk refused the sign-in. | Keycloak or the controller refused: client secret, redirect URI, missing Audience mapper, missing `email`, lightweight tokens. The log line `OAuthCallback: ...` has the answer. |
 | OpenTalk cannot be reached right now. | Keycloak or the controller is unreachable from the Mattermost server. |
 | Device code: declined, expired, cancelled | The user denied the sign-in at Keycloak, did not confirm the code in time, or cancelled it in Mattermost. |
@@ -338,6 +339,7 @@ These appear in the `err` field of the plugin's log lines.
 | `oauth2: "invalid_grant" "Offline session not active"` or `"Offline user session not found"` | The user's offline session at Keycloak expired (realm setting **Offline Session Idle**, 30 days in ot-setup) or was revoked. The plugin removes the connection; the user connects again. |
 | `oauth2: "invalid_grant" "Session doesn't have required client"` | The Keycloak client was recreated. Users connect again. |
 | `HTTP 401 unauthorized: Authentication failed (WWW-Authenticate: Bearer error="invalid_token", error_description="The provided access token expired")` | On a token fresh from Keycloak: the Audience mapper is missing or names the wrong client, or OIDC Authority is not the controller's issuer. |
+| `HTTP 401 revoked_token: token has been revoked by sub logout` | The user signed out of OpenTalk elsewhere. The plugin refreshes the token once and retries; if the error stays, the user connects again. |
 | `HTTP 400 bad_request: userinfo claims are missing mandatory 'email' field` | The plugin's client does not put `email` into userinfo: add the `email` default scope. |
 | `HTTP 500` from the controller on every request, after a successful sign-in | **Always use lightweight access token** is on for the plugin's client. |
 | `HTTP 403 feature_disabled` on `POST /v1/events` | The host's tariff lacks `core::guests_allowed`. |
