@@ -9,12 +9,13 @@ import type {SignalingSocket} from './socket';
 
 interface NormalizedFrame {
     namespace: string;
+
+    // Echoed by the server on replies to a command that carried one.
+    transactionId?: number;
     payload: {action: string; [k: string]: unknown};
 }
 
-type Events = Record<string, NormalizedFrame['payload']> & {
-    '*': NormalizedFrame;
-};
+type Events = Record<string, NormalizedFrame>;
 
 function snakeToCamel(s: string): string {
     return s.replace(/_([a-z])/g, (_, c) => c.toUpperCase());
@@ -24,15 +25,16 @@ function normalize(raw: unknown): NormalizedFrame | null {
     if (typeof raw !== 'object' || raw === null) {
         return null;
     }
-    const f = raw as {namespace?: unknown; payload?: unknown};
+    const f = raw as {namespace?: unknown; transactionId?: unknown; payload?: unknown};
     if (typeof f.namespace !== 'string' || typeof f.payload !== 'object' || f.payload === null) {
         return null;
     }
+    const transactionId = typeof f.transactionId === 'number' ? f.transactionId : undefined;
     const p = f.payload as Record<string, unknown>;
 
     // Generic errors are tagged by `error` alone, and their `message` is free text.
     if (f.namespace === 'error') {
-        return typeof p.error === 'string' ? {namespace: f.namespace, payload: {...p, action: snakeToCamel(p.error)}} : null;
+        return typeof p.error === 'string' ? {namespace: f.namespace, transactionId, payload: {...p, action: snakeToCamel(p.error)}} : null;
     }
     const rawAction = p.action ?? p.message;
     if (typeof rawAction !== 'string') {
@@ -50,7 +52,7 @@ function normalize(raw: unknown): NormalizedFrame | null {
         normalizedPayload[key] = value;
     }
 
-    return {namespace: f.namespace, payload: normalizedPayload};
+    return {namespace: f.namespace, transactionId, payload: normalizedPayload};
 }
 
 export class EventListener {
@@ -65,24 +67,18 @@ export class EventListener {
             if (!f) {
                 return;
             }
-
-            // mitt fires '*' handlers automatically for every emit() call,
-            // receiving (type, payload). We want onAny() listeners to get the
-            // full normalized frame, so we route through a non-'*' channel and
-            // bridge in onAny() below.
-            const key = `${f.namespace}:${f.payload.action}`;
             this.anyListeners.forEach((l) => l(f));
-            this.emitter.emit(key as keyof Events, f.payload as Events[keyof Events]);
+            this.emitter.emit(`${f.namespace}:${f.payload.action}`, f);
         };
         this.socket.on('message', this.onSocketMessage);
     }
 
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    public on(namespace: string, action: string, handler: (payload: any) => void): () => void {
+    public on(namespace: string, action: string, handler: (payload: any, transactionId?: number) => void): () => void {
         const key = `${namespace}:${action}`;
-        const wrapped: Handler<Events[keyof Events]> = (payload) => handler(payload);
-        this.emitter.on(key as keyof Events, wrapped);
-        return () => this.emitter.off(key as keyof Events, wrapped);
+        const wrapped: Handler<NormalizedFrame> = (frame) => handler(frame.payload, frame.transactionId);
+        this.emitter.on(key, wrapped);
+        return () => this.emitter.off(key, wrapped);
     }
 
     public onAny(handler: (msg: NormalizedFrame) => void): () => void {

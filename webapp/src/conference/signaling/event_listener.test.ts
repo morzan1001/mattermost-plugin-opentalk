@@ -149,8 +149,24 @@ describe('EventListener', () => {
         emitRaw(FakeWebSocket.instances[0], {namespace: 'error', payload: {error: 'unknown_namespace', invalid_namespace: 'control'}});
         emitRaw(FakeWebSocket.instances[0], {namespace: 'error', transaction_id: 3, payload: {error: 'invalid_json', message: 'Failed to deserialize message'}});
 
-        expect(unknownNamespace).toHaveBeenCalledWith({action: 'unknownNamespace', error: 'unknown_namespace', invalidNamespace: 'control'});
-        expect(invalidJson).toHaveBeenCalledWith(expect.objectContaining({action: 'invalidJson', message: 'Failed to deserialize message'}));
+        expect(unknownNamespace).toHaveBeenCalledWith({action: 'unknownNamespace', error: 'unknown_namespace', invalidNamespace: 'control'}, undefined);
+        expect(invalidJson).toHaveBeenCalledWith(expect.objectContaining({action: 'invalidJson', message: 'Failed to deserialize message'}), 3);
+    });
+
+    it('hands the echoed transaction id to the handler next to the payload', () => {
+        const sock = new SignalingSocket('wss://rs');
+        sock.connect();
+        const el = new EventListener(sock);
+        const handler = jest.fn();
+        el.on('livekit', 'credentials', handler);
+
+        emitRaw(FakeWebSocket.instances[0], {namespace: 'livekit', transaction_id: 42, payload: {message: 'credentials', token: 't', public_url: 'u'}});
+        emitRaw(FakeWebSocket.instances[0], {namespace: 'livekit', payload: {message: 'credentials', token: 't', public_url: 'u'}});
+
+        expect(handler.mock.calls).toEqual([
+            [{action: 'credentials', token: 't', publicUrl: 'u'}, 42],
+            [{action: 'credentials', token: 't', publicUrl: 'u'}, undefined],
+        ]);
     });
 
     it('drops an error-namespace frame without an error code', () => {
