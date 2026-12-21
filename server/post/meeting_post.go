@@ -84,7 +84,6 @@ func BuildMeetingPost(am *store.ActiveMeeting, frontendURL, hostUsername, hostDi
 
 	props := model.StringInterface{
 		"room_id":           am.RoomID,
-		"invite_code":       am.InviteCode,
 		"host_user_id":      am.HostUserID,
 		"host_username":     hostUsername,
 		"host_display_name": hostDisplayName,
@@ -113,7 +112,7 @@ func BuildMeetingPost(am *store.ActiveMeeting, frontendURL, hostUsername, hostDi
 // buildStartedAttachment returns the Slack-style card for the initial meeting post.
 // hostDisplayName is used here because attachments are visual fallbacks (mattermost-mobile).
 func buildStartedAttachment(am *store.ActiveMeeting, frontendURL, hostDisplayName, locale string, isDM bool) []*model.MessageAttachment {
-	inviteURL := fmt.Sprintf("%s/invite/%s", frontendURL, am.InviteCode)
+	roomURL := fmt.Sprintf("%s/room/%s", frontendURL, am.RoomID)
 	startedAt := am.CreatedAt
 
 	title := i18n.T(locale, i18n.Translatable{
@@ -127,8 +126,8 @@ func buildStartedAttachment(am *store.ActiveMeeting, frontendURL, hostDisplayNam
 		EN: "Started " + formatRelativeAge(startedAt, locale),
 	})
 	joinLine := i18n.T(locale, i18n.Translatable{
-		DE: fmt.Sprintf("**[Meeting beitreten](%s)**", inviteURL),
-		EN: fmt.Sprintf("**[Join meeting](%s)**", inviteURL),
+		DE: fmt.Sprintf("**[Meeting beitreten](%s)**", roomURL),
+		EN: fmt.Sprintf("**[Join meeting](%s)**", roomURL),
 	})
 
 	body := hostLine + "\n" + startedLine

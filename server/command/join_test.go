@@ -20,12 +20,12 @@ func TestJoin_NoActiveMeeting(t *testing.T) {
 	assert.Contains(t, resp.Text, "no active meeting")
 }
 
-func TestJoin_PrintsInviteURL(t *testing.T) {
+func TestJoin_PrintsRoomURL(t *testing.T) {
 	api := &plugintest.API{}
 	am := &store.ActiveMeeting{
-		ChannelID:  "ch",
-		InviteCode: "inv-9",
-		CreatedAt:  time.Now(),
+		ChannelID: "ch",
+		RoomID:    "room-9",
+		CreatedAt: time.Now(),
 	}
 	api.On("KVGet", mock.AnythingOfType("string")).Return(activeMeetingJSON(t, am), nil)
 
@@ -33,5 +33,5 @@ func TestJoin_PrintsInviteURL(t *testing.T) {
 	h.FrontendURL = "https://opentalk.example"
 
 	resp, _ := h.Execute(&model.CommandArgs{UserId: "u", ChannelId: "ch", Command: "/opentalk join"})
-	assert.Contains(t, resp.Text, "https://opentalk.example/invite/inv-9")
+	assert.Contains(t, resp.Text, "https://opentalk.example/room/room-9")
 }

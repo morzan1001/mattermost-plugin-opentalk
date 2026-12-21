@@ -50,7 +50,7 @@ func TestStart_CreatesMeeting(t *testing.T) {
 	h.MeetingCreator = func(channelID, hostUserID string) (*store.ActiveMeeting, error) {
 		capturedChannel = channelID
 		capturedHost = hostUserID
-		return &store.ActiveMeeting{RoomID: "room-1", InviteCode: "inv-1"}, nil
+		return &store.ActiveMeeting{EventID: "event-1", RoomID: "room-1"}, nil
 	}
 
 	resp, _ := h.Execute(&model.CommandArgs{UserId: "u1", ChannelId: "ch-7", Command: "/opentalk start"})

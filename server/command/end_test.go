@@ -2,6 +2,8 @@ package command
 
 import (
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"testing"
 	"time"
 
@@ -10,6 +12,7 @@ import (
 	"github.com/mattermost/mattermost/server/public/plugin/plugintest/mock"
 	"github.com/stretchr/testify/assert"
 
+	"github.com/morzan1001/mattermost-plugin-opentalk/server/opentalk"
 	"github.com/morzan1001/mattermost-plugin-opentalk/server/store"
 )
 
@@ -41,19 +44,31 @@ func TestEnd_HostUpdatesPostAndDeletesMeeting(t *testing.T) {
 	am := &store.ActiveMeeting{
 		ChannelID:  "ch",
 		HostUserID: "host-u",
+		EventID:    "event-1",
 		RoomID:     "room-1",
-		InviteCode: "inv-1",
 		PostID:     "post-1",
 		CreatedAt:  time.Now().Add(-5 * time.Minute).UTC(),
 	}
 	api.On("KVGet", mock.AnythingOfType("string")).Return(activeMeetingJSON(t, am), nil)
 	api.On("KVDelete", mock.AnythingOfType("string")).Return(nil)
 
+	var deleteURI, deleteAuth string
+	otSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodDelete {
+			deleteURI = r.URL.RequestURI()
+			deleteAuth = r.Header.Get("Authorization")
+		}
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer otSrv.Close()
+
 	var updated *model.Post
 	var brEvent string
 	var brPayload map[string]any
 
 	h := newHandler(api)
+	h.OpenTalk = opentalk.NewClient(otSrv.URL)
+	h.AccessTokenFor = func(string) (string, error) { return "host-token", nil }
 	h.PostGetter = func(postID string) (*model.Post, error) {
 		return &model.Post{
 			Id:    postID,
@@ -80,6 +95,9 @@ func TestEnd_HostUpdatesPostAndDeletesMeeting(t *testing.T) {
 	assert.Equal(t, "ch", brPayload["channel_id"])
 	assert.Equal(t, "room-1", brPayload["room_id"])
 	assert.Equal(t, "ch", brBroadcast.ChannelId, "meeting_ended must be channel-scoped")
+	assert.Equal(t, "/v1/events/event-1?suppress_email_notification=true", deleteURI,
+		"ending must delete the OpenTalk event so everyone still connected is closed out")
+	assert.Equal(t, "Bearer host-token", deleteAuth)
 	api.AssertExpectations(t)
 }
 

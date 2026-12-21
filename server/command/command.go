@@ -28,8 +28,8 @@ type Handler struct {
 
 	MeetingCreator func(channelID, mmUserID string) (*store.ActiveMeeting, error)
 
-	// OpenTalk + AccessTokenFor let /opentalk end revoke the invite, mirroring
-	// the HTTP end path. Both may be nil; the caller then skips the revoke.
+	// OpenTalk + AccessTokenFor let /opentalk end delete the OpenTalk event,
+	// mirroring the HTTP end path. Both may be nil; the caller then skips it.
 	OpenTalk       *opentalk.Client
 	AccessTokenFor func(mmUserID string) (string, error)
 

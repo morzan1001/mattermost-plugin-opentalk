@@ -273,9 +273,8 @@ func (p *Plugin) ServeHTTP(c *plugin.Context, w nethttp.ResponseWriter, r *netht
 		OpenTalk:      p.getOTClient(),
 		RoomserverURL: cfg.OpenTalkRoomserverURL,
 		Defaults: pluginhttp.MeetingDefaults{
-			EnableSIP:             cfg.DefaultEnableSIP,
-			WaitingRoom:           cfg.DefaultWaitingRoom,
-			InviteExpirationHours: cfg.InviteExpirationHours,
+			EnableSIP:   cfg.DefaultEnableSIP,
+			WaitingRoom: cfg.DefaultWaitingRoom,
 		},
 		AccessTokenFor: p.accessTokenFor,
 
@@ -308,13 +307,6 @@ func (p *Plugin) ServeHTTP(c *plugin.Context, w nethttp.ResponseWriter, r *netht
 			cfg := p.getConfiguration()
 			_, err := p.store.LoadUserInfo([]byte(cfg.TokenEncryptionKey), mmUserID)
 			return err == nil
-		},
-		UsernameOf: func(mmUserID string) string {
-			u, err := p.API.GetUser(mmUserID)
-			if err != nil || u == nil {
-				return ""
-			}
-			return displayNameOf(u)
 		},
 
 		PostGetter: func(postID string) (*model.Post, error) {
@@ -354,7 +346,7 @@ func (p *Plugin) ServeHTTP(c *plugin.Context, w nethttp.ResponseWriter, r *netht
 	pluginhttp.NewRouter(handlers).ServeHTTP(w, r)
 }
 
-// CreateMeeting provisions an OpenTalk room + bot post for channelID on
+// CreateMeeting provisions an OpenTalk event + bot post for channelID on
 // behalf of mmUserID.
 func (p *Plugin) CreateMeeting(channelID, mmUserID string) (*store.ActiveMeeting, error) {
 	cfg := p.getConfiguration()
@@ -379,46 +371,6 @@ func (p *Plugin) CreateMeeting(channelID, mmUserID string) (*store.ActiveMeeting
 
 	ot := p.getOTClient()
 
-	room, err := ot.CreateRoom(token, opentalk.CreateRoomRequest{
-		EnableSIP:   cfg.DefaultEnableSIP,
-		WaitingRoom: cfg.DefaultWaitingRoom,
-	})
-	if err != nil {
-		return nil, fmt.Errorf("create room: %w", err)
-	}
-
-	expiry := time.Now().Add(time.Duration(cfg.InviteExpirationHours) * time.Hour).UTC()
-	invite, err := ot.CreateInvite(token, room.ID, opentalk.CreateInviteRequest{Expiration: &expiry})
-	if err != nil {
-		return nil, fmt.Errorf("create invite: %w", err)
-	}
-
-	if _, err := ot.StartRoom(token, room.ID, opentalk.StartRequest{DeviceSecret: deviceSecret}); err != nil {
-		return nil, fmt.Errorf("start room: %w", err)
-	}
-
-	am := &store.ActiveMeeting{
-		ChannelID:     channelID,
-		RoomID:        room.ID,
-		InviteCode:    invite.InviteCode,
-		HostUserID:    mmUserID,
-		CreatedAt:     time.Now().UTC(),
-		LastHeartbeat: time.Now().UTC(),
-		EnableSIP:     cfg.DefaultEnableSIP,
-	}
-	if err := p.store.CreateActiveMeetingAtomic(encKey, am); err != nil {
-		if errors.Is(err, store.ErrMeetingAlreadyActive) {
-			if dErr := ot.DeleteInvite(token, room.ID, invite.InviteCode); dErr != nil {
-				p.API.LogWarn("[opentalk] rollback DeleteInvite failed", "room", room.ID, "err", dErr.Error())
-			}
-			if existing, lErr := p.store.LoadActiveMeeting(encKey, channelID); lErr == nil && existing != nil {
-				return existing, store.ErrMeetingAlreadyActive
-			}
-			return nil, store.ErrMeetingAlreadyActive
-		}
-		return nil, fmt.Errorf("persist meeting: %w", err)
-	}
-
 	hostUsername := mmUserID
 	hostDisplayName := mmUserID
 	hostLocale := ""
@@ -426,6 +378,47 @@ func (p *Plugin) CreateMeeting(channelID, mmUserID string) (*store.ActiveMeeting
 		hostUsername = u.Username
 		hostDisplayName = displayNameOf(u)
 		hostLocale = u.Locale
+	}
+
+	guestAccess := opentalk.GuestAccessDirectAccess
+	if cfg.DefaultWaitingRoom {
+		guestAccess = opentalk.GuestAccessWaitingRoom
+	}
+	event, err := ot.CreateEvent(token, opentalk.CreateEventRequest{
+		Title: i18n.T(hostLocale, i18n.Translatable{
+			DE: "Mattermost-Meeting",
+			EN: "Mattermost meeting",
+		}),
+		GuestAccess: guestAccess,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("create event: %w", err)
+	}
+
+	if _, err := ot.StartRoom(token, event.Room.ID, opentalk.StartRequest{DeviceSecret: deviceSecret}); err != nil {
+		return nil, fmt.Errorf("start room: %w", err)
+	}
+
+	am := &store.ActiveMeeting{
+		ChannelID:     channelID,
+		EventID:       event.ID,
+		RoomID:        event.Room.ID,
+		HostUserID:    mmUserID,
+		CreatedAt:     time.Now().UTC(),
+		LastHeartbeat: time.Now().UTC(),
+		EnableSIP:     cfg.DefaultEnableSIP,
+	}
+	if err := p.store.CreateActiveMeetingAtomic(encKey, am); err != nil {
+		if errors.Is(err, store.ErrMeetingAlreadyActive) {
+			if dErr := ot.DeleteEvent(token, event.ID); dErr != nil {
+				p.API.LogWarn("[opentalk] rollback DeleteEvent failed", "event", event.ID, "err", dErr.Error())
+			}
+			if existing, lErr := p.store.LoadActiveMeeting(encKey, channelID); lErr == nil && existing != nil {
+				return existing, store.ErrMeetingAlreadyActive
+			}
+			return nil, store.ErrMeetingAlreadyActive
+		}
+		return nil, fmt.Errorf("persist meeting: %w", err)
 	}
 
 	ch, chErr := p.API.GetChannel(channelID)

@@ -18,7 +18,7 @@ func (h *Handler) join(args *model.CommandArgs) (*model.CommandResponse, *model.
 	if resp != nil {
 		return resp, nil
 	}
-	url := fmt.Sprintf("%s/invite/%s", h.FrontendURL, am.InviteCode)
+	url := fmt.Sprintf("%s/room/%s", h.FrontendURL, am.RoomID)
 	return ephemeral(fmt.Sprintf(i18n.T(locale, i18n.Translatable{
 		DE: "[Meeting beitreten](%s)",
 		EN: "[Join meeting](%s)",

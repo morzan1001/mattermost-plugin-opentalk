@@ -39,7 +39,6 @@ type Handlers struct {
 
 	// IsConnected distinguishes registered users from guests.
 	IsConnected func(mmUserID string) bool
-	UsernameOf  func(mmUserID string) string
 
 	PostGetter  func(postID string) (*model.Post, error)
 	PostUpdater func(p *model.Post) error
@@ -47,7 +46,7 @@ type Handlers struct {
 	ChannelMembersOf func(channelID string) []string
 
 	// IsChannelMember gates access to endpoints that expose channel-private
-	// data (join ticket, dismiss). Returns false on any error so callers fail
+	// data (join token, dismiss). Returns false on any error so callers fail
 	// closed.
 	IsChannelMember func(channelID, mmUserID string) bool
 
@@ -68,9 +67,8 @@ type Handlers struct {
 }
 
 type MeetingDefaults struct {
-	EnableSIP             bool
-	WaitingRoom           bool
-	InviteExpirationHours int
+	EnableSIP   bool
+	WaitingRoom bool
 }
 
 // OAuthStart begins the OIDC auth-code flow by issuing a CSRF-state and PKCE

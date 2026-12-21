@@ -20,13 +20,13 @@ import (
 var ErrMeetingAlreadyActive = errors.New("meeting already active in this channel")
 
 // ActiveMeeting is per-channel state for a running OpenTalk meeting.
-// Tokens are NOT stored here – ticket/resumption are short-lived and live
-// only in the originating webapp tab. EnableSIP plus DialIn-Info are cached
-// so the custom-post can show dial-in details without re-querying OpenTalk.
+// Signaling tokens are single-use and never stored here. EnableSIP plus
+// DialIn-Info are cached so the custom-post can show dial-in details
+// without re-querying OpenTalk.
 type ActiveMeeting struct {
 	ChannelID     string    `json:"channel_id"`
+	EventID       string    `json:"event_id"`
 	RoomID        string    `json:"room_id"`
-	InviteCode    string    `json:"invite_code"`
 	HostUserID    string    `json:"host_user_id"`
 	PostID        string    `json:"post_id"`
 	CreatedAt     time.Time `json:"created_at"`

@@ -3,9 +3,11 @@ package http
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	nethttp "net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -21,49 +23,56 @@ import (
 	"github.com/morzan1001/mattermost-plugin-opentalk/server/store"
 )
 
-// stubOpenTalkServer fakes the OpenTalk-Controller for /v1/rooms etc.
-func stubOpenTalkServer(t *testing.T) *httptest.Server {
+const (
+	stubEventID = "fec5750d-fc5d-4ba9-bc4c-9a6b10828c41"
+	stubRoomID  = "88b75900-ae55-4f1b-aff6-1a0334ea274a"
+	stubToken   = "c6517dbd-34e7-41b6-b42f-97007806df1d"
+)
+
+type stubCall struct {
+	method, uri, auth string
+	body              map[string]any
+}
+
+// stubOpenTalkServer fakes a 0.35 controller (event create, start, event delete) and records every call.
+func stubOpenTalkServer(t *testing.T) (*httptest.Server, *[]stubCall) {
 	t.Helper()
-	return httptest.NewServer(nethttp.HandlerFunc(func(w nethttp.ResponseWriter, r *nethttp.Request) {
+	var mu sync.Mutex
+	calls := &[]stubCall{}
+	srv := httptest.NewServer(nethttp.HandlerFunc(func(w nethttp.ResponseWriter, r *nethttp.Request) {
+		call := stubCall{method: r.Method, uri: r.URL.RequestURI(), auth: r.Header.Get("Authorization")}
+		if r.ContentLength > 0 {
+			assert.NoError(t, json.NewDecoder(r.Body).Decode(&call.body))
+		}
+		mu.Lock()
+		*calls = append(*calls, call)
+		mu.Unlock()
+
 		w.Header().Set("Content-Type", "application/json")
 		switch {
-		case r.Method == nethttp.MethodPost && r.URL.Path == "/v1/rooms":
-			_, _ = w.Write([]byte(`{"id":"room-1","created_by":{"id":"u","email":"e","firstname":"f","lastname":"l","display_name":"alice"},"created_at":"2026-05-05T18:00:00Z","waiting_room":false}`))
-		case r.Method == nethttp.MethodPost && strings.HasSuffix(r.URL.Path, "/invites"):
-			_, _ = w.Write([]byte(`{"invite_code":"inv-1","room_id":"room-1","active":true,"created":"2026-05-05T18:00:00Z","updated":"2026-05-05T18:00:00Z"}`))
-		case r.Method == nethttp.MethodPost && strings.HasSuffix(r.URL.Path, "/start"):
-			_, _ = w.Write([]byte(`{"ticket":"room-1#xyz","resumption":"res-1"}`))
+		case r.Method == nethttp.MethodPost && r.URL.Path == "/v1/events":
+			_, _ = w.Write([]byte(`{"id":"` + stubEventID + `","title":"Mattermost meeting","description":"",
+				"room":{"id":"` + stubRoomID + `","waiting_room":false,"guest_access":"direct_access","e2e_encryption":false},
+				"is_adhoc":true,"is_time_independent":true}`))
+		case r.Method == nethttp.MethodPost && r.URL.Path == "/v1/rooms/"+stubRoomID+"/start":
+			_, _ = w.Write([]byte(`{"token":"` + stubToken + `","roomserver_address":"https://controller.example/"}`))
+		case r.Method == nethttp.MethodDelete && r.URL.Path == "/v1/events/"+stubEventID:
+			w.WriteHeader(nethttp.StatusNoContent)
 		default:
 			w.WriteHeader(nethttp.StatusNotFound)
 		}
 	}))
+	t.Cleanup(srv.Close)
+	return srv, calls
 }
 
-func TestMeetingsCreate_HappyPath(t *testing.T) {
-	otSrv := stubOpenTalkServer(t)
-	defer otSrv.Close()
-
-	api := &plugintest.API{}
-	api.On("KVGet", mock.MatchedBy(func(k string) bool { return strings.HasPrefix(k, "meeting_") })).
-		Return([]byte(nil), (*model.AppError)(nil))
-	// CreateActiveMeetingAtomic uses KVSetWithOptions (atomic CAS); the
-	// follow-up SaveActiveMeeting after the bot post uses KVSetWithExpiry.
-	api.On("KVSetWithOptions", mock.MatchedBy(func(k string) bool { return strings.HasPrefix(k, "meeting_") }),
-		mock.Anything, mock.AnythingOfType("model.PluginKVSetOptions")).Return(true, (*model.AppError)(nil))
-	api.On("KVSetWithExpiry", mock.MatchedBy(func(k string) bool { return strings.HasPrefix(k, "meeting_") }),
-		mock.Anything, int64(0)).Return(nil)
-
+func createHandlers(api *plugintest.API, otURL string) (*Handlers, **model.Post) {
 	var capturedPost *model.Post
-	h := &Handlers{
-		Store:         store.New(api),
-		EncryptionKey: []byte("0123456789abcdef0123456789abcdef"),
-		OpenTalk:      opentalk.NewClient(otSrv.URL),
-		RoomserverURL: "wss://controller.example",
-		Defaults: MeetingDefaults{
-			EnableSIP:             false,
-			WaitingRoom:           false,
-			InviteExpirationHours: 24,
-		},
+	return &Handlers{
+		Store:          store.New(api),
+		EncryptionKey:  []byte("0123456789abcdef0123456789abcdef"),
+		OpenTalk:       opentalk.NewClient(otURL),
+		RoomserverURL:  "wss://controller.example",
 		AccessTokenFor: func(_ string) (string, error) { return "tok", nil },
 		BotUserID:      "bot-uid",
 		FrontendURL:    "https://opentalk.example",
@@ -76,29 +85,114 @@ func TestMeetingsCreate_HappyPath(t *testing.T) {
 		HostUsernameOf:    func(_ string) string { return "alice" },
 		HostDisplayNameOf: func(_ string) string { return "Alice Tester" },
 		IsChannelMember:   func(_, _ string) bool { return true },
-	}
+	}, &capturedPost
+}
 
-	body := strings.NewReader(`{"channel_id":"ch-1","device_secret":"dev"}`)
+func postCreate(h *Handlers) *httptest.ResponseRecorder {
+	body := strings.NewReader(`{"channel_id":"ch-1","device_secret":"dev-secret-0123456789"}`)
 	req := httptest.NewRequest(nethttp.MethodPost, "/api/v1/meetings", body)
 	req.Header.Set("Mattermost-User-ID", "host-1")
 	req.Header.Set("Content-Type", "application/json")
 	rr := httptest.NewRecorder()
 	h.MeetingsCreate(rr, req)
+	return rr
+}
+
+func TestMeetingsCreate_HappyPath(t *testing.T) {
+	otSrv, calls := stubOpenTalkServer(t)
+
+	api := &plugintest.API{}
+	api.On("KVGet", mock.MatchedBy(func(k string) bool { return strings.HasPrefix(k, "meeting_") })).
+		Return([]byte(nil), (*model.AppError)(nil))
+	// CreateActiveMeetingAtomic uses KVSetWithOptions (atomic CAS); the
+	// follow-up SaveActiveMeeting after the bot post uses KVSetWithExpiry.
+	var saved []byte
+	api.On("KVSetWithOptions", mock.MatchedBy(func(k string) bool { return strings.HasPrefix(k, "meeting_") }),
+		mock.Anything, mock.AnythingOfType("model.PluginKVSetOptions")).Return(true, (*model.AppError)(nil))
+	api.On("KVSetWithExpiry", mock.MatchedBy(func(k string) bool { return strings.HasPrefix(k, "meeting_") }),
+		mock.Anything, int64(0)).Run(func(args mock.Arguments) { saved = args.Get(1).([]byte) }).Return(nil)
+
+	h, capturedPost := createHandlers(api, otSrv.URL)
+	rr := postCreate(h)
 
 	require.Equal(t, nethttp.StatusOK, rr.Code, rr.Body.String())
 	var resp map[string]any
 	require.NoError(t, json.NewDecoder(rr.Body).Decode(&resp))
-	assert.Equal(t, "room-1", resp["room_id"])
-	assert.Equal(t, "inv-1", resp["invite_code"])
-	assert.Equal(t, "room-1#xyz", resp["ticket"])
+	assert.Equal(t, stubRoomID, resp["room_id"])
+	assert.Equal(t, stubToken, resp["token"])
+	assert.Equal(t, "https://controller.example/", resp["roomserver_address"])
 	assert.Equal(t, "wss://controller.example", resp["roomserver_url"])
-
-	require.NotNil(t, capturedPost, "expected bot-post to be created")
-	assert.Equal(t, "custom_opentalk_meeting", capturedPost.Type)
-	assert.Equal(t, "alice", capturedPost.GetProp("host_username"))
-	assert.Equal(t, "Alice Tester", capturedPost.GetProp("host_display_name"))
-	assert.Equal(t, "OpenTalk meeting", capturedPost.Message)
 	assert.Equal(t, "post-1", resp["post_id"])
+
+	require.Len(t, *calls, 2)
+	createCall, startCall := (*calls)[0], (*calls)[1]
+	assert.Equal(t, "/v1/events", createCall.uri)
+	assert.Equal(t, "Bearer tok", createCall.auth)
+	assert.Equal(t, "direct_access", createCall.body["guest_access"])
+	assert.Equal(t, "Mattermost meeting", createCall.body["title"])
+	assert.Equal(t, "/v1/rooms/"+stubRoomID+"/start", startCall.uri)
+	assert.Equal(t, "Bearer tok", startCall.auth, "the host joins its own room as moderator")
+	assert.Equal(t, map[string]any{"device_secret": "dev-secret-0123456789"}, startCall.body)
+
+	plain, err := crypto.Decrypt(h.EncryptionKey, saved)
+	require.NoError(t, err)
+	var am store.ActiveMeeting
+	require.NoError(t, json.Unmarshal(plain, &am))
+	assert.Equal(t, stubEventID, am.EventID, "the event id is needed to end the meeting")
+	assert.Equal(t, stubRoomID, am.RoomID)
+
+	require.NotNil(t, *capturedPost, "expected bot-post to be created")
+	post := *capturedPost
+	assert.Equal(t, "custom_opentalk_meeting", post.Type)
+	assert.Equal(t, "alice", post.GetProp("host_username"))
+	assert.Equal(t, "Alice Tester", post.GetProp("host_display_name"))
+	assert.Equal(t, "OpenTalk meeting", post.Message)
+}
+
+func TestMeetingsCreate_DefaultWaitingRoomHoldsGuests(t *testing.T) {
+	otSrv, calls := stubOpenTalkServer(t)
+
+	api := &plugintest.API{}
+	api.On("KVGet", mock.Anything).Return([]byte(nil), (*model.AppError)(nil))
+	api.On("KVSetWithOptions", mock.Anything, mock.Anything, mock.Anything).Return(true, (*model.AppError)(nil))
+	api.On("KVSetWithExpiry", mock.Anything, mock.Anything, mock.Anything).Return(nil)
+
+	h, _ := createHandlers(api, otSrv.URL)
+	h.Defaults.WaitingRoom = true
+	rr := postCreate(h)
+
+	require.Equal(t, nethttp.StatusOK, rr.Code, rr.Body.String())
+	assert.Equal(t, "waiting_room", (*calls)[0].body["guest_access"])
+	_, sent := (*calls)[0].body["waiting_room"]
+	assert.False(t, sent, "waiting_room:true would also hold back invitees; guest_access alone decides")
+}
+
+// A second node wins the CAS between the pre-check and the write: the event this
+// request created must be deleted, and the 409 points at the winner.
+func TestMeetingsCreate_RaceLoserDeletesItsEvent(t *testing.T) {
+	otSrv, calls := stubOpenTalkServer(t)
+
+	winner := &store.ActiveMeeting{ChannelID: "ch-1", RoomID: "room-winner", PostID: "post-winner", HostUserID: "other"}
+	winnerRaw, err := json.Marshal(winner)
+	require.NoError(t, err)
+	api := &plugintest.API{}
+	api.On("KVGet", "meeting_ch-1").Return([]byte(nil), (*model.AppError)(nil)).Once()
+	api.On("KVSetWithOptions", "meeting_ch-1", mock.Anything, mock.AnythingOfType("model.PluginKVSetOptions")).
+		Return(false, (*model.AppError)(nil))
+	api.On("KVGet", "meeting_ch-1").Return(winnerRaw, (*model.AppError)(nil))
+
+	h, capturedPost := createHandlers(api, otSrv.URL)
+	rr := postCreate(h)
+
+	require.Equal(t, nethttp.StatusConflict, rr.Code, rr.Body.String())
+	var resp map[string]any
+	require.NoError(t, json.NewDecoder(rr.Body).Decode(&resp))
+	assert.Equal(t, "room-winner", resp["room_id"])
+	require.Len(t, *calls, 3)
+	assert.Equal(t, nethttp.MethodDelete, (*calls)[2].method)
+	assert.Equal(t, "/v1/events/"+stubEventID+"?suppress_email_notification=true", (*calls)[2].uri)
+	assert.Equal(t, "Bearer tok", (*calls)[2].auth)
+	assert.Nil(t, *capturedPost, "the loser must not post a meeting card")
 }
 
 func TestMeetingsCreate_RejectsMissingUserHeader(t *testing.T) {
@@ -145,142 +239,88 @@ func TestMeetingsCreate_RejectsNonMember(t *testing.T) {
 	assert.Equal(t, nethttp.StatusForbidden, rr.Code)
 }
 
-// The host of the meeting takes the owner-only StartRoom endpoint.
-func TestMeetingsJoin_HostUsesStartRoom(t *testing.T) {
-	var receivedAuth, receivedPath string
-	otSrv := httptest.NewServer(nethttp.HandlerFunc(func(w nethttp.ResponseWriter, r *nethttp.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		if r.Method == nethttp.MethodPost && r.URL.Path == "/v1/rooms/room-1/start" {
-			receivedAuth = r.Header.Get("Authorization")
-			receivedPath = r.URL.Path
-			_, _ = w.Write([]byte(`{"ticket":"room-1#abc","resumption":"res-1"}`))
-			return
-		}
-		w.WriteHeader(nethttp.StatusNotFound)
-	}))
-	defer otSrv.Close()
-
-	api := &plugintest.API{}
-	am := &store.ActiveMeeting{ChannelID: "ch-1", RoomID: "room-1", InviteCode: "inv-1", HostUserID: "u1"}
-	raw, _ := json.Marshal(am)
-	api.On("KVGet", "meeting_ch-1").Return(raw, nil)
-	api.On("KVGet", "dismiss_ch-1_room-1").Return([]byte(nil), nil)
-
-	h := &Handlers{
-		Store:           store.New(api),
-		OpenTalk:        opentalk.NewClient(otSrv.URL),
-		RoomserverURL:   "wss://rs.example",
-		AccessTokenFor:  func(_ string) (string, error) { return "tok-xyz", nil },
-		IsConnected:     func(_ string) bool { return true },
-		UsernameOf:      func(_ string) string { return "alice" },
-		IsChannelMember: func(_, _ string) bool { return true },
-	}
-
-	body := strings.NewReader(`{"channel_id":"ch-1","device_secret":"dev-1"}`)
-	req := httptest.NewRequest(nethttp.MethodPost, "/api/v1/meetings/room-1/join", body)
-	req.Header.Set("Mattermost-User-ID", "u1")
+func postJoin(h *Handlers, mmUserID string) *httptest.ResponseRecorder {
+	body := strings.NewReader(`{"channel_id":"ch-1","device_secret":"dev-secret-0123456789"}`)
+	req := httptest.NewRequest(nethttp.MethodPost, "/api/v1/meetings/"+stubRoomID+"/join", body)
+	req.Header.Set("Mattermost-User-ID", mmUserID)
 	rr := httptest.NewRecorder()
 	router := mux.NewRouter()
 	router.HandleFunc("/api/v1/meetings/{room_id}/join", h.MeetingsJoin).Methods(nethttp.MethodPost)
 	router.ServeHTTP(rr, req)
+	return rr
+}
+
+func joinHandlers(t *testing.T, otURL string, isConnected bool) *Handlers {
+	t.Helper()
+	api := &plugintest.API{}
+	raw, err := json.Marshal(&store.ActiveMeeting{ChannelID: "ch-1", EventID: stubEventID, RoomID: stubRoomID, HostUserID: "u-host"})
+	require.NoError(t, err)
+	api.On("KVGet", "meeting_ch-1").Return(raw, nil)
+	api.On("KVGet", "dismiss_ch-1_"+stubRoomID).Return([]byte(nil), nil)
+	return &Handlers{
+		Store:           store.New(api),
+		OpenTalk:        opentalk.NewClient(otURL),
+		RoomserverURL:   "wss://rs.example",
+		AccessTokenFor:  func(_ string) (string, error) { return "tok-xyz", nil },
+		IsConnected:     func(_ string) bool { return isConnected },
+		IsChannelMember: func(_, _ string) bool { return true },
+	}
+}
+
+func TestMeetingsJoin_HostStartsWithBearer(t *testing.T) {
+	otSrv, calls := stubOpenTalkServer(t)
+	h := joinHandlers(t, otSrv.URL, true)
+
+	rr := postJoin(h, "u-host")
 
 	require.Equal(t, nethttp.StatusOK, rr.Code, rr.Body.String())
 	var resp map[string]any
 	require.NoError(t, json.NewDecoder(rr.Body).Decode(&resp))
-	assert.Equal(t, "room-1#abc", resp["ticket"])
-	assert.Equal(t, "res-1", resp["resumption"])
-	assert.Equal(t, "wss://rs.example", resp["roomserver_url"])
-	assert.Equal(t, "Bearer tok-xyz", receivedAuth)
-	assert.Equal(t, "/v1/rooms/room-1/start", receivedPath)
+	assert.Equal(t, map[string]any{
+		"token":              stubToken,
+		"roomserver_address": "https://controller.example/",
+		"roomserver_url":     "wss://rs.example",
+	}, resp)
+	require.Len(t, *calls, 1)
+	assert.Equal(t, "/v1/rooms/"+stubRoomID+"/start", (*calls)[0].uri)
+	assert.Equal(t, "Bearer tok-xyz", (*calls)[0].auth)
 }
 
-// A connected non-host takes StartInvited with the invite code -- StartRoom is
-// owner-only and would answer 403.
-func TestMeetingsJoin_ConnectedNonHostUsesStartInvited(t *testing.T) {
-	var receivedPath string
-	var receivedBody map[string]any
-	otSrv := httptest.NewServer(nethttp.HandlerFunc(func(w nethttp.ResponseWriter, r *nethttp.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		if r.Method == nethttp.MethodPost && r.URL.Path == "/v1/rooms/room-1/start_invited" {
-			receivedPath = r.URL.Path
-			assert.NoError(t, json.NewDecoder(r.Body).Decode(&receivedBody))
-			_, _ = w.Write([]byte(`{"ticket":"room-1#abc","resumption":"res-1"}`))
-			return
-		}
-		w.WriteHeader(nethttp.StatusNotFound)
-	}))
-	defer otSrv.Close()
+// Controller 0.35 gives a non-owner bearer no more than guest access, so
+// every non-host joins anonymously, connected to OpenTalk or not.
+func TestMeetingsJoin_NonHostStartsAnonymously(t *testing.T) {
+	for _, connected := range []bool{true, false} {
+		t.Run(fmt.Sprintf("connected=%v", connected), func(t *testing.T) {
+			otSrv, calls := stubOpenTalkServer(t)
+			h := joinHandlers(t, otSrv.URL, connected)
 
-	api := &plugintest.API{}
-	am := &store.ActiveMeeting{ChannelID: "ch-1", RoomID: "room-1", InviteCode: "inv-1", HostUserID: "u-host"}
-	raw, _ := json.Marshal(am)
-	api.On("KVGet", "meeting_ch-1").Return(raw, nil)
-	api.On("KVGet", "dismiss_ch-1_room-1").Return([]byte(nil), nil)
+			rr := postJoin(h, "u-other")
 
-	h := &Handlers{
-		Store:           store.New(api),
-		OpenTalk:        opentalk.NewClient(otSrv.URL),
-		RoomserverURL:   "wss://rs.example",
-		IsConnected:     func(_ string) bool { return true },
-		UsernameOf:      func(_ string) string { return "alice" },
-		IsChannelMember: func(_, _ string) bool { return true },
+			require.Equal(t, nethttp.StatusOK, rr.Code, rr.Body.String())
+			require.Len(t, *calls, 1)
+			assert.Equal(t, "/v1/rooms/"+stubRoomID+"/start", (*calls)[0].uri)
+			assert.Empty(t, (*calls)[0].auth)
+			assert.Equal(t, map[string]any{"device_secret": "dev-secret-0123456789"}, (*calls)[0].body,
+				"the display name goes into signaling, not /start")
+		})
 	}
-
-	body := strings.NewReader(`{"channel_id":"ch-1","device_secret":"dev-1"}`)
-	req := httptest.NewRequest(nethttp.MethodPost, "/api/v1/meetings/room-1/join", body)
-	req.Header.Set("Mattermost-User-ID", "u-other")
-	rr := httptest.NewRecorder()
-	router := mux.NewRouter()
-	router.HandleFunc("/api/v1/meetings/{room_id}/join", h.MeetingsJoin).Methods(nethttp.MethodPost)
-	router.ServeHTTP(rr, req)
-
-	require.Equal(t, nethttp.StatusOK, rr.Code, rr.Body.String())
-	assert.Equal(t, "/v1/rooms/room-1/start_invited", receivedPath)
-	assert.Equal(t, "inv-1", receivedBody["invite_code"])
 }
 
-func TestMeetingsJoin_GuestPathUsesInvite(t *testing.T) {
-	var receivedAuth string
-	var receivedBody map[string]any
-	otSrv := httptest.NewServer(nethttp.HandlerFunc(func(w nethttp.ResponseWriter, r *nethttp.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		if r.Method == nethttp.MethodPost && r.URL.Path == "/v1/rooms/room-1/start_invited" {
-			receivedAuth = r.Header.Get("Authorization")
-			assert.NoError(t, json.NewDecoder(r.Body).Decode(&receivedBody))
-			_, _ = w.Write([]byte(`{"ticket":"room-1#guest","resumption":"res-g"}`))
-			return
-		}
+func TestMeetingsJoin_StartFailureIsBadGateway(t *testing.T) {
+	otSrv := httptest.NewServer(nethttp.HandlerFunc(func(w nethttp.ResponseWriter, _ *nethttp.Request) {
+		w.WriteHeader(nethttp.StatusUnauthorized)
 	}))
 	defer otSrv.Close()
+	h := joinHandlers(t, otSrv.URL, false)
+	var logged []string
+	h.LogWarn = func(msg string, args ...any) { logged = append(logged, fmt.Sprint(append([]any{msg}, args...)...)) }
 
-	api := &plugintest.API{}
-	am := &store.ActiveMeeting{ChannelID: "ch-1", RoomID: "room-1", InviteCode: "inv-1"}
-	raw, _ := json.Marshal(am)
-	api.On("KVGet", "meeting_ch-1").Return(raw, nil)
-	api.On("KVGet", "dismiss_ch-1_room-1").Return([]byte(nil), nil)
+	rr := postJoin(h, "u-other")
 
-	h := &Handlers{
-		Store:           store.New(api),
-		OpenTalk:        opentalk.NewClient(otSrv.URL),
-		RoomserverURL:   "wss://rs.example",
-		IsConnected:     func(_ string) bool { return false },
-		UsernameOf:      func(_ string) string { return "bob" },
-		IsChannelMember: func(_, _ string) bool { return true },
-	}
-
-	body := strings.NewReader(`{"channel_id":"ch-1","device_secret":"dev-2"}`)
-	req := httptest.NewRequest(nethttp.MethodPost, "/api/v1/meetings/room-1/join", body)
-	req.Header.Set("Mattermost-User-ID", "u-guest")
-	rr := httptest.NewRecorder()
-	router := mux.NewRouter()
-	router.HandleFunc("/api/v1/meetings/{room_id}/join", h.MeetingsJoin).Methods(nethttp.MethodPost)
-	router.ServeHTTP(rr, req)
-
-	require.Equal(t, nethttp.StatusOK, rr.Code, rr.Body.String())
-	assert.Empty(t, receivedAuth, "guest path must not send Authorization")
-	assert.Equal(t, "inv-1", receivedBody["invite_code"])
-	assert.Equal(t, "bob", receivedBody["display_name"])
-	assert.Equal(t, "dev-2", receivedBody["device_secret"])
+	assert.Equal(t, nethttp.StatusBadGateway, rr.Code)
+	assert.NotContains(t, rr.Body.String(), otSrv.URL)
+	require.Len(t, logged, 1)
+	assert.Contains(t, logged[0], "HTTP 401 (empty body)")
 }
 
 func TestMeetingsJoin_NoActiveMeeting(t *testing.T) {
@@ -303,7 +343,7 @@ func TestMeetingsJoin_NoActiveMeeting(t *testing.T) {
 
 func TestMeetingsJoin_RoomMismatch(t *testing.T) {
 	api := &plugintest.API{}
-	am := &store.ActiveMeeting{ChannelID: "ch-1", RoomID: "room-1", InviteCode: "inv-1"}
+	am := &store.ActiveMeeting{ChannelID: "ch-1", RoomID: "room-1"}
 	raw, _ := json.Marshal(am)
 	api.On("KVGet", "meeting_ch-1").Return(raw, nil)
 
@@ -333,7 +373,7 @@ func TestMeetingsJoin_RejectsNonMember(t *testing.T) {
 	router.HandleFunc("/api/v1/meetings/{room_id}/join", h.MeetingsJoin).Methods(nethttp.MethodPost)
 	router.ServeHTTP(rr, req)
 	assert.Equal(t, nethttp.StatusForbidden, rr.Code,
-		"non-members must not receive a guest ticket for a channel they cannot see")
+		"non-members must not receive a join token for a channel they cannot see")
 }
 
 func TestMeetingsJoin_RejectsMissingUserHeader(t *testing.T) {
@@ -595,7 +635,29 @@ func TestMeetingsPostActionDismiss_FlipsMissed(t *testing.T) {
 	assert.Equal(t, "MISSED", resp.Update.GetProp("status"))
 }
 
-func TestEndMeetingFor_DeleteInviteFailureIsNonFatal(t *testing.T) {
+func TestEndMeetingFor_DeletesEvent(t *testing.T) {
+	otSrv, calls := stubOpenTalkServer(t)
+
+	api := &plugintest.API{}
+	am := &store.ActiveMeeting{ChannelID: "ch-1", EventID: stubEventID, RoomID: stubRoomID, HostUserID: "host-uid"}
+	api.On("KVDelete", "meeting_ch-1").Return(nil)
+	api.On("KVDelete", "dismiss_ch-1_"+stubRoomID).Return(nil)
+
+	h := &Handlers{
+		Store:          store.New(api),
+		OpenTalk:       opentalk.NewClient(otSrv.URL),
+		AccessTokenFor: func(_ string) (string, error) { return "host-tok", nil },
+	}
+
+	_, err := h.endMeetingFor(am)
+	require.NoError(t, err)
+	require.Len(t, *calls, 1)
+	assert.Equal(t, nethttp.MethodDelete, (*calls)[0].method)
+	assert.Equal(t, "/v1/events/"+stubEventID+"?suppress_email_notification=true", (*calls)[0].uri)
+	assert.Equal(t, "Bearer host-tok", (*calls)[0].auth)
+}
+
+func TestEndMeetingFor_DeleteEventFailureIsNonFatal(t *testing.T) {
 	// Stub OpenTalk server that rejects all DELETE requests.
 	otSrv := httptest.NewServer(nethttp.HandlerFunc(func(w nethttp.ResponseWriter, r *nethttp.Request) {
 		if r.Method == nethttp.MethodDelete {
@@ -609,9 +671,9 @@ func TestEndMeetingFor_DeleteInviteFailureIsNonFatal(t *testing.T) {
 	api := &plugintest.API{}
 	am := &store.ActiveMeeting{
 		ChannelID:  "ch-1",
+		EventID:    "event-1",
 		RoomID:     "room-1",
 		HostUserID: "host-uid",
-		InviteCode: "inv-1",
 	}
 	api.On("KVDelete", "meeting_ch-1").Return(nil)
 	api.On("KVDelete", "dismiss_ch-1_room-1").Return(nil)
@@ -627,7 +689,7 @@ func TestEndMeetingFor_DeleteInviteFailureIsNonFatal(t *testing.T) {
 	}
 
 	_, err := h.endMeetingFor(am)
-	require.NoError(t, err, "DeleteInvite failure must not propagate")
+	require.NoError(t, err, "DeleteEvent failure must not propagate")
 	assert.Contains(t, broadcasts, "meeting_ended")
 	api.AssertCalled(t, "KVDelete", "meeting_ch-1")
 }
@@ -640,8 +702,8 @@ func TestEndMeetingFor_DeleteInviteFailureIsNonFatal(t *testing.T) {
 func TestMeetingsJoin_ClearsOwnDismissal_PreventsFalseMissed(t *testing.T) {
 	otSrv := httptest.NewServer(nethttp.HandlerFunc(func(w nethttp.ResponseWriter, r *nethttp.Request) {
 		w.Header().Set("Content-Type", "application/json")
-		if r.Method == nethttp.MethodPost && strings.HasSuffix(r.URL.Path, "/start_invited") {
-			_, _ = w.Write([]byte(`{"ticket":"room-1#t","resumption":"res-1"}`))
+		if r.Method == nethttp.MethodPost && strings.HasSuffix(r.URL.Path, "/start") {
+			_, _ = w.Write([]byte(`{"token":"` + stubToken + `","roomserver_address":"https://controller.example/"}`))
 			return
 		}
 		w.WriteHeader(nethttp.StatusNotFound)
@@ -649,7 +711,7 @@ func TestMeetingsJoin_ClearsOwnDismissal_PreventsFalseMissed(t *testing.T) {
 	defer otSrv.Close()
 
 	api := &plugintest.API{}
-	am := &store.ActiveMeeting{ChannelID: "ch-dm", RoomID: "room-1", InviteCode: "inv-1", HostUserID: "u-host"}
+	am := &store.ActiveMeeting{ChannelID: "ch-dm", EventID: "event-1", RoomID: "room-1", HostUserID: "u-host"}
 	raw, _ := json.Marshal(am)
 	api.On("KVGet", "meeting_ch-dm").Return(raw, nil)
 

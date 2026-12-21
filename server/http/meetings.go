@@ -9,6 +9,7 @@ import (
 	"github.com/gorilla/mux"
 	"github.com/mattermost/mattermost/server/public/model"
 
+	"github.com/morzan1001/mattermost-plugin-opentalk/server/i18n"
 	"github.com/morzan1001/mattermost-plugin-opentalk/server/opentalk"
 	"github.com/morzan1001/mattermost-plugin-opentalk/server/post"
 	"github.com/morzan1001/mattermost-plugin-opentalk/server/store"
@@ -38,17 +39,16 @@ type createMeetingRequest struct {
 }
 
 type createMeetingResponse struct {
-	RoomID        string `json:"room_id"`
-	InviteCode    string `json:"invite_code"`
-	Ticket        string `json:"ticket"`
-	Resumption    string `json:"resumption"`
-	RoomserverURL string `json:"roomserver_url"`
-	PostID        string `json:"post_id,omitempty"`
+	RoomID            string `json:"room_id"`
+	Token             string `json:"token"`
+	RoomserverAddress string `json:"roomserver_address"`
+	RoomserverURL     string `json:"roomserver_url"`
+	PostID            string `json:"post_id,omitempty"`
 }
 
-// MeetingsCreate handles POST /api/v1/meetings. Provisions a room for the
-// requesting user: creates the room, invite, and host start-ticket, then
-// persists the ActiveMeeting and creates the bot post.
+// MeetingsCreate handles POST /api/v1/meetings. Provisions a meeting for the
+// requesting user: creates the OpenTalk event and the host's signaling token,
+// then persists the ActiveMeeting and creates the bot post.
 func (h *Handlers) MeetingsCreate(w nethttp.ResponseWriter, r *nethttp.Request) {
 	mmUserID := r.Header.Get("Mattermost-User-ID")
 	if mmUserID == "" {
@@ -100,23 +100,24 @@ func (h *Handlers) MeetingsCreate(w nethttp.ResponseWriter, r *nethttp.Request) 
 		return
 	}
 
-	room, err := h.OpenTalk.CreateRoom(token, opentalk.CreateRoomRequest{
-		EnableSIP:   h.Defaults.EnableSIP,
-		WaitingRoom: h.Defaults.WaitingRoom,
+	hostLocale := h.localeOf(mmUserID)
+	guestAccess := opentalk.GuestAccessDirectAccess
+	if h.Defaults.WaitingRoom {
+		guestAccess = opentalk.GuestAccessWaitingRoom
+	}
+	event, err := h.OpenTalk.CreateEvent(token, opentalk.CreateEventRequest{
+		Title: i18n.T(hostLocale, i18n.Translatable{
+			DE: "Mattermost-Meeting",
+			EN: "Mattermost meeting",
+		}),
+		GuestAccess: guestAccess,
 	})
 	if err != nil {
-		h.internalError(w, "MeetingsCreate: CreateRoom", err, nethttp.StatusBadGateway, "create room failed")
+		h.internalError(w, "MeetingsCreate: CreateEvent", err, nethttp.StatusBadGateway, "create room failed")
 		return
 	}
 
-	expiry := time.Now().Add(time.Duration(h.Defaults.InviteExpirationHours) * time.Hour).UTC()
-	invite, err := h.OpenTalk.CreateInvite(token, room.ID, opentalk.CreateInviteRequest{Expiration: &expiry})
-	if err != nil {
-		h.internalError(w, "MeetingsCreate: CreateInvite", err, nethttp.StatusBadGateway, "create invite failed")
-		return
-	}
-
-	start, err := h.OpenTalk.StartRoom(token, room.ID, opentalk.StartRequest{
+	start, err := h.OpenTalk.StartRoom(token, event.Room.ID, opentalk.StartRequest{
 		DeviceSecret: body.DeviceSecret,
 	})
 	if err != nil {
@@ -126,8 +127,8 @@ func (h *Handlers) MeetingsCreate(w nethttp.ResponseWriter, r *nethttp.Request) 
 
 	am := &store.ActiveMeeting{
 		ChannelID:     body.ChannelID,
-		RoomID:        room.ID,
-		InviteCode:    invite.InviteCode,
+		EventID:       event.ID,
+		RoomID:        event.Room.ID,
 		HostUserID:    mmUserID,
 		CreatedAt:     time.Now().UTC(),
 		LastHeartbeat: time.Now().UTC(),
@@ -136,10 +137,10 @@ func (h *Handlers) MeetingsCreate(w nethttp.ResponseWriter, r *nethttp.Request) 
 	if err = h.Store.CreateActiveMeetingAtomic(h.EncryptionKey, am); err != nil {
 		if errors.Is(err, store.ErrMeetingAlreadyActive) {
 			// Cross-node race: another caller created the meeting between our
-			// LoadActiveMeeting check and this write. Roll back the orphan room
+			// LoadActiveMeeting check and this write. Roll back the orphan event
 			// on the OpenTalk controller so it does not zombie.
-			if dErr := h.OpenTalk.DeleteInvite(token, room.ID, invite.InviteCode); dErr != nil && h.LogWarn != nil {
-				h.LogWarn("[opentalk] rollback DeleteInvite failed", "room", room.ID, "err", dErr.Error())
+			if dErr := h.OpenTalk.DeleteEvent(token, event.ID); dErr != nil && h.LogWarn != nil {
+				h.LogWarn("[opentalk] rollback DeleteEvent failed", "event", event.ID, "err", dErr.Error())
 			}
 			// Mirror the pre-check 409 body so the webapp can auto-join the
 			// meeting that won the race.
@@ -173,10 +174,6 @@ func (h *Handlers) MeetingsCreate(w nethttp.ResponseWriter, r *nethttp.Request) 
 			hostDisplayName = n
 		}
 	}
-	hostLocale := ""
-	if h.LocaleOf != nil {
-		hostLocale = h.LocaleOf(mmUserID)
-	}
 	isDM := false
 	if h.IsDMChannel != nil {
 		isDM = h.IsDMChannel(body.ChannelID)
@@ -199,12 +196,11 @@ func (h *Handlers) MeetingsCreate(w nethttp.ResponseWriter, r *nethttp.Request) 
 	}
 
 	resp := createMeetingResponse{
-		RoomID:        room.ID,
-		InviteCode:    invite.InviteCode,
-		Ticket:        start.Ticket,
-		Resumption:    start.Resumption,
-		RoomserverURL: h.RoomserverURL,
-		PostID:        created.Id,
+		RoomID:            event.Room.ID,
+		Token:             start.Token,
+		RoomserverAddress: start.RoomserverAddress,
+		RoomserverURL:     h.RoomserverURL,
+		PostID:            created.Id,
 	}
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(resp)
@@ -213,19 +209,16 @@ func (h *Handlers) MeetingsCreate(w nethttp.ResponseWriter, r *nethttp.Request) 
 type joinMeetingRequest struct {
 	ChannelID    string `json:"channel_id"`
 	DeviceSecret string `json:"device_secret"`
-	Resumption   string `json:"resumption,omitempty"`
 }
 
 type joinMeetingResponse struct {
-	Ticket        string `json:"ticket"`
-	Resumption    string `json:"resumption"`
-	RoomserverURL string `json:"roomserver_url"`
+	Token             string `json:"token"`
+	RoomserverAddress string `json:"roomserver_address"`
+	RoomserverURL     string `json:"roomserver_url"`
 }
 
 // MeetingsJoin handles POST /api/v1/meetings/{room_id}/join. The webapp calls
-// this when a participant clicks JOIN on the custom-post. The handler picks
-// between StartRoom (registered/connected) and StartInvited (guest) based on
-// whether the user has UserInfo in the KV store.
+// this when a participant clicks JOIN on the custom-post.
 func (h *Handlers) MeetingsJoin(w nethttp.ResponseWriter, r *nethttp.Request) {
 	mmUserID := r.Header.Get("Mattermost-User-ID")
 	if mmUserID == "" {
@@ -263,38 +256,19 @@ func (h *Handlers) MeetingsJoin(w nethttp.ResponseWriter, r *nethttp.Request) {
 		return
 	}
 
-	displayName := mmUserID
-	if h.UsernameOf != nil {
-		if n := h.UsernameOf(mmUserID); n != "" {
-			displayName = n
-		}
-	}
-
-	// OpenTalk's POST /rooms/{id}/start is owner-only. Every other caller --
-	// including registered users that are not the room's host -- has to take
-	// StartInvited with the meeting's invite_code, otherwise the controller
-	// answers 403.
-	var start *opentalk.StartResponse
-	var startErr error
+	// Only the owner's bearer yields a moderator session. Everyone else joins
+	// anonymously as a guest: no OpenTalk account needed, and a stale token of
+	// theirs cannot turn guest access into a 401.
+	token := ""
 	if mmUserID == am.HostUserID && h.IsConnected != nil && h.IsConnected(mmUserID) {
-		token, terr := h.AccessTokenFor(mmUserID)
+		hostToken, terr := h.AccessTokenFor(mmUserID)
 		if terr != nil {
 			h.internalError(w, "MeetingsJoin: access token", terr, nethttp.StatusUnauthorized, "access token unavailable")
 			return
 		}
-		start, startErr = h.OpenTalk.StartRoom(token, roomID, opentalk.StartRequest{
-			DeviceSecret: body.DeviceSecret,
-			DisplayName:  displayName,
-			Resumption:   body.Resumption,
-		})
-	} else {
-		start, startErr = h.OpenTalk.StartInvited(roomID, opentalk.StartInvitedRequest{
-			InviteCode:   am.InviteCode,
-			DeviceSecret: body.DeviceSecret,
-			DisplayName:  displayName,
-			Resumption:   body.Resumption,
-		})
+		token = hostToken
 	}
+	start, startErr := h.OpenTalk.StartRoom(token, roomID, opentalk.StartRequest{DeviceSecret: body.DeviceSecret})
 	if startErr != nil {
 		h.internalError(w, "MeetingsJoin: Start", startErr, nethttp.StatusBadGateway, "start failed")
 		return
@@ -322,9 +296,9 @@ func (h *Handlers) MeetingsJoin(w nethttp.ResponseWriter, r *nethttp.Request) {
 	}
 
 	resp := joinMeetingResponse{
-		Ticket:        start.Ticket,
-		Resumption:    start.Resumption,
-		RoomserverURL: h.RoomserverURL,
+		Token:             start.Token,
+		RoomserverAddress: start.RoomserverAddress,
+		RoomserverURL:     h.RoomserverURL,
 	}
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(resp)
@@ -373,12 +347,13 @@ func (h *Handlers) MeetingsEnd(w nethttp.ResponseWriter, r *nethttp.Request) {
 
 // endMeetingFor runs the end-meeting side-effects and returns the updated post.
 func (h *Handlers) endMeetingFor(am *store.ActiveMeeting) (*model.Post, error) {
-	// Best-effort invite revoke; failures don't block the end-flow.
-	if am.InviteCode != "" && h.OpenTalk != nil && h.AccessTokenFor != nil {
+	// Best-effort: deleting the event closes the room for everyone still in
+	// it. Failures don't block the end-flow.
+	if am.EventID != "" && h.OpenTalk != nil && h.AccessTokenFor != nil {
 		if token, terr := h.AccessTokenFor(am.HostUserID); terr == nil {
-			if dErr := h.OpenTalk.DeleteInvite(token, am.RoomID, am.InviteCode); dErr != nil {
+			if dErr := h.OpenTalk.DeleteEvent(token, am.EventID); dErr != nil {
 				if h.LogWarn != nil {
-					h.LogWarn("[opentalk] DeleteInvite failed", "room", am.RoomID, "err", dErr.Error())
+					h.LogWarn("[opentalk] DeleteEvent failed", "event", am.EventID, "err", dErr.Error())
 				}
 			}
 		}

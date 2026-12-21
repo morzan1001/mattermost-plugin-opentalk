@@ -27,12 +27,12 @@ func (h *Handler) end(args *model.CommandArgs) (*model.CommandResponse, *model.A
 		})), nil
 	}
 
-	// Best-effort invite revoke so the guest-joinable code stops working,
-	// mirroring the HTTP end path. Failures must not block the end-flow.
-	if am.InviteCode != "" && h.OpenTalk != nil && h.AccessTokenFor != nil {
+	// Best-effort, mirroring the HTTP end path: deleting the event closes the
+	// room for everyone still in it. Failures must not block the end-flow.
+	if am.EventID != "" && h.OpenTalk != nil && h.AccessTokenFor != nil {
 		if token, terr := h.AccessTokenFor(am.HostUserID); terr == nil {
-			if dErr := h.OpenTalk.DeleteInvite(token, am.RoomID, am.InviteCode); dErr != nil {
-				h.API.LogWarn("end: DeleteInvite failed", "room", am.RoomID, "err", dErr.Error())
+			if dErr := h.OpenTalk.DeleteEvent(token, am.EventID); dErr != nil {
+				h.API.LogWarn("end: DeleteEvent failed", "event", am.EventID, "err", dErr.Error())
 			}
 		}
 	}

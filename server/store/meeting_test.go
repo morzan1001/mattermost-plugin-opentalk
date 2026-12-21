@@ -19,8 +19,8 @@ func TestActiveMeeting_RoundTrip(t *testing.T) {
 	s := New(api)
 	am := &ActiveMeeting{
 		ChannelID:             "ch-1",
+		EventID:               "event-1",
 		RoomID:                "room-1",
-		InviteCode:            "inv-1",
 		HostUserID:            "host-uid",
 		PostID:                "post-1",
 		CreatedAt:             time.Date(2026, 5, 5, 18, 0, 0, 0, time.UTC),
@@ -42,10 +42,9 @@ func TestActiveMeeting_RoundTrip(t *testing.T) {
 	api.On("KVGet", "meeting_ch-1").Return(written, nil)
 	got, err := s.LoadActiveMeeting(testEncKey, "ch-1")
 	require.NoError(t, err)
-	assert.Equal(t, am.HostHeartbeatReceived, got.HostHeartbeatReceived,
-		"HostHeartbeatReceived must round-trip through encryption + JSON")
-	assert.NotContains(t, string(written), am.InviteCode,
-		"invite_code must not be readable in plaintext from KV")
+	assert.Equal(t, am, got, "every field must round-trip through encryption + JSON")
+	assert.NotContains(t, string(written), am.RoomID,
+		"room_id grants guest access and must not be readable in plaintext from KV")
 }
 
 func TestActiveMeeting_LoadMissingReturnsNotFound(t *testing.T) {

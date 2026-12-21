@@ -15,7 +15,6 @@ func TestBuildMeetingPost_Initial(t *testing.T) {
 	am := &store.ActiveMeeting{
 		ChannelID:    "ch-1",
 		RoomID:       "room-1",
-		InviteCode:   "inv-1",
 		HostUserID:   "host-uid",
 		CreatedAt:    time.Date(2026, 5, 5, 18, 0, 0, 0, time.UTC),
 		EnableSIP:    true,
@@ -28,7 +27,6 @@ func TestBuildMeetingPost_Initial(t *testing.T) {
 	assert.Equal(t, "ch-1", post.ChannelId)
 	assert.Equal(t, "OpenTalk meeting", post.Message)
 	assert.Equal(t, "room-1", post.GetProp("room_id"))
-	assert.Equal(t, "inv-1", post.GetProp("invite_code"))
 	assert.Equal(t, "host-uid", post.GetProp("host_user_id"))
 	assert.Equal(t, "alice", post.GetProp("host_username"))
 	assert.Equal(t, "Alice Tester", post.GetProp("host_display_name"))
@@ -40,9 +38,8 @@ func TestBuildMeetingPost_Initial(t *testing.T) {
 
 func TestBuildMeetingPost_LocaleDE(t *testing.T) {
 	am := &store.ActiveMeeting{
-		ChannelID:  "ch-1",
-		RoomID:     "r",
-		InviteCode: "i",
+		ChannelID: "ch-1",
+		RoomID:    "r",
 	}
 	postDE := BuildMeetingPost(am, "https://o.example", "u", "u", "de", false)
 	assert.Equal(t, "OpenTalk-Meeting", postDE.Message)
@@ -53,7 +50,7 @@ func TestBuildMeetingPost_LocaleDE(t *testing.T) {
 
 func TestBuildMeetingPost_NoSIPLeavesDialInProps(t *testing.T) {
 	am := &store.ActiveMeeting{
-		ChannelID: "ch-1", RoomID: "r", InviteCode: "i",
+		ChannelID: "ch-1", RoomID: "r",
 		EnableSIP: false,
 	}
 	post := BuildMeetingPost(am, "https://o.example", "u", "u", "", false)
@@ -63,10 +60,9 @@ func TestBuildMeetingPost_NoSIPLeavesDialInProps(t *testing.T) {
 
 func TestApplyEndedStatus_UpdatesProps(t *testing.T) {
 	p := BuildMeetingPost(&store.ActiveMeeting{
-		ChannelID:  "ch-1",
-		RoomID:     "r",
-		InviteCode: "i",
-		CreatedAt:  time.Now().Add(-15 * time.Minute),
+		ChannelID: "ch-1",
+		RoomID:    "r",
+		CreatedAt: time.Now().Add(-15 * time.Minute),
 	}, "https://o.example", "u", "u", "", false)
 
 	ApplyEndedStatus(p, time.Now(), "en")
@@ -77,9 +73,8 @@ func TestApplyEndedStatus_UpdatesProps(t *testing.T) {
 
 func TestApplyMissedStatus_SetsStatus(t *testing.T) {
 	p := BuildMeetingPost(&store.ActiveMeeting{
-		ChannelID:  "ch-1",
-		RoomID:     "r",
-		InviteCode: "i",
+		ChannelID: "ch-1",
+		RoomID:    "r",
 	}, "https://o.example", "u", "u", "", false)
 	now := time.Now()
 	ApplyMissedStatus(p, now, "en")
@@ -94,7 +89,6 @@ func TestBuildMeetingPost_AttachmentSTARTED_Channel(t *testing.T) {
 	am := &store.ActiveMeeting{
 		ChannelID:    "ch-1",
 		RoomID:       "room-1",
-		InviteCode:   "inv-1",
 		HostUserID:   "host-uid",
 		CreatedAt:    time.Date(2026, 5, 5, 18, 0, 0, 0, time.UTC),
 		EnableSIP:    true,
@@ -113,7 +107,7 @@ func TestBuildMeetingPost_AttachmentSTARTED_Channel(t *testing.T) {
 	att := atts[0]
 	assert.Equal(t, "#00B59C", att.Color)
 	assert.NotEmpty(t, att.Title)
-	assert.Contains(t, att.Text, "https://opentalk.example/invite/inv-1",
+	assert.Contains(t, att.Text, "https://opentalk.example/room/room-1",
 		"attachment text must include the join URL as a markdown link")
 	assert.Contains(t, att.Text, "[", "join URL must be wrapped in markdown link syntax")
 	assert.Contains(t, att.Text, "+49 30 555 1234", "dial-in number must appear when EnableSIP")
@@ -133,7 +127,6 @@ func TestBuildMeetingPost_AttachmentSTARTED_DM(t *testing.T) {
 	am := &store.ActiveMeeting{
 		ChannelID:  "ch-dm",
 		RoomID:     "room-dm",
-		InviteCode: "inv-dm",
 		HostUserID: "host-uid",
 	}
 
