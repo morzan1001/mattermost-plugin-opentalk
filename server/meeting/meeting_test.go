@@ -668,3 +668,27 @@ func TestCreate_CallPushFollowsTheRecipientsSettings(t *testing.T) {
 		})
 	}
 }
+
+func TestEndByHost_DeletesTheEventEvenWhenTheRequestIsGone(t *testing.T) {
+	e := newEnv(t)
+	e.seed(t, "dm", nil)
+	var deleteCtx context.Context
+	e.svc.Connections = ctxConnections{seen: &deleteCtx}
+	cancelled, cancel := context.WithCancel(ctx)
+	cancel()
+
+	_, err := e.svc.EndByHost(cancelled, "dm", roomID, "host")
+	require.NoError(t, err)
+
+	require.NotNil(t, deleteCtx)
+	assert.NoError(t, deleteCtx.Err())
+	assert.Len(t, e.ctl.callsTo(http.MethodDelete, "/v1/events/"+eventID), 1)
+}
+
+// ctxConnections records the context of the last token request.
+type ctxConnections struct{ seen *context.Context }
+
+func (c ctxConnections) WithAccessToken(ctx context.Context, mmUserID string, call func(token string) error) error {
+	*c.seen = ctx
+	return call("tok-" + mmUserID)
+}

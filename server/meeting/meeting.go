@@ -492,7 +492,8 @@ func (s *Service) end(ctx context.Context, am *store.ActiveMeeting, raw []byte, 
 // deleteEvent closes the OpenTalk room for everyone still in it and deletes the event. It is best
 // effort: a meeting has to end in Mattermost even when OpenTalk cannot be told.
 func (s *Service) deleteEvent(ctx context.Context, hostID, eventID string) {
-	err := s.Connections.WithAccessToken(ctx, hostID, func(token string) error {
+	// Runs on when the request is cancelled: the plugin has let go of the meeting, so nothing else would delete the event.
+	err := s.Connections.WithAccessToken(context.WithoutCancel(ctx), hostID, func(token string) error {
 		return s.OpenTalk.DeleteEvent(token, eventID)
 	})
 	switch {
