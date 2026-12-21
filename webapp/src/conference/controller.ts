@@ -1,26 +1,34 @@
 import type {Store, Action} from 'redux';
 
 import {OpenTalkConferenceClient} from './client';
-import {isElectron, getDesktopSources, captureDesktopStream} from './livekit/desktop_capturer';
+import {startHeartbeat, stopHeartbeat} from './heartbeat';
 import {getMuteOnJoin} from './livekit/devices';
-import {LiveKitRoom, participantIdFromIdentity, type DisconnectedEvent} from './livekit/room';
-import {pickScreenSource} from './livekit/screen_picker';
+import {LiveKitRoom, type DisconnectedEvent} from './livekit/room';
 import * as trackRegistry from './livekit/track_registry';
-import {JoinCancelledError, SessionEndedError, type EndReason} from './signaling/conference_room';
+import {
+    bindTrackEvents,
+    reapplyCamDevice,
+    reapplyMicDevice,
+    registerLocalCamTrack,
+    setLocalCam,
+    setLocalMic,
+    startLocalScreenShare,
+    stopLocalScreenShare,
+} from './local_media';
+import {endedNotice} from './notices';
+import {JoinCancelledError, SessionEndedError} from './signaling/conference_room';
 import type {Participant} from './signaling/modules/core';
 import {clearOpenTalkStatus, setOpenTalkStatus} from './status';
 
-import {endMeeting, getOrCreateDeviceSecret, heartbeat} from '../client/rest';
-import {noticeSet, type NoticeKind} from '../store/slice_notice';
+import {endMeeting, getOrCreateDeviceSecret} from '../client/rest';
+import {noticeSet} from '../store/slice_notice';
 import {
     participantAdded,
     participantRemoved,
     participantsBulkSet,
-    speakingChanged,
     participantsReset,
     handRaised,
     handLowered,
-    participantMediaChanged,
     participantRoleChanged,
     type ParticipantInfo,
 } from '../store/slice_participants';
@@ -38,14 +46,8 @@ import {
     setIsHost,
     setReconnectAttempt,
 } from '../store/slice_session';
-import {
-    trackSubscribed,
-    trackUnsubscribed,
-    activeSpeakersChanged,
-    tracksReset,
-    type TrackKind,
-} from '../store/slice_tracks';
-import {t, type Translatable} from '../util/i18n';
+import {tracksReset} from '../store/slice_tracks';
+import {t} from '../util/i18n';
 import {PLUGIN_STATE_KEY, selectCamEnabled, selectChannelID, selectLocalParticipantId, selectMicEnabled, selectReconnectAttempt} from '../util/selectors';
 
 const ALLOWED_ROLES = new Set<string>(['moderator', 'user', 'guest']);
@@ -60,7 +62,6 @@ function toParticipantInfo(p: Participant): ParticipantInfo {
 
 let activeClient: OpenTalkConferenceClient | null = null;
 let activeLiveKit: LiveKitRoom | null = null;
-let heartbeatIntervalId: number | null = null;
 let tearingDown = false;
 
 // Auto-rejoin after a recoverable drop; each attempt is a fresh REST join and signaling session.
@@ -83,26 +84,6 @@ interface PendingRejoin {
 
 let pendingRejoin: PendingRejoin | null = null;
 let pendingMediaRestore: LocalMediaState | null = null;
-
-function startHeartbeat(channelID: string): void {
-    stopHeartbeat();
-
-    // Fire one immediately so the reaper sees freshness right away.
-    heartbeat(channelID).catch(() => {/* swallow */});
-    heartbeatIntervalId = window.setInterval(() => {
-        heartbeat(channelID).catch((e: Error) => {
-            // eslint-disable-next-line no-console
-            console.warn('[opentalk] heartbeat failed:', e.message);
-        });
-    }, 30000);
-}
-
-function stopHeartbeat(): void {
-    if (heartbeatIntervalId !== null) {
-        window.clearInterval(heartbeatIntervalId);
-        heartbeatIntervalId = null;
-    }
-}
 
 // The toggle, leave and end entry points take no store argument and dispatch through this one.
 let activeStore: AnyStore | null = null;
@@ -246,24 +227,6 @@ export async function startConferenceConnection(
             store.dispatch(noticeSet(endedNotice(e.reason)));
         }
     }
-}
-
-const MEETING_ENDED: Translatable = {de: 'Das Meeting wurde beendet', en: 'The meeting has ended'};
-
-const ENDED_NOTICES: Record<EndReason, {kind: NoticeKind; text: Translatable}> = {
-    kicked: {kind: 'error', text: {de: 'Ein Moderator hat dich aus dem Meeting entfernt', en: 'A moderator removed you from the meeting'}},
-    banned: {kind: 'error', text: {de: 'Ein Moderator hat dich aus dem Meeting ausgeschlossen', en: 'A moderator banned you from the meeting'}},
-    guest_access_disabled: {kind: 'error', text: {de: 'Der Gastzugang zum Meeting wurde abgeschaltet', en: 'Guest access to the meeting was turned off'}},
-    room_full: {kind: 'error', text: {de: 'Das Meeting ist voll', en: 'The meeting is full'}},
-    debriefed: {kind: 'info', text: {de: 'Ein Moderator hat das Meeting beendet', en: 'A moderator ended the meeting'}},
-    time_limit_reached: {kind: 'info', text: {de: 'Das Meeting hat sein Zeitlimit erreicht', en: 'The meeting reached its time limit'}},
-    room_deleted: {kind: 'info', text: MEETING_ENDED},
-    idle_timeout_reached: {kind: 'info', text: MEETING_ENDED},
-};
-
-function endedNotice(reason: EndReason): {kind: NoticeKind; message: string} {
-    const {kind, text} = ENDED_NOTICES[reason];
-    return {kind, message: t(text)};
 }
 
 // Resolves true on 'connected', false on failure or cancellation; rejoin attempts
@@ -483,75 +446,7 @@ function bringUpLiveKit(url: string, token: string, store: AnyStore, onMediaDrop
         store.dispatch(setLivekitConnected(false));
     });
 
-    // Screen share is also kind:'video'; branch on source or it overwrites the camera tile.
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const trackKindOf = (sub: any): TrackKind => {
-        if (sub.track?.kind === 'audio') {
-            return 'audio';
-        }
-        const source = sub.publication?.source ?? sub.track?.source;
-        if (source === 'screen_share' || source === 'screenShare' || source === 'screen-share') {
-            return 'screen';
-        }
-        return 'video';
-    };
-
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    lk.on('track_subscribed', (sub: any) => {
-        const trackId: string = sub.publication?.trackSid ?? sub.track?.sid;
-        if (!trackId) {
-            return;
-        }
-        trackRegistry.register(trackId, sub.track);
-        store.dispatch(trackSubscribed({
-            participantId: participantIdFromIdentity(sub.participant.identity),
-            kind: trackKindOf(sub),
-            trackId,
-        }));
-    });
-
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    lk.on('track_unsubscribed', (sub: any) => {
-        const trackId: string = sub.publication?.trackSid ?? sub.track?.sid;
-        if (trackId) {
-            trackRegistry.unregister(trackId);
-        }
-        store.dispatch(trackUnsubscribed({
-            participantId: participantIdFromIdentity(sub.participant.identity),
-            kind: trackKindOf(sub),
-        }));
-    });
-
-    lk.on('active_speakers_changed', (speakers: unknown) => {
-        store.dispatch(activeSpeakersChanged({speakers: speakers as string[]}));
-        store.dispatch(speakingChanged({speakers: speakers as string[]}));
-    });
-
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    lk.on('track_muted', (data: any) => {
-        const source = data?.source as string | undefined;
-        if (source === 'microphone') {
-            store.dispatch(participantMediaChanged({id: data.participantId, muted: data.muted}));
-
-            // Server-side force-mute of our own track drives the mic button even
-            // when the force_muted signaling frame never arrives. Idempotent
-            // with the user's own mute.
-            if (data.muted && data.participantId === lk.getLocalIdentity()) {
-                store.dispatch(setMicEnabled(false));
-            }
-        } else if (source === 'camera') {
-            store.dispatch(participantMediaChanged({id: data.participantId, cameraOff: data.muted}));
-        }
-    });
-
-    // OS share controls end the screen track outside our toggle path; clear
-    // the publication out of Redux and the registry.
-    lk.on('local_screen_share_ended', () => {
-        const trackId = localTrackId(lk, 'screen');
-        trackRegistry.unregister(trackId);
-        store.dispatch(trackUnsubscribed({participantId: lk.getLocalIdentity(), kind: 'screen'}));
-        store.dispatch(setScreenShareEnabled(false));
-    });
+    bindTrackEvents(lk, store);
 
     lk.connect(url, token).catch((err: Error) => {
         if (activeLiveKit !== lk) {
@@ -628,33 +523,11 @@ export function toggleMic(): Promise<void> {
         if (!activeLiveKit || !activeStore) {
             return;
         }
-        if (activeLiveKit.isMicEnabled()) {
-            await activeLiveKit.disableMic();
-            activeStore.dispatch(setMicEnabled(false));
-        } else {
-            await activeLiveKit.enableMic();
-            activeStore.dispatch(setMicEnabled(true));
-        }
+        await setLocalMic(activeLiveKit, activeStore, !activeLiveKit.isMicEnabled());
     })().finally(() => {
         micToggleInFlight = null;
     });
     return micToggleInFlight;
-}
-
-// Synthetic id: LiveKit's LocalTrack.sid is undefined until publication round-trips.
-function localTrackId(lk: LiveKitRoom, kind: 'video' | 'screen'): string {
-    return `local:${lk.getLocalIdentity()}:${kind}`;
-}
-
-// Publishes the enabled camera into registry and slice so self-view tiles
-// resolve a track; shared by toggle, device-change and rejoin paths.
-function registerLocalCamTrack(store: AnyStore, lk: LiveKitRoom): void {
-    if (!lk.camTrack) {
-        return;
-    }
-    const trackId = localTrackId(lk, 'video');
-    trackRegistry.register(trackId, lk.camTrack);
-    store.dispatch(trackSubscribed({participantId: lk.getLocalIdentity(), kind: 'video', trackId}));
 }
 
 export function toggleCam(): Promise<void> {
@@ -665,19 +538,7 @@ export function toggleCam(): Promise<void> {
         if (!activeLiveKit || !activeStore) {
             return;
         }
-        const lk = activeLiveKit;
-        const localId = lk.getLocalIdentity();
-        if (lk.isCamEnabled()) {
-            const trackId = localTrackId(lk, 'video');
-            trackRegistry.unregister(trackId);
-            activeStore.dispatch(trackUnsubscribed({participantId: localId, kind: 'video'}));
-            await lk.disableCam();
-            activeStore.dispatch(setCamEnabled(false));
-        } else {
-            await lk.enableCam();
-            registerLocalCamTrack(activeStore, lk);
-            activeStore.dispatch(setCamEnabled(true));
-        }
+        await setLocalCam(activeLiveKit, activeStore, !activeLiveKit.isCamEnabled());
     })().finally(() => {
         camToggleInFlight = null;
     });
@@ -687,45 +548,14 @@ export function toggleCam(): Promise<void> {
 // Re-publish the active track against the newly-selected device. No-op if
 // not in a live call or if the device is not currently active.
 export async function applyMicDeviceChange(): Promise<void> {
-    if (!activeLiveKit || !activeStore) {
-        return;
-    }
-    if (!activeLiveKit.isMicEnabled()) {
-        return;
-    }
-    try {
-        await activeLiveKit.disableMic();
-        await activeLiveKit.enableMic();
-    } catch (err) {
-        // Re-enable failed (permission revoked, device unplugged, etc.); the
-        // mic is gone, so Redux must reflect that or the UI will show an
-        // active mic indicator without an actual stream.
-        activeStore.dispatch(setMicEnabled(false));
-        // eslint-disable-next-line no-console
-        console.warn('[opentalk] applyMicDeviceChange failed:', (err as Error).message);
+    if (activeLiveKit && activeStore) {
+        await reapplyMicDevice(activeLiveKit, activeStore);
     }
 }
 
 export async function applyCamDeviceChange(): Promise<void> {
-    if (!activeLiveKit || !activeStore) {
-        return;
-    }
-    const lk = activeLiveKit;
-    if (!lk.isCamEnabled()) {
-        return;
-    }
-    const localId = lk.getLocalIdentity();
-    const oldTrackId = localTrackId(lk, 'video');
-    try {
-        trackRegistry.unregister(oldTrackId);
-        activeStore.dispatch(trackUnsubscribed({participantId: localId, kind: 'video'}));
-        await lk.disableCam();
-        await lk.enableCam();
-        registerLocalCamTrack(activeStore, lk);
-    } catch (err) {
-        activeStore.dispatch(setCamEnabled(false));
-        // eslint-disable-next-line no-console
-        console.warn('[opentalk] applyCamDeviceChange failed:', (err as Error).message);
+    if (activeLiveKit && activeStore) {
+        await reapplyCamDevice(activeLiveKit, activeStore);
     }
 }
 
@@ -744,57 +574,10 @@ async function doToggleScreenShare(): Promise<void> {
         return;
     }
     const lk = activeLiveKit;
-    const localId = lk.getLocalIdentity();
     if (lk.isScreenShareEnabled()) {
-        const trackId = localTrackId(lk, 'screen');
-        trackRegistry.unregister(trackId);
-        activeStore.dispatch(trackUnsubscribed({participantId: localId, kind: 'screen'}));
-        await lk.disableScreenShare();
-        activeStore.dispatch(setScreenShareEnabled(false));
+        await stopLocalScreenShare(lk, activeStore);
     } else {
-        try {
-            let usedGetDisplayMedia = false;
-            try {
-                const stream = await navigator.mediaDevices.getDisplayMedia({video: true, audio: false});
-                await lk.enableScreenShareFromStream(stream);
-                usedGetDisplayMedia = true;
-            } catch (gdmErr) {
-                if (!isElectron()) {
-                    throw gdmErr;
-                }
-                // eslint-disable-next-line no-console
-                console.warn('[opentalk] getDisplayMedia failed, trying Electron postMessage bridge', gdmErr);
-            }
-            if (!usedGetDisplayMedia) {
-                const sources = await getDesktopSources().catch((e: Error) => {
-                    // eslint-disable-next-line no-console
-                    console.warn('[opentalk] getDesktopSources failed:', e.message);
-                    throw e;
-                });
-                if (sources.length === 0) {
-                    // eslint-disable-next-line no-alert
-                    window.alert(t({de: 'Keine Bildschirme/Fenster verfügbar zum Teilen.', en: 'No screens or windows available to share.'}));
-                    return;
-                }
-                const sourceId = await pickScreenSource(sources);
-                if (!sourceId) {
-                    return;
-                }
-                const stream = await captureDesktopStream(sourceId);
-                await lk.enableScreenShareFromStream(stream);
-            }
-
-            const screenTrack = lk.getLocalScreenTrack();
-            if (screenTrack) {
-                const trackId = localTrackId(lk, 'screen');
-                trackRegistry.register(trackId, screenTrack);
-                activeStore.dispatch(trackSubscribed({participantId: localId, kind: 'screen', trackId}));
-            }
-            activeStore.dispatch(setScreenShareEnabled(true));
-        } catch (err) {
-            // eslint-disable-next-line no-console
-            console.warn('[opentalk] enableScreenShare failed:', (err as Error).message);
-        }
+        await startLocalScreenShare(lk, activeStore);
     }
 }
 
