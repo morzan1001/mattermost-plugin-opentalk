@@ -16,38 +16,6 @@ import (
 // MeetingPostType is the Post.Type value the webapp registers a renderer for.
 const MeetingPostType = "custom_opentalk_meeting"
 
-// formatRelativeAge returns a short locale-aware "X ago" string for the given
-// past time. Granularities: "just now" (< 60s), "Nm" (< 1h), "Nh" (< 24h),
-// "Nd" (>= 24h). Negative or zero durations are clamped to "just now".
-func formatRelativeAge(then time.Time, locale string) string {
-	d := time.Since(then)
-	if d < time.Minute {
-		return i18n.T(locale, i18n.Translatable{
-			DE: "gerade eben",
-			EN: "just now",
-		})
-	}
-	if d < time.Hour {
-		mins := int(d / time.Minute)
-		return i18n.T(locale, i18n.Translatable{
-			DE: fmt.Sprintf("vor %d Min", mins),
-			EN: fmt.Sprintf("%d min ago", mins),
-		})
-	}
-	if d < 24*time.Hour {
-		hrs := int(d / time.Hour)
-		return i18n.T(locale, i18n.Translatable{
-			DE: fmt.Sprintf("vor %d Std", hrs),
-			EN: fmt.Sprintf("%d h ago", hrs),
-		})
-	}
-	days := int(d / (24 * time.Hour))
-	return i18n.T(locale, i18n.Translatable{
-		DE: fmt.Sprintf("vor %d Tagen", days),
-		EN: fmt.Sprintf("%d d ago", days),
-	})
-}
-
 // formatDuration returns a short locale-neutral duration like "5m" or "1h 23m"
 // from a positive seconds count.
 func formatDuration(durationSeconds int64) string {
@@ -118,24 +86,20 @@ func DialInLine(am *store.ActiveMeeting, locale string) string {
 // hostDisplayName is used here because attachments are visual fallbacks (mattermost-mobile).
 func buildStartedAttachment(am *store.ActiveMeeting, frontendURL, hostDisplayName, locale string, isDM bool) []*model.MessageAttachment {
 	roomURL := fmt.Sprintf("%s/room/%s", frontendURL, am.RoomID)
-	startedAt := am.CreatedAt
 
 	title := i18n.T(locale, i18n.Translatable{
 		DE: "OpenTalk-Meeting",
 		EN: "OpenTalk meeting",
 	})
 
+	// No start time: the post's own timestamp shows it, and the attachment text is stored, not rendered per viewer.
 	hostLine := fmt.Sprintf("Host: %s", hostDisplayName)
-	startedLine := i18n.T(locale, i18n.Translatable{
-		DE: "Gestartet " + formatRelativeAge(startedAt, locale),
-		EN: "Started " + formatRelativeAge(startedAt, locale),
-	})
 	joinLine := i18n.T(locale, i18n.Translatable{
 		DE: fmt.Sprintf("**[Meeting beitreten](%s)**", roomURL),
 		EN: fmt.Sprintf("**[Join meeting](%s)**", roomURL),
 	})
 
-	body := hostLine + "\n" + startedLine
+	body := hostLine
 	if am.DialInNumber != "" {
 		body += "\n" + DialInLine(am, locale)
 	}
@@ -194,9 +158,8 @@ func buildStartedAttachment(am *store.ActiveMeeting, frontendURL, hostDisplayNam
 // ApplyEndedStatus mutates an existing meeting-post in place to mark the meeting
 // as ended. locale is the host locale (matching the started card); pass "" for English.
 func ApplyEndedStatus(p *model.Post, endedAt time.Time, locale string) {
-	startedAtRaw := p.GetProp("started_at")
 	var duration int64
-	switch v := startedAtRaw.(type) {
+	switch v := p.GetProp("started_at").(type) {
 	case int64:
 		duration = endedAt.Unix() - v
 	case float64:
@@ -206,46 +169,28 @@ func ApplyEndedStatus(p *model.Post, endedAt time.Time, locale string) {
 	p.AddProp("ended_at", endedAt.Unix())
 	p.AddProp("duration_seconds", duration)
 
-	rebuildAttachmentForStatus(p, "ENDED", endedAt, duration, locale)
-}
-
-// ApplyMissedStatus mutates the post in place to reflect a "missed" custom-
-// post-status (DM call where all recipients declined or timed out).
-func ApplyMissedStatus(p *model.Post, when time.Time, locale string) {
-	if p.Props == nil {
-		p.Props = model.StringInterface{}
+	text := i18n.T(locale, i18n.Translatable{DE: "Beendet.", EN: "Ended."})
+	if duration > 0 {
+		text = i18n.T(locale, i18n.Translatable{
+			DE: fmt.Sprintf("Beendet, Dauer %s.", formatDuration(duration)),
+			EN: fmt.Sprintf("Ended, duration %s.", formatDuration(duration)),
+		})
 	}
-	p.AddProp("status", "MISSED")
-	p.AddProp("ended_at", when.Unix())
-
-	rebuildAttachmentForStatus(p, "MISSED", when, 0, locale)
+	p.AddProp("attachments", []*model.MessageAttachment{{
+		Title: i18n.T(locale, i18n.Translatable{DE: "OpenTalk-Meeting (beendet)", EN: "OpenTalk meeting (ended)"}),
+		Text:  text,
+		Color: "#9e9e9e",
+	}})
 }
 
-func rebuildAttachmentForStatus(p *model.Post, status string, when time.Time, durationSeconds int64, locale string) {
+// ApplyMissedStatus mutates the post in place to mark a DM or GM call that every recipient declined.
+func ApplyMissedStatus(p *model.Post, at time.Time, locale string) {
 	hostName, _ := p.GetProp("host_display_name").(string)
 	if hostName == "" {
 		hostName, _ = p.GetProp("host_username").(string)
 	}
-
-	if status == "ENDED" {
-		text := i18n.T(locale, i18n.Translatable{
-			DE: "Beendet " + formatRelativeAge(when, locale) + ".",
-			EN: "Ended " + formatRelativeAge(when, locale) + ".",
-		})
-		if durationSeconds > 0 {
-			text = i18n.T(locale, i18n.Translatable{
-				DE: fmt.Sprintf("Beendet %s, Dauer %s.", formatRelativeAge(when, locale), formatDuration(durationSeconds)),
-				EN: fmt.Sprintf("Ended %s, duration %s.", formatRelativeAge(when, locale), formatDuration(durationSeconds)),
-			})
-		}
-		p.AddProp("attachments", []*model.MessageAttachment{{
-			Title: i18n.T(locale, i18n.Translatable{DE: "OpenTalk-Meeting (beendet)", EN: "OpenTalk meeting (ended)"}),
-			Text:  text,
-			Color: "#9e9e9e",
-		}})
-		return
-	}
-
+	p.AddProp("status", "MISSED")
+	p.AddProp("ended_at", at.Unix())
 	p.AddProp("attachments", []*model.MessageAttachment{{
 		Title: i18n.T(locale, i18n.Translatable{DE: "OpenTalk-Meeting (verpasst)", EN: "OpenTalk meeting (missed)"}),
 		Text:  i18n.T(locale, i18n.Translatable{DE: fmt.Sprintf("Verpasster Anruf von %s.", hostName), EN: fmt.Sprintf("Missed call from %s.", hostName)}),

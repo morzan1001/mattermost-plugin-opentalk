@@ -58,6 +58,22 @@ func TestBuildMeetingPost_WithoutDialInHasNoDialInProps(t *testing.T) {
 	assert.NotContains(t, post.Attachments()[0].Text, "Dial-in")
 }
 
+// Attachment text is stored once and shown as is on mobile, so it must not say "just now".
+func TestMeetingCardTextHasNoRelativeTimes(t *testing.T) {
+	started := time.Now().Add(-35 * time.Minute)
+	p := BuildMeetingPost(&store.ActiveMeeting{ChannelID: "ch-1", RoomID: "r", CreatedAt: started},
+		"https://o.example", "u", "Alice", "en", true)
+	assert.Equal(t, "Host: Alice\n\n**[Join meeting](https://o.example/room/r)**\n", p.Attachments()[0].Text)
+
+	ApplyEndedStatus(p, started.Add(35*time.Minute), "en")
+	assert.Equal(t, "Ended, duration 35m.", p.Attachments()[0].Text)
+
+	p = BuildMeetingPost(&store.ActiveMeeting{ChannelID: "ch-1", RoomID: "r", CreatedAt: started},
+		"https://o.example", "u", "Alice", "de", true)
+	ApplyEndedStatus(p, started, "de")
+	assert.Equal(t, "Beendet.", p.Attachments()[0].Text)
+}
+
 func TestApplyEndedStatus_UpdatesProps(t *testing.T) {
 	p := BuildMeetingPost(&store.ActiveMeeting{
 		ChannelID: "ch-1",
