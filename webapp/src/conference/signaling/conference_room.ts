@@ -463,6 +463,7 @@ export class ConferenceRoom {
             this.sendName = false;
             this.peers = new Map();
             this.waiting = new Map();
+            this.rejectLivekitRequests('sent to the waiting room');
             this.emit('waiting');
         });
         listener.on(ModerationNamespace, 'accepted', () => {
@@ -709,13 +710,17 @@ export class ConferenceRoom {
     private shutdown(): void {
         this.state = 'closed';
         clearTimeout(this.joinDeadline);
-        for (const request of this.livekitRequests.values()) {
-            clearTimeout(request.timer);
-            request.reject(new Error('signaling closed'));
-        }
-        this.livekitRequests.clear();
+        this.rejectLivekitRequests('signaling closed');
         this.listener?.dispose();
         this.socket?.disconnect();
+    }
+
+    private rejectLivekitRequests(reason: string): void {
+        for (const request of this.livekitRequests.values()) {
+            clearTimeout(request.timer);
+            request.reject(new Error(reason));
+        }
+        this.livekitRequests.clear();
     }
 
     private failJoin(err: Error): void {

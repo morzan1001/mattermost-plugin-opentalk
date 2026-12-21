@@ -740,6 +740,15 @@ describe('ConferenceRoom moderation', () => {
         expect(onConnected.mock.calls[0][0].peers.map((p: {id: string}) => p.id)).toEqual(['carol']);
     });
 
+    it('gives up a pending LiveKit request when sent to the waiting room', async () => {
+        const {room, ws} = await makeConnectedRoom();
+        const access = room.requestLivekitAccess();
+
+        emitModeration(ws, {message: 'sent_to_waiting_room'});
+
+        await expect(access).rejects.toThrow('sent to the waiting room');
+    });
+
     it('drops the session as recoverable when re-entry after the waiting room stalls', async () => {
         jest.useFakeTimers();
         try {

@@ -1065,6 +1065,26 @@ describe('auto rejoin', () => {
         expectCameraRestored(restoredLk);
     });
 
+    it('does not rejoin when a moderator moved the user to the waiting room during a media recovery', async () => {
+        const store = await connectWithLiveCamera();
+        const signaling = c();
+        let rejectAccess!: (e: Error) => void;
+        helpers.reg.livekitAccessFactory = () => new Promise((_resolve, reject) => {
+            rejectAccess = reject;
+        });
+        dispatched = [];
+        lkRoom().trigger('disconnected', {recoverable: true});
+        await flush();
+
+        signaling.trigger('waiting');
+        rejectAccess(new Error('sent to the waiting room'));
+        await flush();
+
+        expect(signaling.leave).not.toHaveBeenCalled();
+        expect(reconnectAttempts()).toEqual([]);
+        expect(selectSession(store.getState()).status).toBe('waiting');
+    });
+
     it('falls back to a full rejoin when media cannot reconnect with the fresh credentials', async () => {
         await connectWithLiveCamera();
         const signalingBeforeDrop = c();

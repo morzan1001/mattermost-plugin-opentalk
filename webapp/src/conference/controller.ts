@@ -77,6 +77,7 @@ import {
     selectReconnectAttempt,
     selectRoomID,
     selectSession,
+    selectSessionStatus,
     selectVideoBlockedByConsent,
 } from '../util/selectors';
 
@@ -287,7 +288,8 @@ async function establishConference(
                 bringUpLiveKit(access, store, {joinMuted: false, onDrop: mediaDropped, onConnectFailure: () => rejoinAfterDrop(mediaWanted)});
             }).
             catch(() => {
-                if (activeClient === client) {
+                // Sent to the waiting room meanwhile: readmission brings fresh credentials.
+                if (activeClient === client && selectSessionStatus(store.getState()) !== 'waiting') {
                     rejoinAfterDrop(mediaWanted);
                 }
             });
