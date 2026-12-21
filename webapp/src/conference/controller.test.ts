@@ -1884,6 +1884,24 @@ describe('LiveKit track events', () => {
         expect(unsub?.payload?.participantId).toBe('uuid-remote');
     });
 
+    it("files a shared tab's audio apart from the participant's microphone", async () => {
+        await connectWithLiveKit();
+        dispatched = [];
+        lkRoom().trigger('track_subscribed', {
+            participant: {identity: 'uuid-remote:conn-9'},
+            publication: {trackSid: 't-tab', source: 'screen_share_audio'},
+            track: {kind: 'audio', sid: 't-tab'},
+        });
+        lkRoom().trigger('track_unsubscribed', {
+            participant: {identity: 'uuid-remote:conn-9'},
+            publication: {trackSid: 't-tab', source: 'screen_share_audio'},
+            track: {kind: 'audio', sid: 't-tab'},
+        });
+
+        expect(dispatched.find((a) => a.type === 'opentalk/tracks/subscribed')?.payload).toEqual({participantId: 'uuid-remote', kind: 'screen_audio', trackId: 't-tab'});
+        expect(dispatched.find((a) => a.type === 'opentalk/tracks/unsubscribed')?.payload).toEqual({participantId: 'uuid-remote', kind: 'screen_audio', trackId: 't-tab'});
+    });
+
     it('disables the mic button when the local mic track is muted server-side', async () => {
         await connectWithLiveKit();
         lkRoom().getLocalIdentity.mockReturnValue('local-id');

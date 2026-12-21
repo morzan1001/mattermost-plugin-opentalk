@@ -40,10 +40,10 @@ const AudioRenderer: React.FC = () => {
     const audioTracks = useMemo<RemoteAudio[]>(() => {
         const list: RemoteAudio[] = [];
         for (const [participantId, tr] of Object.entries(tracksByParticipant)) {
-            // eslint-disable-next-line @typescript-eslint/no-explicit-any
-            const track = (tr as any).audioTrackId;
-            if (track) {
-                list.push({participantId, trackId: track});
+            for (const trackId of [tr.audioTrackId, tr.screenAudioTrackId]) {
+                if (trackId) {
+                    list.push({participantId, trackId});
+                }
             }
         }
         return list;

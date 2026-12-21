@@ -43,8 +43,9 @@ export async function setLocalCam(lk: LiveKitRoom, store: AnyStore, on: boolean)
         await lk.enableCam();
         registerLocalCamTrack(store, lk);
     } else {
-        trackRegistry.unregister(localTrackId(lk, 'video'));
-        store.dispatch(trackUnsubscribed({participantId: lk.getLocalIdentity(), kind: 'video'}));
+        const trackId = localTrackId(lk, 'video');
+        trackRegistry.unregister(trackId);
+        store.dispatch(trackUnsubscribed({participantId: lk.getLocalIdentity(), kind: 'video', trackId}));
         await lk.disableCam();
     }
     store.dispatch(setCamEnabled(on));
@@ -72,8 +73,9 @@ export async function reapplyCamDevice(lk: LiveKitRoom, store: AnyStore): Promis
         return;
     }
     try {
-        trackRegistry.unregister(localTrackId(lk, 'video'));
-        store.dispatch(trackUnsubscribed({participantId: lk.getLocalIdentity(), kind: 'video'}));
+        const trackId = localTrackId(lk, 'video');
+        trackRegistry.unregister(trackId);
+        store.dispatch(trackUnsubscribed({participantId: lk.getLocalIdentity(), kind: 'video', trackId}));
         await lk.disableCam();
         await lk.enableCam();
         registerLocalCamTrack(store, lk);
@@ -85,8 +87,9 @@ export async function reapplyCamDevice(lk: LiveKitRoom, store: AnyStore): Promis
 }
 
 export async function stopLocalScreenShare(lk: LiveKitRoom, store: AnyStore): Promise<void> {
-    trackRegistry.unregister(localTrackId(lk, 'screen'));
-    store.dispatch(trackUnsubscribed({participantId: lk.getLocalIdentity(), kind: 'screen'}));
+    const trackId = localTrackId(lk, 'screen');
+    trackRegistry.unregister(trackId);
+    store.dispatch(trackUnsubscribed({participantId: lk.getLocalIdentity(), kind: 'screen', trackId}));
     await lk.disableScreenShare();
     store.dispatch(setScreenShareEnabled(false));
 }
@@ -139,13 +142,17 @@ export async function startLocalScreenShare(lk: LiveKitRoom, store: AnyStore): P
 
 // Mirrors subscribed tracks, speakers and mute states of a LiveKit room into Redux.
 export function bindTrackEvents(lk: LiveKitRoom, store: AnyStore): void {
-    // Screen share is also kind:'video'; branch on source or it overwrites the camera tile.
+    // Screen share is also kind:'video' and its tab audio kind:'audio'; branch on
+    // source or they overwrite the camera tile and the microphone.
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const trackKindOf = (sub: any): TrackKind => {
+        const source = sub.publication?.source ?? sub.track?.source;
+        if (source === 'screen_share_audio') {
+            return 'screen_audio';
+        }
         if (sub.track?.kind === 'audio') {
             return 'audio';
         }
-        const source = sub.publication?.source ?? sub.track?.source;
         if (source === 'screen_share' || source === 'screenShare' || source === 'screen-share') {
             return 'screen';
         }
@@ -169,12 +176,14 @@ export function bindTrackEvents(lk: LiveKitRoom, store: AnyStore): void {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     lk.on('track_unsubscribed', (sub: any) => {
         const trackId: string = sub.publication?.trackSid ?? sub.track?.sid;
-        if (trackId) {
-            trackRegistry.unregister(trackId);
+        if (!trackId) {
+            return;
         }
+        trackRegistry.unregister(trackId);
         store.dispatch(trackUnsubscribed({
             participantId: participantIdFromIdentity(sub.participant.identity),
             kind: trackKindOf(sub),
+            trackId,
         }));
     });
 
@@ -203,8 +212,9 @@ export function bindTrackEvents(lk: LiveKitRoom, store: AnyStore): void {
     // OS share controls end the screen track outside our toggle path; clear
     // the publication out of Redux and the registry.
     lk.on('local_screen_share_ended', () => {
-        trackRegistry.unregister(localTrackId(lk, 'screen'));
-        store.dispatch(trackUnsubscribed({participantId: lk.getLocalIdentity(), kind: 'screen'}));
+        const trackId = localTrackId(lk, 'screen');
+        trackRegistry.unregister(trackId);
+        store.dispatch(trackUnsubscribed({participantId: lk.getLocalIdentity(), kind: 'screen', trackId}));
         store.dispatch(setScreenShareEnabled(false));
     });
 }

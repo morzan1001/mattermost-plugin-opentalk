@@ -40,6 +40,24 @@ describe('AudioRenderer', () => {
         expect(container.querySelectorAll('audio').length).toBe(0);
     });
 
+    it("plays a shared tab's audio next to the sharer's microphone", () => {
+        const store = makeStore({
+            session: {status: 'connected'},
+            tracks: {
+                perParticipant: {
+                    p1: {audioTrackId: 'mic-1', screenAudioTrackId: 'tab-1', screenTrackId: 's1'},
+                },
+                activeSpeakers: [],
+            },
+        });
+        const {container} = render(
+            <Provider store={store}>
+                <AudioRenderer/>
+            </Provider>,
+        );
+        expect(container.querySelectorAll('audio').length).toBe(2);
+    });
+
     it('renders one <audio> per audio track when connected', () => {
         const store = makeStore({
             session: {status: 'connected'},
