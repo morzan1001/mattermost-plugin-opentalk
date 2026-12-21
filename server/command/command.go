@@ -20,7 +20,6 @@ const Trigger = "opentalk"
 // Connections is the users' OpenTalk connections, implemented by connection.Manager.
 type Connections interface {
 	Load(mmUserID string) (*store.UserInfo, error)
-	WithAccessToken(ctx context.Context, mmUserID string, call func(token string) error) error
 	Disconnect(ctx context.Context, mmUserID string) error
 }
 
