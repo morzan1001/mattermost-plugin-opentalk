@@ -25,7 +25,7 @@ A Mattermost server plugin that deeply integrates the OpenTalk video-conferencin
 ## Build
 
 Prerequisites:
-- Go 1.26.10 (pinned in `.go-version`; recommended: `goenv`)
+- Go 1.27.5 (pinned in `.go-version`; recommended: `goenv`)
 - Node ≥ 24 (version pinned in `.nvmrc`; recommended: `nvm`)
 - GNU Make
 

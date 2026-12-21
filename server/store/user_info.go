@@ -23,7 +23,7 @@ func userInfoKey(mmUserID string) string {
 }
 
 func (s *Store) SaveUserInfo(encKey []byte, info *UserInfo) error {
-	raw, err := json.Marshal(info)
+	raw, err := json.Marshal(info) //nolint:gosec // G117: the JSON is only stored encrypted.
 	if err != nil {
 		return fmt.Errorf("marshal UserInfo: %w", err)
 	}
