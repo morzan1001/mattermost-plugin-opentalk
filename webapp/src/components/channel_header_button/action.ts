@@ -2,7 +2,7 @@ import type {Store, Action} from 'redux';
 
 import type {GlobalState} from '@mattermost/types/store';
 
-import {createMeeting, getOrCreateDeviceSecret, pluginURL} from '../../client/rest';
+import {createMeeting, getOrCreateDeviceSecret, MeetingActiveError, pluginURL} from '../../client/rest';
 import {startConferenceConnection} from '../../conference/controller';
 import {noticeSet} from '../../store/slice_notice';
 import {selectCurrentDisplayName} from '../../util/display_name';
@@ -35,18 +35,16 @@ export function startMeetingAction(store: Store<GlobalState, Action>) {
 
             // Success: the bot-post arrives via the channel WebSocket from
             // Mattermost; nothing else to do here.
-
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        } catch (e: any) {
-            if (e.status === 409 && e.existing?.room_id) {
+        } catch (e: unknown) {
+            if (e instanceof MeetingActiveError) {
                 // A meeting is already active in this channel — auto-join it.
                 const displayName = selectCurrentDisplayName(store.getState());
-                await startConferenceConnection(e.existing.room_id, channel.id, displayName, store);
+                await startConferenceConnection(e.roomID, channel.id, displayName, store);
                 return;
             }
             store.dispatch(noticeSet({
                 kind: 'error',
-                message: `${t({de: 'Meeting konnte nicht erstellt werden', en: 'Failed to create meeting'})}: ${e.message}`,
+                message: `${t({de: 'Meeting konnte nicht erstellt werden', en: 'Failed to create meeting'})}: ${(e as Error).message}`,
             }));
         }
     };

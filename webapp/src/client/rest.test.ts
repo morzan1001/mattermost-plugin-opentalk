@@ -1,4 +1,4 @@
-import {apiURL, createMeeting, dismissIncomingCall, endMeeting, heartbeat, joinMeeting, pluginURL, setRingtonePref} from './rest';
+import {apiURL, createMeeting, dismissIncomingCall, endMeeting, heartbeat, joinMeeting, MeetingActiveError, pluginURL, RestError, setRingtonePref} from './rest';
 
 describe('URLs under a Mattermost subpath', () => {
     afterEach(() => {
@@ -66,22 +66,49 @@ describe('joinMeeting', () => {
         expect(url).toContain('/api/v1/meetings/room%2Fwith%23special%20chars/join');
     });
 
-    it('throws on non-ok response with status + body in message', async () => {
-        mockFetch.mockResolvedValue({
-            ok: false,
-            status: 502,
-            text: async () => 'bad gateway',
-        });
-        await expect(joinMeeting('room-1', 'ch-1', 'dev')).rejects.toThrow(/502.*bad gateway/);
+    it('rejects with the status and the error code of the JSON body', async () => {
+        mockFetch.mockResolvedValue({ok: false, status: 401, json: async () => ({error: 'reauth_required'})});
+        const err = await joinMeeting('room-1', 'ch-1', 'dev').catch((e: unknown) => e);
+        expect(err).toBeInstanceOf(RestError);
+        expect(err).toMatchObject({status: 401, code: 'reauth_required'});
     });
 
-    it('throws on 404 (no active meeting)', async () => {
-        mockFetch.mockResolvedValue({
-            ok: false,
-            status: 404,
-            text: async () => 'no active meeting in this channel',
-        });
-        await expect(joinMeeting('room-1', 'ch-1', 'dev')).rejects.toThrow(/404/);
+    it('rejects without a code when the body is not plugin JSON', async () => {
+        mockFetch.mockResolvedValue({ok: false, status: 400, json: async () => Promise.reject(new SyntaxError('Unexpected token'))});
+        const err = await joinMeeting('room-1', 'ch-1', 'dev').catch((e: unknown) => e);
+        expect(err).toMatchObject({status: 400, code: undefined});
+    });
+});
+
+describe('createMeeting', () => {
+    const mockFetch = jest.fn();
+    beforeEach(() => {
+        global.fetch = mockFetch;
+        mockFetch.mockReset();
+    });
+
+    it('reports a meeting already running in the channel with its room', async () => {
+        mockFetch.mockResolvedValue({ok: false, status: 409, json: async () => ({error: 'meeting_active', room_id: 'room-7', post_id: 'p', host_user_id: 'u'})});
+        const err = await createMeeting('ch-1', 'dev').catch((e: unknown) => e);
+        expect(err).toBeInstanceOf(MeetingActiveError);
+        expect(err).toMatchObject({status: 409, roomID: 'room-7'});
+    });
+
+    it('treats a 409 without a room as a plain failure', async () => {
+        mockFetch.mockResolvedValue({ok: false, status: 409, json: async () => ({error: 'conflict'})});
+        const err = await createMeeting('ch-1', 'dev').catch((e: unknown) => e);
+        expect(err).not.toBeInstanceOf(MeetingActiveError);
+        expect(err).toMatchObject({status: 409, code: 'conflict'});
+    });
+
+    it.each([
+        [401, 'unauthorized'],
+        [401, 'reauth_required'],
+        [502, 'opentalk_token_rejected'],
+        [503, 'opentalk_unavailable'],
+    ])('carries status %i with code %s', async (status, code) => {
+        mockFetch.mockResolvedValue({ok: false, status, json: async () => ({error: code})});
+        await expect(createMeeting('ch-1', 'dev')).rejects.toMatchObject({status, code});
     });
 });
 
@@ -108,8 +135,8 @@ describe('setRingtonePref', () => {
     });
 
     it('throws on non-ok responses', async () => {
-        mockFetch.mockResolvedValue({ok: false, status: 500, text: async () => 'save failed'});
-        await expect(setRingtonePref(false)).rejects.toThrow(/500/);
+        mockFetch.mockResolvedValue({ok: false, status: 500, json: async () => ({error: 'save failed'})});
+        await expect(setRingtonePref(false)).rejects.toMatchObject({status: 500});
     });
 });
 
@@ -135,8 +162,8 @@ describe('endMeeting', () => {
     });
 
     it('throws on non-ok responses', async () => {
-        mockFetch.mockResolvedValue({ok: false, status: 403});
-        await expect(endMeeting('ch-1')).rejects.toThrow('endMeeting failed: 403');
+        mockFetch.mockResolvedValue({ok: false, status: 403, json: async () => ({error: 'forbidden'})});
+        await expect(endMeeting('ch-1')).rejects.toMatchObject({status: 403, code: 'forbidden'});
     });
 });
 
@@ -145,7 +172,7 @@ describe('state-changing requests', () => {
     beforeEach(() => {
         global.fetch = mockFetch;
         mockFetch.mockReset();
-        mockFetch.mockResolvedValue({ok: true, status: 200, json: async () => ({websocket_url: 'wss://x'})});
+        mockFetch.mockResolvedValue({ok: true, status: 200, json: async () => ({room_id: 'room-1', websocket_url: 'wss://x'})});
     });
 
     afterEach(() => {
@@ -169,6 +196,17 @@ describe('state-changing requests', () => {
         const [, init] = mockFetch.mock.calls[0];
         expect(init.headers['X-CSRF-Token']).toBe('csrf-token');
         expect(init.headers['X-Requested-With']).toBe('XMLHttpRequest');
+    });
+
+    it.each([
+        ['heartbeat', () => heartbeat('ch-1')],
+        ['dismissIncomingCall', () => dismissIncomingCall('ch-1', 'room-1')],
+        ['endMeeting', () => endMeeting('ch-1')],
+        ['setRingtonePref', () => setRingtonePref(true)],
+    ])('%s rejects with the status and the error code', async (_name, call) => {
+        mockFetch.mockResolvedValue({ok: false, status: 401, json: async () => ({error: 'unauthorized'})});
+
+        await expect(call()).rejects.toMatchObject({status: 401, code: 'unauthorized'});
     });
 
     it('omits X-CSRF-Token without an MMCSRF cookie', async () => {

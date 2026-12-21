@@ -20,7 +20,6 @@ export function apiURL(path: string): string {
 
 export interface CreateMeetingResponse {
     room_id: string;
-    post_id: string;
     websocket_url: string;
 }
 
@@ -56,25 +55,59 @@ export function csrfHeaders(): Record<string, string> {
     return headers;
 }
 
-export async function createMeeting(channelID: string, deviceSecret: string): Promise<CreateMeetingResponse> {
-    const r = await fetch(pluginURL('/api/v1/meetings'), {
+// The plugin answers failures with a JSON {"error": "<code>"}; other bodies (plain-text 400s, proxy pages) leave code unset.
+export class RestError extends Error {
+    constructor(public readonly status: number, public readonly code?: string) {
+        super(code ? `HTTP ${status}: ${code}` : `HTTP ${status}`);
+        this.name = 'RestError';
+    }
+}
+
+// createMeeting found a meeting already running in the channel.
+export class MeetingActiveError extends RestError {
+    constructor(code: string | undefined, public readonly roomID: string) {
+        super(409, code);
+        this.name = 'MeetingActiveError';
+    }
+}
+
+async function readBody(r: Response): Promise<Record<string, unknown>> {
+    try {
+        const body: unknown = await r.json();
+        return typeof body === 'object' && body !== null ? body as Record<string, unknown> : {};
+    } catch {
+        return {};
+    }
+}
+
+function errorCode(body: Record<string, unknown>): string | undefined {
+    return typeof body.error === 'string' ? body.error : undefined;
+}
+
+async function restError(r: Response): Promise<RestError> {
+    return new RestError(r.status, errorCode(await readBody(r)));
+}
+
+function post(path: string, body: object): Promise<Response> {
+    return fetch(pluginURL(path), {
         method: 'POST',
         headers: {
             'Content-Type': 'application/json',
             ...csrfHeaders(),
         },
         credentials: 'include',
-        body: JSON.stringify({channel_id: channelID, device_secret: deviceSecret}),
+        body: JSON.stringify(body),
     });
+}
+
+export async function createMeeting(channelID: string, deviceSecret: string): Promise<CreateMeetingResponse> {
+    const r = await post('/api/v1/meetings', {channel_id: channelID, device_secret: deviceSecret});
     if (r.status === 409) {
-        const body = (await r.json()) as {error?: string; room_id: string; post_id?: string; host_user_id?: string};
-        const err: Error & {status?: number; existing?: typeof body} = new Error(body.error ?? 'meeting already active');
-        err.status = 409;
-        err.existing = body;
-        throw err;
+        const body = await readBody(r);
+        throw typeof body.room_id === 'string' ? new MeetingActiveError(errorCode(body), body.room_id) : new RestError(409, errorCode(body));
     }
     if (!r.ok) {
-        throw new Error(`createMeeting failed: ${r.status}`);
+        throw await restError(r);
     }
     return (await r.json()) as CreateMeetingResponse;
 }
@@ -84,18 +117,9 @@ export interface JoinMeetingResponse {
 }
 
 export async function joinMeeting(roomID: string, channelID: string, deviceSecret: string): Promise<JoinMeetingResponse> {
-    const r = await fetch(pluginURL(`/api/v1/meetings/${encodeURIComponent(roomID)}/join`), {
-        method: 'POST',
-        headers: {
-            'Content-Type': 'application/json',
-            ...csrfHeaders(),
-        },
-        credentials: 'include',
-        body: JSON.stringify({channel_id: channelID, device_secret: deviceSecret}),
-    });
+    const r = await post(`/api/v1/meetings/${encodeURIComponent(roomID)}/join`, {channel_id: channelID, device_secret: deviceSecret});
     if (!r.ok) {
-        const text = await r.text();
-        throw new Error(`joinMeeting ${r.status}: ${text}`);
+        throw await restError(r);
     }
     const body = (await r.json()) as Partial<JoinMeetingResponse>;
     if (!body.websocket_url) {
@@ -105,65 +129,30 @@ export async function joinMeeting(roomID: string, channelID: string, deviceSecre
 }
 
 export async function heartbeat(channelID: string): Promise<void> {
-    const r = await fetch(pluginURL('/api/v1/meetings/heartbeat'), {
-        method: 'POST',
-        headers: {
-            'Content-Type': 'application/json',
-            ...csrfHeaders(),
-        },
-        credentials: 'include',
-        body: JSON.stringify({channel_id: channelID}),
-    });
-
-    // fetch only rejects on network errors; a 5xx would otherwise be swallowed,
-    // defeating the caller's failure logging.
+    const r = await post('/api/v1/meetings/heartbeat', {channel_id: channelID});
     if (!r.ok) {
-        throw new Error(`heartbeat failed: ${r.status}`);
+        throw await restError(r);
     }
 }
 
 export async function endMeeting(channelID: string): Promise<void> {
-    const r = await fetch(pluginURL('/api/v1/meetings/end'), {
-        method: 'POST',
-        headers: {
-            'Content-Type': 'application/json',
-            ...csrfHeaders(),
-        },
-        credentials: 'include',
-        body: JSON.stringify({channel_id: channelID}),
-    });
+    const r = await post('/api/v1/meetings/end', {channel_id: channelID});
     if (!r.ok) {
-        throw new Error(`endMeeting failed: ${r.status}`);
+        throw await restError(r);
     }
 }
 
 export async function dismissIncomingCall(channelID: string, roomID: string): Promise<void> {
-    const r = await fetch(pluginURL('/api/v1/meetings/dismiss'), {
-        method: 'POST',
-        headers: {
-            'Content-Type': 'application/json',
-            ...csrfHeaders(),
-        },
-        credentials: 'include',
-        body: JSON.stringify({channel_id: channelID, room_id: roomID}),
-    });
-    if (!r.ok && r.status !== 204) {
-        throw new Error(`dismiss failed: ${r.status}`);
+    const r = await post('/api/v1/meetings/dismiss', {channel_id: channelID, room_id: roomID});
+    if (!r.ok) {
+        throw await restError(r);
     }
 }
 
 export async function setRingtonePref(enabled: boolean): Promise<void> {
-    const r = await fetch(pluginURL('/api/v1/ringtone'), {
-        method: 'POST',
-        headers: {
-            'Content-Type': 'application/json',
-            ...csrfHeaders(),
-        },
-        credentials: 'include',
-        body: JSON.stringify({enabled}),
-    });
+    const r = await post('/api/v1/ringtone', {enabled});
     if (!r.ok) {
-        throw new Error(`setRingtonePref failed: ${r.status}`);
+        throw await restError(r);
     }
 }
 
