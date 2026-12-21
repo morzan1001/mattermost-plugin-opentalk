@@ -93,7 +93,8 @@ func TestRing_SaveFailure_SkipsBroadcast(t *testing.T) {
 		t.Run(sub, func(t *testing.T) {
 			api := &plugintest.API{}
 			api.On("KVSetWithExpiry", "ring_u1", mock.Anything, mock.Anything).
-				Return(&model.AppError{Message: "kv down"})
+				Return(&model.AppError{Message: "pq: connection to db-7.corp refused"})
+			api.On("LogWarn", "[opentalk] saving the ringtone setting failed", "user", "u1", "err", mock.Anything).Return()
 			h := newHandler(api)
 			broadcasted := false
 			h.Broadcaster = func(string, map[string]any, *model.WebsocketBroadcast) { broadcasted = true }
@@ -104,7 +105,8 @@ func TestRing_SaveFailure_SkipsBroadcast(t *testing.T) {
 			require.Nil(t, appErr)
 			require.NotNil(t, resp)
 			assert.False(t, broadcasted, "a failed save must not broadcast")
-			assert.Contains(t, resp.Text, "Saving failed")
+			assert.Contains(t, resp.Text, "try again")
+			assert.NotContains(t, resp.Text, "db-7.corp")
 		})
 	}
 }

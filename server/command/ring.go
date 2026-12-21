@@ -1,7 +1,6 @@
 package command
 
 import (
-	"fmt"
 	"strings"
 
 	"github.com/mattermost/mattermost/server/public/model"
@@ -9,13 +8,11 @@ import (
 	"github.com/morzan1001/mattermost-plugin-opentalk/server/i18n"
 )
 
-// saveFailedResponse reports a persistence failure without broadcasting, so
-// the user's tabs never see a state the server did not store.
-func saveFailedResponse(locale string, err error) *model.CommandResponse {
-	return ephemeral(fmt.Sprintf(i18n.T(locale, i18n.Translatable{
-		DE: "Speichern fehlgeschlagen: %v",
-		EN: "Saving failed: %v",
-	}), err))
+// saveFailed reports a persistence failure without broadcasting, so the user's tabs never see a
+// state the server did not store. The store error goes to the log only.
+func (h *Handler) saveFailed(args *model.CommandArgs, locale string, err error) *model.CommandResponse {
+	h.API.LogWarn("[opentalk] saving the ringtone setting failed", "user", args.UserId, "err", err.Error())
+	return ephemeral(i18n.T(locale, tryAgainLater))
 }
 
 // ring handles `/opentalk ring on|off|status` — a slash-command fallback for
@@ -35,7 +32,7 @@ func (h *Handler) ring(args *model.CommandArgs) (*model.CommandResponse, *model.
 	switch sub {
 	case "on", "an", "true", "1":
 		if err := h.Store.SaveRingtone(args.UserId, true); err != nil {
-			return saveFailedResponse(locale, err), nil
+			return h.saveFailed(args, locale, err), nil
 		}
 		h.Broadcaster("ring_setting_changed", map[string]any{
 			"mm_user_id": args.UserId,
@@ -48,7 +45,7 @@ func (h *Handler) ring(args *model.CommandArgs) (*model.CommandResponse, *model.
 
 	case "off", "aus", "false", "0":
 		if err := h.Store.SaveRingtone(args.UserId, false); err != nil {
-			return saveFailedResponse(locale, err), nil
+			return h.saveFailed(args, locale, err), nil
 		}
 		h.Broadcaster("ring_setting_changed", map[string]any{
 			"mm_user_id": args.UserId,
