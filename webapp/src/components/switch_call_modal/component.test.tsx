@@ -262,4 +262,19 @@ describe('SwitchCallModal', () => {
             expect((store as any).dispatchedActions).toContainEqual(incomingCallCleared({channelID: 'ch-1', roomID: 'room-1'}));
         });
     });
+
+    it('shows inside the fullscreen call view, which hides everything else', () => {
+        const fullscreenView = document.createElement('div');
+        document.body.appendChild(fullscreenView);
+        Object.defineProperty(document, 'fullscreenElement', {configurable: true, get: () => fullscreenView});
+        try {
+            const store = makeStore({status: 'connected', channelID: 'ch-0'}, {byChannelID: {'ch-1': mockCall()}});
+            renderModal(store);
+
+            expect(fullscreenView).toContainElement(screen.getByTestId('switch-call-modal'));
+        } finally {
+            Object.defineProperty(document, 'fullscreenElement', {configurable: true, get: () => null});
+            fullscreenView.remove();
+        }
+    });
 });

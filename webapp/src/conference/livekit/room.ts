@@ -222,6 +222,11 @@ export class LiveKitRoom {
         });
     }
 
+    // Plays every attached remote audio element; browsers allow it only inside a user gesture.
+    public startAudio(): Promise<void> {
+        return this.room.startAudio();
+    }
+
     public isScreenShareEnabled(): boolean {
         return this.room.localParticipant.isScreenShareEnabled;
     }

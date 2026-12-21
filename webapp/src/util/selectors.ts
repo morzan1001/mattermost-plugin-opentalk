@@ -45,7 +45,7 @@ export function selectJoinedAt(state: AnyState): number | undefined {
 }
 
 export function selectSession(state: AnyState): import('../store/slice_session').SessionState {
-    return state?.[stateKey]?.session ?? {status: 'idle', participantCount: 0, micEnabled: false, camEnabled: false, screenShareEnabled: false, livekitConnected: false, screenSharePermitted: false, isHost: false, isRoomOwner: false, expanded: false, minimized: false, raiseHandsEnabled: false, reconnectAttempt: 0};
+    return state?.[stateKey]?.session ?? {status: 'idle', participantCount: 0, micEnabled: false, camEnabled: false, screenShareEnabled: false, livekitConnected: false, screenSharePermitted: false, isHost: false, isRoomOwner: false, expanded: false, minimized: false, raiseHandsEnabled: false, reconnectAttempt: 0, audioBlocked: false};
 }
 
 export function selectMicEnabled(state: AnyState): boolean {
@@ -78,6 +78,10 @@ export function selectChannelID(state: AnyState): string | undefined {
 
 export function selectRoomID(state: AnyState): string | undefined {
     return state?.[stateKey]?.session?.roomID as string | undefined;
+}
+
+export function selectAudioBlocked(state: AnyState): boolean {
+    return state?.[stateKey]?.session?.audioBlocked === true;
 }
 
 export function selectReconnectAttempt(state: AnyState): number {

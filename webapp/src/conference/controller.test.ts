@@ -119,6 +119,7 @@ jest.mock('./livekit/room', () => {
         getLocalIdentity = jest.fn().mockReturnValue('local-id');
         getLocalScreenTrack = jest.fn().mockReturnValue(undefined);
         canShareScreen = jest.fn().mockReturnValue(false);
+        startAudio = jest.fn().mockResolvedValue(undefined);
         camTrack: unknown = undefined;
     }
 
@@ -164,6 +165,7 @@ jest.mock('./livekit/track_registry', () => ({
 import {
     activeConferenceChannelID,
     activeConferenceRoomID,
+    resumeRemoteAudio,
     setActiveStore,
     startConferenceConnection,
     leaveActiveConference,
@@ -200,7 +202,7 @@ import {JoinCancelledError, SessionEndedError, type ConnectedEvent} from './sign
 import {endMeeting, getOrCreateDeviceSecret, heartbeat, joinMeeting, RestError} from '../client/rest';
 import pluginReducer from '../store/reducer';
 import {incomingCallReceived, INCOMING_CALL_FRESHNESS_MS} from '../store/slice_incoming_calls';
-import {sessionReducer, setCamEnabled} from '../store/slice_session';
+import {sessionReducer, setAudioBlocked, setCamEnabled} from '../store/slice_session';
 import {selectIncomingCallsByChannelID, selectSession} from '../util/selectors';
 
 const helpers = require('./controller.test.helpers');
@@ -2411,5 +2413,23 @@ describe('rings around a call', () => {
         await leaveActiveConference();
 
         expect(Object.keys(selectIncomingCallsByChannelID(store.getState()))).toEqual(['ch-new']);
+    });
+});
+
+describe('resumeRemoteAudio', () => {
+    it('starts the blocked remote audio and drops the prompt once it plays', async () => {
+        const store = makeTestStoreWithSession({});
+        startConferenceConnection('room-1', 'ch-1', 'Alice', store);
+        await Promise.resolve();
+        c().trigger('connected', joinedEvent({livekit: {url: 'wss://lk', token: 'tok'}}));
+        await Promise.resolve();
+        store.dispatch(setAudioBlocked(true));
+
+        resumeRemoteAudio();
+        await Promise.resolve();
+        await Promise.resolve();
+
+        expect(lkRoom().startAudio).toHaveBeenCalledTimes(1);
+        expect(selectSession(store.getState()).audioBlocked).toBe(false);
     });
 });

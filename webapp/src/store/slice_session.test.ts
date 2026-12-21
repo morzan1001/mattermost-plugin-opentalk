@@ -17,6 +17,7 @@ import {
     setIsHost,
     setPinnedParticipant,
     setReconnectAttempt,
+    setAudioBlocked,
     waitingForAdmission,
 } from './slice_session';
 
@@ -38,6 +39,7 @@ describe('sessionReducer', () => {
             localParticipantId: undefined,
             raiseHandsEnabled: false,
             reconnectAttempt: 0,
+            audioBlocked: false,
         });
     });
 
@@ -61,6 +63,7 @@ describe('sessionReducer', () => {
             localParticipantId: undefined,
             raiseHandsEnabled: false,
             reconnectAttempt: 0,
+            audioBlocked: false,
         });
     });
 
@@ -84,6 +87,7 @@ describe('sessionReducer', () => {
                 minimized: false,
                 raiseHandsEnabled: true,
                 reconnectAttempt: 2,
+                audioBlocked: false,
             },
             connected({participantCount: 3}),
         );
@@ -114,6 +118,7 @@ describe('sessionReducer', () => {
                 minimized: false,
                 raiseHandsEnabled: true,
                 reconnectAttempt: 0,
+                audioBlocked: false,
             },
             participantsChanged({participantCount: 4}),
         );
@@ -139,6 +144,7 @@ describe('sessionReducer', () => {
                 joinedAt: 12345,
                 raiseHandsEnabled: true,
                 reconnectAttempt: 3,
+                audioBlocked: false,
             },
             disconnected(),
         );
@@ -160,6 +166,7 @@ describe('sessionReducer', () => {
 
             // The banner must survive per-attempt teardowns mid-rejoin.
             reconnectAttempt: 3,
+            audioBlocked: false,
         });
     });
 
@@ -182,6 +189,7 @@ describe('sessionReducer', () => {
                 joinedAt: 99999,
                 raiseHandsEnabled: true,
                 reconnectAttempt: 1,
+                audioBlocked: false,
             },
             connectError({error: 'boom'}),
         );
@@ -314,5 +322,16 @@ describe('sessionReducer', () => {
         const next = sessionReducer(retrying, connectStarted({channelID: 'ch', roomID: 'r'}));
         expect(next.status).toBe('connecting');
         expect(next.reconnectAttempt).toBe(3);
+    });
+
+    it('forgets blocked audio when the session ends, so the next call does not inherit the prompt', () => {
+        let state = sessionReducer(undefined, connectStarted({channelID: 'c', roomID: 'r'}));
+        state = sessionReducer(state, connected({participantCount: 1}));
+        state = sessionReducer(state, setAudioBlocked(true));
+        expect(state.audioBlocked).toBe(true);
+
+        state = sessionReducer(state, disconnected());
+
+        expect(state.audioBlocked).toBe(false);
     });
 });

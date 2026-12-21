@@ -1,10 +1,12 @@
 import type React from 'react';
 import {useEffect, useMemo, useRef, useState} from 'react';
+import ReactDOM from 'react-dom';
 import {useDispatch, useSelector, useStore} from 'react-redux';
 
 import {dismissIncomingCall} from '../../client/rest';
 import {switchConference} from '../../conference/controller';
 import {useEscapeLayer} from '../../hooks/use_escape_layer';
+import {useOverlayRoot} from '../../hooks/use_overlay_root';
 import {useRingDeadline} from '../../hooks/use_ring_deadline';
 import {
     incomingCallDismissed,
@@ -41,6 +43,9 @@ const SwitchCallModal: React.FC = () => {
     const t = useT();
 
     const session = useSelector(selectSession);
+
+    // A ring during a fullscreen call must show inside the fullscreen view.
+    const root = useOverlayRoot();
 
     const byChannelID = useSelector(selectIncomingCallsByChannelID);
     const call = useMemo<IncomingCall | null>(() => {
@@ -123,7 +128,7 @@ const SwitchCallModal: React.FC = () => {
         return null;
     }
 
-    return (
+    return ReactDOM.createPortal(
         <div
             data-testid='switch-call-modal'
             style={{
@@ -172,7 +177,8 @@ const SwitchCallModal: React.FC = () => {
                     >{busy ? '...' : t({de: 'Wechseln', en: 'Switch'})}</button>
                 </div>
             </div>
-        </div>
+        </div>,
+        root,
     );
 };
 

@@ -5,14 +5,13 @@ import type {GlobalState} from '@mattermost/types/store';
 
 import {getConnectionStatus} from './client/rest';
 import AudioRenderer from './components/audio_renderer/component';
-import ChannelCallToast from './components/channel_call_toast/component';
 import {startMeetingAction} from './components/channel_header_button/action';
 import OpenTalkIcon from './components/channel_header_button/icon';
 import ConsentPrompt from './components/consent_prompt/component';
 import ExpandedView from './components/expanded_view/component';
 import IncomingCallModal from './components/incoming_call_modal/component';
 import MeetingMiniBar from './components/meeting_mini_bar/component';
-import NoticeBanner from './components/notice_banner/component';
+import NoticeStack from './components/notice_stack/component';
 import PostTypeMeeting from './components/post_type_meeting/component';
 import ReconnectingBanner from './components/reconnecting_banner/component';
 import ScreenPickerModal from './components/screen_picker_modal/component';
@@ -258,12 +257,11 @@ export default class Plugin {
         registry.registerRootComponent(ExpandedView);
         registry.registerRootComponent(IncomingCallModal);
         registry.registerRootComponent(SwitchCallModal);
-        registry.registerRootComponent(ChannelCallToast);
         registry.registerRootComponent(ReconnectingBanner);
         registry.registerRootComponent(ScreenPickerModal);
         registry.registerRootComponent(WaitingRoomPanel);
         registry.registerRootComponent(ConsentPrompt);
-        registry.registerRootComponent(NoticeBanner);
+        registry.registerRootComponent(NoticeStack);
 
         const headerIcon = React.createElement(OpenTalkIcon);
         registry.registerChannelHeaderButtonAction(

@@ -58,6 +58,7 @@ import {
     setRaiseHandsEnabled,
     setIsHost,
     setReconnectAttempt,
+    setAudioBlocked,
     waitingForAdmission,
 } from '../store/slice_session';
 import {tracksReset} from '../store/slice_tracks';
@@ -720,6 +721,23 @@ async function doToggleScreenShare(): Promise<void> {
     } else {
         await startLocalScreenShare(lk, activeStore);
     }
+}
+
+// Call straight from the click that asks for it: only a user gesture unblocks playback.
+export function resumeRemoteAudio(): void {
+    const lk = activeLiveKit;
+    const store = activeStore;
+    if (!lk || !store) {
+        return;
+    }
+    lk.startAudio().then(() => {
+        if (activeLiveKit === lk) {
+            store.dispatch(setAudioBlocked(false));
+        }
+    }, (err: unknown) => {
+        // eslint-disable-next-line no-console
+        console.warn('[opentalk] starting remote audio failed:', err);
+    });
 }
 
 // Runs an action against the live client; no-op when not in a meeting.

@@ -38,12 +38,7 @@ const NoticeBanner: React.FC = () => {
             role='status'
             aria-live='polite'
             style={{
-                position: 'fixed',
-                top: 60,
-                left: '50%',
-                transform: 'translateX(-50%)',
-                zIndex: 100000,
-                maxWidth: '90vw',
+                pointerEvents: 'auto',
                 display: 'flex',
                 alignItems: 'center',
                 gap: 12,

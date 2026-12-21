@@ -1,15 +1,20 @@
 import type React from 'react';
 import {useEffect, useState} from 'react';
+import ReactDOM from 'react-dom';
 
 import type {DesktopSource} from '../../conference/livekit/desktop_capturer';
 import {subscribeScreenPicker, resolveScreenPicker} from '../../conference/livekit/screen_picker';
 import {useEscapeLayer} from '../../hooks/use_escape_layer';
+import {useOverlayRoot} from '../../hooks/use_overlay_root';
 import {useT} from '../../util/i18n';
 
 const ScreenPickerModal: React.FC = () => {
     const [open, setOpen] = useState(false);
     const [sources, setSources] = useState<DesktopSource[]>([]);
     const t = useT();
+
+    // Sharing from the fullscreen call view must open the picker inside it.
+    const root = useOverlayRoot();
 
     useEffect(() => {
         return subscribeScreenPicker((s) => {
@@ -24,7 +29,7 @@ const ScreenPickerModal: React.FC = () => {
         return null;
     }
 
-    return (
+    return ReactDOM.createPortal(
         <div
             data-testid='screen-picker-modal'
             style={{
@@ -134,7 +139,8 @@ const ScreenPickerModal: React.FC = () => {
                     </div>
                 )}
             </div>
-        </div>
+        </div>,
+        root,
     );
 };
 

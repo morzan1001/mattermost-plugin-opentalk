@@ -18,6 +18,7 @@ const ACTION_TYPES = {
     SET_IS_HOST: 'opentalk/session/set_is_host',
     SET_PINNED_PARTICIPANT: 'opentalk/session/set_pinned_participant',
     SET_RECONNECT_ATTEMPT: 'opentalk/session/set_reconnect_attempt',
+    SET_AUDIO_BLOCKED: 'opentalk/session/set_audio_blocked',
 } as const;
 
 export type SessionStatus = 'idle' | 'connecting' | 'waiting' | 'connected' | 'leaving';
@@ -56,6 +57,9 @@ export interface SessionState {
     // Auto-rejoin: 0 when idle, otherwise the attempt number currently running
     // or scheduled. Drives the reconnecting banner.
     reconnectAttempt: number;
+
+    // The browser refused to autoplay remote audio until the user interacts with the page.
+    audioBlocked: boolean;
 }
 
 const initial: SessionState = {
@@ -75,6 +79,7 @@ const initial: SessionState = {
     pinnedParticipantId: undefined,
     raiseHandsEnabled: false,
     reconnectAttempt: 0,
+    audioBlocked: false,
 };
 
 export function connectStarted(payload: {channelID: string; roomID: string}) {
@@ -127,6 +132,9 @@ export function setPinnedParticipant(id: string | null) {
 }
 export function setReconnectAttempt(attempt: number) {
     return {type: ACTION_TYPES.SET_RECONNECT_ATTEMPT, payload: {attempt}};
+}
+export function setAudioBlocked(value: boolean) {
+    return {type: ACTION_TYPES.SET_AUDIO_BLOCKED, payload: {value}};
 }
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -189,6 +197,8 @@ export function sessionReducer(state: SessionState = initial, action: AnyAction)
         return {...state, pinnedParticipantId: action.payload.id ?? undefined};
     case ACTION_TYPES.SET_RECONNECT_ATTEMPT:
         return {...state, reconnectAttempt: action.payload.attempt};
+    case ACTION_TYPES.SET_AUDIO_BLOCKED:
+        return {...state, audioBlocked: action.payload.value};
     case PARTICIPANT_REMOVED:
         return state.pinnedParticipantId === action.payload.id ? {...state, pinnedParticipantId: undefined} : state;
     default:
