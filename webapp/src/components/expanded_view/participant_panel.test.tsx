@@ -4,8 +4,13 @@ import {createStore} from 'redux';
 
 import {ParticipantPanel} from './participant_panel';
 
+import {setRaiseHandsAllowed} from '../../conference/controller';
 import {setPinnedParticipant} from '../../store/slice_session';
 import {PLUGIN_STATE_KEY} from '../../util/selectors';
+
+jest.mock('../../conference/controller', () => ({
+    setRaiseHandsAllowed: jest.fn(),
+}));
 
 const stateKey = PLUGIN_STATE_KEY;
 
@@ -17,6 +22,7 @@ interface PanelOverrides {
     localParticipantId?: string;
     pinnedParticipantId?: string;
     isHost?: boolean;
+    raiseHandsEnabled?: boolean;
 }
 
 function renderPanel(overrides: PanelOverrides) {
@@ -26,6 +32,7 @@ function renderPanel(overrides: PanelOverrides) {
                 isHost: overrides.isHost ?? false,
                 localParticipantId: overrides.localParticipantId,
                 pinnedParticipantId: overrides.pinnedParticipantId,
+                raiseHandsEnabled: overrides.raiseHandsEnabled ?? true,
             },
             participants: {byId: overrides.byId ?? {}, order: overrides.order ?? []},
         },
@@ -95,5 +102,18 @@ describe('ParticipantPanel', () => {
         const store = renderPanel({order: ['p1'], byId: {p1: {id: 'p1', displayName: 'Anna'}}, localParticipantId: 'me', isHost: true});
         fireEvent.click(screen.getByTestId('participant-menu-trigger-p1'));
         expect(store.dispatch).not.toHaveBeenCalled();
+    });
+
+    it('lets moderators turn raising hands off and on for the room', () => {
+        renderPanel({isHost: true, raiseHandsEnabled: true});
+        const toggle = screen.getByTestId('raise-hands-toggle');
+        expect(toggle).toBeChecked();
+        fireEvent.click(toggle);
+        expect(setRaiseHandsAllowed).toHaveBeenCalledWith(false);
+    });
+
+    it('shows the raise-hands switch only to moderators', () => {
+        renderPanel({isHost: false});
+        expect(screen.queryByTestId('raise-hands-toggle')).not.toBeInTheDocument();
     });
 });

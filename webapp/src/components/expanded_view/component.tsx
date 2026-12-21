@@ -9,7 +9,7 @@ import {ParticipantPanel} from './participant_panel';
 import {ScreenFocusLayout} from './screen_focus_layout';
 import {SpeakerLayout} from './speaker_layout';
 
-import {leaveActiveConference, endActiveMeeting, resetHand, toggleMic, toggleCam, toggleScreenShare, raiseLocalHand, lowerLocalHand} from '../../conference/controller';
+import {leaveActiveConference, endActiveMeeting, lowerAllHands, resetHand, toggleMic, toggleCam, toggleScreenShare, raiseLocalHand, lowerLocalHand} from '../../conference/controller';
 import {useAutoHide} from '../../hooks/use_auto_hide';
 import {useCallShortcuts} from '../../hooks/use_call_shortcuts';
 import {useFullscreen} from '../../hooks/use_fullscreen';
@@ -185,6 +185,25 @@ const ExpandedView: React.FC = () => {
                                 );
                             })}
                         </div>
+                        {isHost && (
+                            <button
+                                type='button'
+                                data-testid='raised-hands-lower-all'
+                                style={{
+                                    marginLeft: 'auto',
+                                    padding: '2px 10px',
+                                    borderRadius: 12,
+                                    border: '1px solid rgba(0, 181, 156, 0.5)',
+                                    background: 'transparent',
+                                    color: 'white',
+                                    fontSize: 13,
+                                    cursor: 'pointer',
+                                }}
+                                onClick={() => lowerAllHands()}
+                            >
+                                {t({de: 'Alle senken', en: 'Lower all'})}
+                            </button>
+                        )}
                     </div>
                 )}
 

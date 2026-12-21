@@ -4,7 +4,7 @@ import {createStore} from 'redux';
 
 import ExpandedView from './component';
 
-import {resetHand, leaveActiveConference, endActiveMeeting, toggleMic} from '../../conference/controller';
+import {lowerAllHands, resetHand, leaveActiveConference, endActiveMeeting, toggleMic} from '../../conference/controller';
 import * as trackRegistry from '../../conference/livekit/track_registry';
 import {setExpanded} from '../../store/slice_session';
 import {PLUGIN_STATE_KEY} from '../../util/selectors';
@@ -18,6 +18,7 @@ jest.mock('../../conference/controller', () => ({
     raiseLocalHand: jest.fn(),
     lowerLocalHand: jest.fn(),
     resetHand: jest.fn(),
+    lowerAllHands: jest.fn(),
 }));
 
 jest.mock('../../conference/livekit/track_registry', () => {
@@ -243,6 +244,27 @@ describe('ExpandedView', () => {
             expect(chip.tagName).not.toBe('BUTTON');
             fireEvent.click(chip);
             expect(resetHand).not.toHaveBeenCalled();
+        });
+
+        it('offers hosts one action to lower every hand', () => {
+            const store = makeStore({expanded: true, status: 'connected', isHost: true}, {participants: raisedParticipants});
+            render(
+                <Provider store={store}>
+                    <ExpandedView/>
+                </Provider>,
+            );
+            fireEvent.click(screen.getByTestId('raised-hands-lower-all'));
+            expect(lowerAllHands).toHaveBeenCalledTimes(1);
+        });
+
+        it('shows no lower-all action to participants', () => {
+            const store = makeStore({expanded: true, status: 'connected', isHost: false}, {participants: raisedParticipants});
+            render(
+                <Provider store={store}>
+                    <ExpandedView/>
+                </Provider>,
+            );
+            expect(screen.queryByTestId('raised-hands-lower-all')).not.toBeInTheDocument();
         });
     });
 

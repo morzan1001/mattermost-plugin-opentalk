@@ -3,9 +3,10 @@ import {useDispatch, useSelector} from 'react-redux';
 
 import {initialsOf} from './participant_tile';
 
+import {setRaiseHandsAllowed} from '../../conference/controller';
 import {setPinnedParticipant} from '../../store/slice_session';
 import {useT} from '../../util/i18n';
-import {selectLocalParticipantId, selectParticipantOrder, selectParticipantsById, selectPinnedParticipantId} from '../../util/selectors';
+import {selectIsHost, selectLocalParticipantId, selectParticipantOrder, selectParticipantsById, selectPinnedParticipantId, selectRaiseHandsEnabled} from '../../util/selectors';
 import {CrownIcon, HandIcon, MicOffIcon} from '../icons';
 import {ParticipantMenu} from '../participant_menu/component';
 
@@ -113,8 +114,29 @@ const ParticipantRow: React.FC<{participantId: string}> = ({participantId}) => {
     );
 };
 
+// Raise hands is on by default; a moderator may have turned it off from another client.
+const RaiseHandsToggle: React.FC = () => {
+    const t = useT();
+    const enabled = useSelector(selectRaiseHandsEnabled);
+
+    return (
+        <label
+            style={{display: 'flex', alignItems: 'center', gap: 8, padding: '8px 10px', fontSize: 12, borderBottom: '1px solid rgba(255,255,255,0.08)', cursor: 'pointer'}}
+        >
+            <input
+                type='checkbox'
+                data-testid='raise-hands-toggle'
+                checked={enabled}
+                onChange={(e) => setRaiseHandsAllowed(e.target.checked)}
+            />
+            {t({de: 'Handheben erlauben', en: 'Allow raising hands'})}
+        </label>
+    );
+};
+
 export const ParticipantPanel: React.FC = () => {
     const order = useSelector(selectParticipantOrder);
+    const isHost = useSelector(selectIsHost);
 
     return (
         <div
@@ -127,6 +149,7 @@ export const ParticipantPanel: React.FC = () => {
                 borderLeft: '1px solid rgba(255,255,255,0.08)',
             }}
         >
+            {isHost && <RaiseHandsToggle/>}
             {order.map((id) => (
                 <ParticipantRow
                     key={id}

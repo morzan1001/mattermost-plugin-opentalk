@@ -14,7 +14,7 @@ import {
     revokeScreenShare,
 } from '../../conference/controller';
 import {useT} from '../../util/i18n';
-import {selectIsHost, selectLocalParticipantId, selectParticipantsById} from '../../util/selectors';
+import {selectIsHost, selectIsRoomOwner, selectLocalParticipantId, selectParticipantsById} from '../../util/selectors';
 import {MoreVerticalIcon} from '../icons';
 
 const triggerStyle: React.CSSProperties = {
@@ -81,6 +81,7 @@ export interface ParticipantMenuProps {
 export const ParticipantMenu: React.FC<ParticipantMenuProps> = ({participantId}) => {
     const t = useT();
     const isHost = useSelector(selectIsHost);
+    const selfIsRoomOwner = useSelector(selectIsRoomOwner);
     const localParticipantId = useSelector(selectLocalParticipantId);
     const byId = useSelector(selectParticipantsById);
     const [position, setPosition] = useState<MenuPosition | null>(null);
@@ -120,6 +121,17 @@ export const ParticipantMenu: React.FC<ParticipantMenuProps> = ({participantId})
     const participant = byId[participantId];
     const isModerator = participant?.role === 'moderator';
     const handRaised = participant?.handRaised === true;
+
+    // The roomserver protects the owner from role changes, kicks and bans, and
+    // lets only the owner kick moderators.
+    const isOwner = participant?.isRoomOwner === true;
+    const registered = participant?.kind === 'registered';
+    const canKick = !isOwner && (!isModerator || selfIsRoomOwner);
+
+    // Promotion needs a registered account; 3.0 also refuses its guest role (uninvited users).
+    const canPromote = registered && participant?.role === 'user' && !isOwner;
+    const canDemote = isModerator && !isOwner;
+    const canBan = registered && !isOwner;
 
     const toggleMenu = () => {
         if (position) {
@@ -176,7 +188,7 @@ export const ParticipantMenu: React.FC<ParticipantMenuProps> = ({participantId})
                             {t({de: 'Hand senken', en: 'Lower hand'})}
                         </button>
                     )}
-                    {isModerator ? (
+                    {canDemote && (
                         <button
                             type='button'
                             data-testid={`participant-menu-role-toggle-${participantId}`}
@@ -185,7 +197,8 @@ export const ParticipantMenu: React.FC<ParticipantMenuProps> = ({participantId})
                         >
                             {t({de: 'Moderator entfernen', en: 'Remove moderator'})}
                         </button>
-                    ) : (
+                    )}
+                    {canPromote && (
                         <button
                             type='button'
                             data-testid={`participant-menu-role-toggle-${participantId}`}
@@ -211,22 +224,26 @@ export const ParticipantMenu: React.FC<ParticipantMenuProps> = ({participantId})
                     >
                         {t({de: 'Bildschirmfreigabe entziehen', en: 'Revoke screen share'})}
                     </button>
-                    <button
-                        type='button'
-                        data-testid={`participant-menu-kick-${participantId}`}
-                        style={dangerItemStyle}
-                        onClick={runAndClose(() => kick(participantId))}
-                    >
-                        {t({de: 'Entfernen', en: 'Kick'})}
-                    </button>
-                    <button
-                        type='button'
-                        data-testid={`participant-menu-ban-${participantId}`}
-                        style={dangerItemStyle}
-                        onClick={runAndClose(() => ban(participantId))}
-                    >
-                        {t({de: 'Verbannen', en: 'Ban'})}
-                    </button>
+                    {canKick && (
+                        <button
+                            type='button'
+                            data-testid={`participant-menu-kick-${participantId}`}
+                            style={dangerItemStyle}
+                            onClick={runAndClose(() => kick(participantId))}
+                        >
+                            {t({de: 'Entfernen', en: 'Kick'})}
+                        </button>
+                    )}
+                    {canBan && (
+                        <button
+                            type='button'
+                            data-testid={`participant-menu-ban-${participantId}`}
+                            style={dangerItemStyle}
+                            onClick={runAndClose(() => ban(participantId))}
+                        >
+                            {t({de: 'Verbannen', en: 'Ban'})}
+                        </button>
+                    )}
                 </div>,
 
                 // The fullscreen element is promoted to the top layer, so anything
