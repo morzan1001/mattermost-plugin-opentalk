@@ -38,7 +38,7 @@ func (h *Handlers) Me(w nethttp.ResponseWriter, r *nethttp.Request) {
 		resp.Sub = info.OpenTalkSub
 	case errors.Is(err, connection.ErrNotConnected), errors.Is(err, connection.ErrReauthRequired):
 	default:
-		h.internalError(w, "Me: Load", err, nethttp.StatusInternalServerError, "lookup failed")
+		h.internalError(w, "Me: Load", err)
 		return
 	}
 
@@ -48,8 +48,7 @@ func (h *Handlers) Me(w nethttp.ResponseWriter, r *nethttp.Request) {
 		h.logWarn("Me: LoadRingtone", rErr)
 	}
 
-	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(resp)
+	writeJSON(w, nethttp.StatusOK, resp)
 }
 
 type ringtoneRequest struct {
@@ -69,12 +68,12 @@ func (h *Handlers) Ringtone(w nethttp.ResponseWriter, r *nethttp.Request) {
 
 	var body ringtoneRequest
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body.Enabled == nil {
-		nethttp.Error(w, "invalid request body", nethttp.StatusBadRequest)
+		writeError(w, nethttp.StatusBadRequest, codeBadRequest)
 		return
 	}
 
 	if err := h.Store.SaveRingtone(mmUserID, *body.Enabled); err != nil {
-		h.internalError(w, "Ringtone: SaveRingtone", err, nethttp.StatusInternalServerError, "save failed")
+		h.internalError(w, "Ringtone: SaveRingtone", err)
 		return
 	}
 
@@ -83,6 +82,5 @@ func (h *Handlers) Ringtone(w nethttp.ResponseWriter, r *nethttp.Request) {
 		"enabled":    *body.Enabled,
 	}, &model.WebsocketBroadcast{UserId: mmUserID})
 
-	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(map[string]bool{"enabled": *body.Enabled})
+	writeJSON(w, nethttp.StatusOK, map[string]bool{"enabled": *body.Enabled})
 }

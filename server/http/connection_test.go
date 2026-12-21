@@ -117,6 +117,20 @@ func TestMe_DropsAConnectionOfAnotherIdP(t *testing.T) {
 	api.AssertExpectations(t)
 }
 
+func TestMe_StoreFailureIsACode(t *testing.T) {
+	api := &plugintest.API{}
+	api.On("KVGet", store.UserInfoKey("u1")).Return([]byte(nil), &model.AppError{Message: "pq: connection to db-7.corp refused"})
+
+	h := meHandlers(api)
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/me", nil)
+	req.Header.Set("Mattermost-User-ID", "u1")
+	rr := httptest.NewRecorder()
+	h.Me(rr, req)
+
+	assert.Equal(t, http.StatusInternalServerError, rr.Code)
+	assert.JSONEq(t, `{"error":"internal_error"}`, rr.Body.String())
+}
+
 func TestMe_RejectsMissingUserHeader(t *testing.T) {
 	h := testHandlers(&Handlers{})
 	req := httptest.NewRequest(http.MethodGet, "/api/v1/me", nil)
@@ -242,6 +256,7 @@ func TestRingtone_RejectsBadBodies(t *testing.T) {
 			h.Ringtone(rr, req)
 
 			assert.Equal(t, http.StatusBadRequest, rr.Code)
+			assert.JSONEq(t, `{"error":"bad_request"}`, rr.Body.String())
 			assert.False(t, saved, "invalid body must not reach the store")
 		})
 	}

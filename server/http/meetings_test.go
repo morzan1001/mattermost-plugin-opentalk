@@ -111,16 +111,26 @@ func TestMeetingsCreate_RunningMeetingIsAConflict(t *testing.T) {
 	rr := serve(h, "/api/v1/meetings", "host-1", createBody)
 
 	require.Equal(t, nethttp.StatusConflict, rr.Code)
-	assert.JSONEq(t, `{"error":"meeting already active in this channel","room_id":"room-running",
+	assert.JSONEq(t, `{"error":"meeting_active","room_id":"room-running",
 		"post_id":"post-running","host_user_id":"other"}`, rr.Body.String())
 	assert.Empty(t, *logged)
 }
 
-func TestMeetingsCreate_RejectsBadRequests(t *testing.T) {
+func TestMeetingRoutes_AnswerBadRequestsWithACode(t *testing.T) {
 	h, _ := meetingHandlers(&stubMeetings{t: t})
-
-	assert.Equal(t, nethttp.StatusUnauthorized, serve(h, "/api/v1/meetings", "", createBody).Code)
-	assert.Equal(t, nethttp.StatusBadRequest, serve(h, "/api/v1/meetings", "host-1", map[string]string{"channel_id": "ch-1"}).Code)
+	for path, body := range map[string]any{
+		"/api/v1/meetings":                     map[string]string{"channel_id": "ch-1"},
+		"/api/v1/meetings/room-1/join":         map[string]string{"device_secret": "dev-secret-0123456789"},
+		"/api/v1/meetings/end":                 map[string]string{},
+		"/api/v1/meetings/dismiss":             map[string]string{"channel_id": "ch-1"},
+		"/api/v1/meetings/heartbeat":           map[string]string{},
+		"/api/v1/meetings/post-action/end":     model.PostActionIntegrationRequest{Context: map[string]any{"channel_id": "ch-1"}},
+		"/api/v1/meetings/post-action/dismiss": "not an object",
+	} {
+		rr := serve(h, path, "u1", body)
+		assert.Equal(t, nethttp.StatusBadRequest, rr.Code, path)
+		assert.JSONEq(t, `{"error":"bad_request"}`, rr.Body.String(), path)
+	}
 }
 
 func TestMeetingsCreate_MapsFailuresToContractCodes(t *testing.T) {
@@ -138,6 +148,7 @@ func TestMeetingsCreate_MapsFailuresToContractCodes(t *testing.T) {
 		{&opentalk.APIError{Status: nethttp.StatusBadGateway}, nethttp.StatusServiceUnavailable, "opentalk_unavailable"},
 		{&opentalk.APIError{Status: nethttp.StatusConflict, Code: "conflict", Body: "internal host db-7.corp"}, nethttp.StatusBadGateway, "opentalk_error"},
 		{&opentalk.APIError{Status: nethttp.StatusForbidden, Code: "feature_disabled", Body: `{"code":"feature_disabled"}`}, nethttp.StatusForbidden, "guests_not_allowed"},
+		{errors.New("pq: connection to db-7.corp refused"), nethttp.StatusInternalServerError, "internal_error"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.code+"/"+tc.err.Error(), func(t *testing.T) {
@@ -247,7 +258,7 @@ func TestMeetingsEnd_StoreFailureIsNotEchoed(t *testing.T) {
 	rr := serve(h, "/api/v1/meetings/end", "u1", map[string]string{"channel_id": "ch-1"})
 
 	assert.Equal(t, nethttp.StatusInternalServerError, rr.Code)
-	assert.NotContains(t, rr.Body.String(), "db-7.corp")
+	assert.JSONEq(t, `{"error":"internal_error"}`, rr.Body.String())
 	require.Len(t, *logged, 1)
 	assert.Contains(t, (*logged)[0], "db-7.corp")
 }
@@ -440,9 +451,14 @@ func TestMeetingsDismiss(t *testing.T) {
 
 			assert.Equal(t, tc.status, rr.Code)
 			assert.NotContains(t, rr.Body.String(), "db-7.corp")
+			if tc.status != nethttp.StatusNoContent {
+				assert.Contains(t, rr.Body.String(), `"error"`)
+			}
 		})
 	}
 }
+
+var heartbeatBody = map[string]string{"channel_id": "ch-1"}
 
 func TestMeetingsHeartbeat(t *testing.T) {
 	var got []string
@@ -451,7 +467,7 @@ func TestMeetingsHeartbeat(t *testing.T) {
 		return nil
 	}})
 
-	rr := serve(h, "/api/v1/meetings/heartbeat", "u1", map[string]string{"channel_id": "ch-1"})
+	rr := serve(h, "/api/v1/meetings/heartbeat", "u1", heartbeatBody)
 
 	assert.Equal(t, nethttp.StatusNoContent, rr.Code)
 	assert.Equal(t, []string{"ch-1", "u1"}, got)
@@ -462,10 +478,10 @@ func TestMeetingsHeartbeat_StoreFailureIsNotEchoed(t *testing.T) {
 		return errors.New("pq: connection to db-7.corp refused")
 	}})
 
-	rr := serve(h, "/api/v1/meetings/heartbeat", "u1", map[string]string{"channel_id": "ch-1"})
+	rr := serve(h, "/api/v1/meetings/heartbeat", "u1", heartbeatBody)
 
 	assert.Equal(t, nethttp.StatusInternalServerError, rr.Code)
-	assert.NotContains(t, rr.Body.String(), "db-7.corp")
+	assert.JSONEq(t, `{"error":"internal_error"}`, rr.Body.String())
 	require.Len(t, *logged, 1)
 	assert.Contains(t, (*logged)[0], "db-7.corp")
 }

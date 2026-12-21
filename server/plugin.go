@@ -203,7 +203,7 @@ func splitScopes(s string) []string {
 func (p *Plugin) ServeHTTP(c *plugin.Context, w nethttp.ResponseWriter, r *nethttp.Request) {
 	rc := p.runtime.Load()
 	if rc == nil || p.store == nil {
-		nethttp.Error(w, "plugin not configured", nethttp.StatusServiceUnavailable)
+		pluginhttp.NotConfigured(w)
 		return
 	}
 

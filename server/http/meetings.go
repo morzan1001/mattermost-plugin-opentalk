@@ -24,18 +24,6 @@ type Meetings interface {
 	Card(channelID, postID, userID string) *model.Post
 }
 
-// internalError logs the upstream error verbatim and replies with a generic
-// public message. Upstream errors from OIDC/OpenTalk can contain token bodies
-// or provider error descriptions; never echo them to the browser.
-func (h *Handlers) internalError(w nethttp.ResponseWriter, logTag string, err error, status int, publicMsg string) {
-	h.logWarn(logTag, err)
-	nethttp.Error(w, publicMsg, status)
-}
-
-func (h *Handlers) logWarn(logTag string, err error) {
-	h.LogWarn("[opentalk] "+logTag, "err", err.Error())
-}
-
 type createMeetingRequest struct {
 	ChannelID    string `json:"channel_id"`
 	DeviceSecret string `json:"device_secret"`
@@ -57,12 +45,8 @@ func (h *Handlers) MeetingsCreate(w nethttp.ResponseWriter, r *nethttp.Request) 
 	}
 
 	var body createMeetingRequest
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-		nethttp.Error(w, "bad request: "+err.Error(), nethttp.StatusBadRequest)
-		return
-	}
-	if body.ChannelID == "" || body.DeviceSecret == "" {
-		nethttp.Error(w, "channel_id and device_secret are required", nethttp.StatusBadRequest)
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body.ChannelID == "" || body.DeviceSecret == "" {
+		writeError(w, nethttp.StatusBadRequest, codeBadRequest)
 		return
 	}
 
@@ -70,7 +54,7 @@ func (h *Handlers) MeetingsCreate(w nethttp.ResponseWriter, r *nethttp.Request) 
 	switch {
 	case errors.Is(err, store.ErrMeetingAlreadyActive):
 		writeJSON(w, nethttp.StatusConflict, map[string]any{
-			"error":        "meeting already active in this channel",
+			"error":        codeMeetingActive,
 			"room_id":      started.Meeting.RoomID,
 			"post_id":      started.Meeting.PostID,
 			"host_user_id": started.Meeting.HostUserID,
@@ -110,12 +94,8 @@ func (h *Handlers) MeetingsJoin(w nethttp.ResponseWriter, r *nethttp.Request) {
 	roomID := mux.Vars(r)["room_id"]
 
 	var body joinMeetingRequest
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-		nethttp.Error(w, "bad request: "+err.Error(), nethttp.StatusBadRequest)
-		return
-	}
-	if body.ChannelID == "" || body.DeviceSecret == "" {
-		nethttp.Error(w, "channel_id and device_secret are required", nethttp.StatusBadRequest)
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body.ChannelID == "" || body.DeviceSecret == "" {
+		writeError(w, nethttp.StatusBadRequest, codeBadRequest)
 		return
 	}
 
@@ -147,12 +127,8 @@ func (h *Handlers) MeetingsEnd(w nethttp.ResponseWriter, r *nethttp.Request) {
 		return
 	}
 	var body endMeetingRequest
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-		nethttp.Error(w, "bad request: "+err.Error(), nethttp.StatusBadRequest)
-		return
-	}
-	if body.ChannelID == "" {
-		nethttp.Error(w, "channel_id required", nethttp.StatusBadRequest)
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body.ChannelID == "" {
+		writeError(w, nethttp.StatusBadRequest, codeBadRequest)
 		return
 	}
 
@@ -163,7 +139,7 @@ func (h *Handlers) MeetingsEnd(w nethttp.ResponseWriter, r *nethttp.Request) {
 	case errors.Is(err, meeting.ErrNotHost):
 		writeError(w, nethttp.StatusForbidden, codeForbidden)
 	case err != nil:
-		h.internalError(w, "MeetingsEnd", err, nethttp.StatusInternalServerError, "end meeting failed")
+		h.internalError(w, "MeetingsEnd", err)
 	default:
 		w.WriteHeader(nethttp.StatusNoContent)
 	}
@@ -193,12 +169,12 @@ func (h *Handlers) MeetingsPostActionEnd(w nethttp.ResponseWriter, r *nethttp.Re
 	}
 	var body model.PostActionIntegrationRequest
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-		nethttp.Error(w, "bad request: "+err.Error(), nethttp.StatusBadRequest)
+		writeError(w, nethttp.StatusBadRequest, codeBadRequest)
 		return
 	}
 	channelID, roomID := postActionContext(&body)
 	if channelID == "" || roomID == "" {
-		nethttp.Error(w, "channel_id and room_id required in context", nethttp.StatusBadRequest)
+		writeError(w, nethttp.StatusBadRequest, codeBadRequest)
 		return
 	}
 
@@ -210,7 +186,7 @@ func (h *Handlers) MeetingsPostActionEnd(w nethttp.ResponseWriter, r *nethttp.Re
 	case errors.Is(err, meeting.ErrNotHost):
 		writePostActionResponse(w, &model.PostActionIntegrationResponse{EphemeralText: i18n.T(locale, replyOnlyHostEnds)})
 	case err != nil:
-		h.internalError(w, "MeetingsPostActionEnd", err, nethttp.StatusInternalServerError, "end meeting failed")
+		h.internalError(w, "MeetingsPostActionEnd", err)
 	case card == nil:
 		writePostActionResponse(w, &model.PostActionIntegrationResponse{EphemeralText: i18n.T(locale, replyEnded)})
 	default:
@@ -227,12 +203,12 @@ func (h *Handlers) MeetingsPostActionDismiss(w nethttp.ResponseWriter, r *nethtt
 	}
 	var body model.PostActionIntegrationRequest
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-		nethttp.Error(w, "bad request: "+err.Error(), nethttp.StatusBadRequest)
+		writeError(w, nethttp.StatusBadRequest, codeBadRequest)
 		return
 	}
 	channelID, roomID := postActionContext(&body)
 	if channelID == "" || roomID == "" {
-		nethttp.Error(w, "channel_id and room_id required in context", nethttp.StatusBadRequest)
+		writeError(w, nethttp.StatusBadRequest, codeBadRequest)
 		return
 	}
 
@@ -242,7 +218,7 @@ func (h *Handlers) MeetingsPostActionDismiss(w nethttp.ResponseWriter, r *nethtt
 	case errors.Is(err, meeting.ErrForbidden):
 		writeError(w, nethttp.StatusForbidden, codeForbidden)
 	case err != nil:
-		h.internalError(w, "MeetingsPostActionDismiss", err, nethttp.StatusInternalServerError, "save dismissal failed")
+		h.internalError(w, "MeetingsPostActionDismiss", err)
 	case outcome == meeting.NothingToDecline:
 		writePostActionResponse(w, h.staleMeetingResponse(channelID, body.PostId, mmUserID, i18n.T(locale, replyNoLongerActive)))
 	case outcome == meeting.HostDeclined:
@@ -280,12 +256,8 @@ func (h *Handlers) MeetingsDismiss(w nethttp.ResponseWriter, r *nethttp.Request)
 		return
 	}
 	var body dismissRequest
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-		nethttp.Error(w, "bad request: "+err.Error(), nethttp.StatusBadRequest)
-		return
-	}
-	if body.ChannelID == "" || body.RoomID == "" {
-		nethttp.Error(w, "channel_id and room_id required", nethttp.StatusBadRequest)
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body.ChannelID == "" || body.RoomID == "" {
+		writeError(w, nethttp.StatusBadRequest, codeBadRequest)
 		return
 	}
 
@@ -294,7 +266,7 @@ func (h *Handlers) MeetingsDismiss(w nethttp.ResponseWriter, r *nethttp.Request)
 	case errors.Is(err, meeting.ErrForbidden):
 		writeError(w, nethttp.StatusForbidden, codeForbidden)
 	case err != nil:
-		h.internalError(w, "MeetingsDismiss", err, nethttp.StatusInternalServerError, "save dismissal failed")
+		h.internalError(w, "MeetingsDismiss", err)
 	default:
 		w.WriteHeader(nethttp.StatusNoContent)
 	}
@@ -312,17 +284,13 @@ func (h *Handlers) MeetingsHeartbeat(w nethttp.ResponseWriter, r *nethttp.Reques
 		return
 	}
 	var body heartbeatRequest
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-		nethttp.Error(w, "bad request: "+err.Error(), nethttp.StatusBadRequest)
-		return
-	}
-	if body.ChannelID == "" {
-		nethttp.Error(w, "channel_id required", nethttp.StatusBadRequest)
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body.ChannelID == "" {
+		writeError(w, nethttp.StatusBadRequest, codeBadRequest)
 		return
 	}
 
 	if err := h.Meetings.Heartbeat(body.ChannelID, mmUserID); err != nil {
-		h.internalError(w, "MeetingsHeartbeat", err, nethttp.StatusInternalServerError, "save heartbeat failed")
+		h.internalError(w, "MeetingsHeartbeat", err)
 		return
 	}
 	w.WriteHeader(nethttp.StatusNoContent)

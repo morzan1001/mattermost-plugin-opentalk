@@ -1,6 +1,8 @@
 package main
 
 import (
+	nethttp "net/http"
+	"net/http/httptest"
 	"testing"
 
 	"github.com/mattermost/mattermost/server/public/model"
@@ -23,7 +25,6 @@ func TestPlugin_OnActivate(t *testing.T) {
 		api.On("RegisterCommand", mock.MatchedBy(func(cmd *model.Command) bool {
 			return cmd.Trigger == "opentalk"
 		})).Return(nil)
-
 		api.On("KVList", 0, 200).Return([]string{"user_info_0123456789abcdef", store.UserInfoKey("u1")}, nil)
 		api.On("KVDelete", "user_info_0123456789abcdef").Return(nil).Once()
 		api.On("LogInfo", "[opentalk] removed OpenTalk connections of an earlier plugin version", "count", 1).Return().Once()
@@ -62,6 +63,16 @@ func TestPlugin_ReaperWaitsForAConfiguration(t *testing.T) {
 
 	p.runtime.Store(&runtimeConfig{cfg: &Configuration{TokenEncryptionKey: "0123456789abcdef0123456789abcdef"}})
 	assert.NotNil(t, p.currentMeetings())
+}
+
+func TestPlugin_ServeHTTPWithoutAConfigurationAnswersWithACode(t *testing.T) {
+	p := &Plugin{}
+	rr := httptest.NewRecorder()
+
+	p.ServeHTTP(nil, rr, httptest.NewRequest(nethttp.MethodGet, "/api/v1/me", nil))
+
+	assert.Equal(t, nethttp.StatusServiceUnavailable, rr.Code)
+	assert.JSONEq(t, `{"error":"not_configured"}`, rr.Body.String())
 }
 
 func TestPlugin_OnDeactivate(t *testing.T) {

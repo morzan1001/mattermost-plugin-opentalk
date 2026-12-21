@@ -11,14 +11,18 @@ import (
 // Error codes of the plugin REST contract; the webapp maps each to a message.
 const (
 	codeUnauthorized   = "unauthorized"
+	codeBadRequest     = "bad_request"
 	codeForbidden      = "forbidden"
 	codeNotFound       = "not_found"
+	codeMeetingActive  = "meeting_active"
 	codeReauthRequired = "reauth_required"
 	codeTokenRejected  = "opentalk_token_rejected"
 	codeUnavailable    = "opentalk_unavailable"
 	codeOpenTalkError  = "opentalk_error"
 	codeGuestsDenied   = "guests_not_allowed"
 	codeBanned         = "banned"
+	codeInternal       = "internal_error"
+	codeNotConfigured  = "not_configured"
 )
 
 func writeError(w nethttp.ResponseWriter, status int, code string) {
@@ -29,6 +33,22 @@ func writeJSON(w nethttp.ResponseWriter, status int, body any) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(body)
+}
+
+// NotConfigured answers any plugin route while no valid configuration is loaded.
+func NotConfigured(w nethttp.ResponseWriter) {
+	writeError(w, nethttp.StatusServiceUnavailable, codeNotConfigured)
+}
+
+// internalError logs err and answers with a bare code: errors from the store, OIDC or OpenTalk can
+// carry token bodies or internal host names, which must not reach the browser.
+func (h *Handlers) internalError(w nethttp.ResponseWriter, logTag string, err error) {
+	h.logWarn(logTag, err)
+	writeError(w, nethttp.StatusInternalServerError, codeInternal)
+}
+
+func (h *Handlers) logWarn(logTag string, err error) {
+	h.LogWarn("[opentalk] "+logTag, "err", err.Error())
 }
 
 // failOpenTalk logs err and answers with the contract code for a failed OpenTalk connection or controller call.
@@ -62,5 +82,5 @@ func openTalkFailure(err error) (int, string) {
 	case connection.FailureRejected:
 		return nethttp.StatusBadGateway, codeOpenTalkError
 	}
-	return nethttp.StatusInternalServerError, codeOpenTalkError
+	return nethttp.StatusInternalServerError, codeInternal
 }
