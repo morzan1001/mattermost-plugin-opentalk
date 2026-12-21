@@ -8,7 +8,7 @@ import {switchConference} from '../../conference/controller';
 import {useEscapeLayer} from '../../hooks/use_escape_layer';
 import {useOverlayRoot} from '../../hooks/use_overlay_root';
 import {useRingDeadline} from '../../hooks/use_ring_deadline';
-import {incomingCallDismissed, incomingCallCleared} from '../../store/slice_incoming_calls';
+import {incomingCallAnswered, incomingCallDismissed, incomingCallCleared} from '../../store/slice_incoming_calls';
 import {isEditableTarget} from '../../util/editable_target';
 import {useT} from '../../util/i18n';
 import {selectChannelID, selectCurrentDisplayName, selectSession, selectRingingCall} from '../../util/selectors';
@@ -77,16 +77,14 @@ const SwitchCallModal: React.FC = () => {
         }, 200);
     };
 
-    // A switch the user tried keeps its timeout from counting as a decline.
-    const callKey = call ? `${call.channelID}:${call.roomID}:${call.receivedAt}` : null;
-    const [answeredKey, setAnsweredKey] = useState<string | null>(null);
-
     const onSwitch = async () => {
         if (!call) {
             return;
         }
         setBusy(true);
-        setAnsweredKey(callKey);
+
+        // A switch the user tried keeps its timeout from counting as a decline, in either prompt.
+        dispatch(incomingCallAnswered({channelID: call.channelID, roomID: call.roomID}));
         await switchConference(call.roomID, call.channelID, selectCurrentDisplayName(store.getState()), store);
 
         // A refused switch keeps the current call and a failed join ends idle; either way keep the ring for a retry.
@@ -107,7 +105,7 @@ const SwitchCallModal: React.FC = () => {
     }, [visible, call?.channelID]);
     useEscapeLayer(visible, onCancel);
     useRingDeadline(call, visible, () => {
-        if (call && callKey === answeredKey) {
+        if (call?.answered) {
             dispatch(incomingCallCleared({channelID: call.channelID, roomID: call.roomID}));
         } else {
             onCancel();

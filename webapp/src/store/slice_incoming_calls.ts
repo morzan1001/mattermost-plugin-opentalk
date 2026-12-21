@@ -1,6 +1,7 @@
 const ACTION_TYPES = {
     RECEIVED: 'opentalk/incoming_calls/received',
     DISMISSED: 'opentalk/incoming_calls/dismissed',
+    ANSWERED: 'opentalk/incoming_calls/answered',
     CLEARED: 'opentalk/incoming_calls/cleared',
     EXPIRED: 'opentalk/incoming_calls/expired',
     RESET: 'opentalk/incoming_calls/reset',
@@ -17,6 +18,9 @@ export interface IncomingCall {
     hostName: string;
     receivedAt: number;
     dismissed?: boolean;
+
+    // The user tried to answer it; shown again after a failed attempt, it neither rings nor times out as a decline.
+    answered?: boolean;
 }
 
 export interface IncomingCallsState {
@@ -30,6 +34,11 @@ export function incomingCallReceived(call: IncomingCall) {
 }
 export function incomingCallDismissed(payload: {channelID: string}) {
     return {type: ACTION_TYPES.DISMISSED, payload};
+}
+
+// Marks the ring only while it is still for roomID, like a clear.
+export function incomingCallAnswered(payload: {channelID: string; roomID: string}) {
+    return {type: ACTION_TYPES.ANSWERED, payload};
 }
 
 // Removes the ring only while it is still for roomID, so a late clear cannot drop a newer call in the channel.
@@ -71,6 +80,14 @@ export function incomingCallsReducer(state: IncomingCallsState = initial, action
                 [channelID]: {...existing, dismissed: true},
             },
         };
+    }
+    case ACTION_TYPES.ANSWERED: {
+        const {channelID, roomID} = action.payload as {channelID: string; roomID: string};
+        const existing = state.byChannelID[channelID];
+        if (existing?.roomID !== roomID) {
+            return state;
+        }
+        return {...state, byChannelID: {...state.byChannelID, [channelID]: {...existing, answered: true}}};
     }
     case ACTION_TYPES.CLEARED: {
         const {channelID, roomID} = action.payload as {channelID: string; roomID: string};

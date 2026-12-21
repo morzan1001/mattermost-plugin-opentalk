@@ -9,7 +9,7 @@ import SwitchCallModal from './component';
 
 import {dismissIncomingCall} from '../../client/rest';
 import {switchConference} from '../../conference/controller';
-import {incomingCallDismissed, incomingCallCleared} from '../../store/slice_incoming_calls';
+import {incomingCallDismissed, incomingCallCleared, incomingCallsReducer} from '../../store/slice_incoming_calls';
 import {PLUGIN_STATE_KEY} from '../../util/selectors';
 
 const stateKey = PLUGIN_STATE_KEY;
@@ -26,9 +26,10 @@ function mockCall() {
 }
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-function makeStore(sessionOverrides: any = {}, incomingCalls: any = {byChannelID: {}}) {
+function makeStore(sessionOverrides: any = {}, initialCalls: any = {byChannelID: {}}) {
     const dispatched: unknown[] = [];
     let session = {status: 'connected', ...sessionOverrides};
+    let incomingCalls = initialCalls;
 
     // test/session stands in for the session moving to another call.
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -36,6 +37,7 @@ function makeStore(sessionOverrides: any = {}, incomingCalls: any = {byChannelID
         if (action.type === 'test/session') {
             session = action.session;
         }
+        incomingCalls = incomingCallsReducer(incomingCalls, action);
         return {
             entities: {
                 users: {

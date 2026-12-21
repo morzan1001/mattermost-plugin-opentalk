@@ -8,6 +8,7 @@ import {useEscapeLayer} from '../../hooks/use_escape_layer';
 import {useRingDeadline} from '../../hooks/use_ring_deadline';
 import {useRingtone} from '../../hooks/use_ringtone';
 import {
+    incomingCallAnswered,
     incomingCallDismissed,
     incomingCallCleared,
     INCOMING_CALL_FRESHNESS_MS,
@@ -39,11 +40,9 @@ const IncomingCallModal: React.FC = () => {
     // Hand off to SwitchCallModal for every non-idle state so the two modals never overlap.
     const isShowingCall = call !== null && sessionStatus === 'idle';
 
-    // After a failed accept the call shows again for a retry, but it must not
-    // ring again or let its timeout count as a decline.
-    const callKey = call ? `${call.channelID}:${call.roomID}:${call.receivedAt}` : null;
-    const [answeredKey, setAnsweredKey] = useState<string | null>(null);
-    const answered = callKey !== null && callKey === answeredKey;
+    // After a failed accept here or a failed switch the call shows again for a retry,
+    // but it must not ring again or let its timeout count as a decline.
+    const answered = call?.answered === true;
 
     useEffect(() => {
         if (!isShowingCall || answered) {
@@ -113,7 +112,7 @@ const IncomingCallModal: React.FC = () => {
             return;
         }
         setBusy(true);
-        setAnsweredKey(callKey);
+        dispatch(incomingCallAnswered({channelID: call.channelID, roomID: call.roomID}));
         ringtone.stop();
         await startConferenceConnection(call.roomID, call.channelID, currentDisplayName, store);
 

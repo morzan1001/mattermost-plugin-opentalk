@@ -259,6 +259,27 @@ describe('IncomingCallModal', () => {
         });
     });
 
+    it('neither rings nor declines a call the user tried to switch to, once the switch left them idle', async () => {
+        jest.useFakeTimers();
+        try {
+            const store = makeStore({status: 'idle'}, {byChannelID: {'ch-1': makeCall({answered: true})}});
+            renderModal(store);
+            const {start} = useRingtone();
+
+            expect(screen.getByTestId('incoming-call-modal')).toBeInTheDocument();
+            expect(start).not.toHaveBeenCalled();
+
+            await act(async () => {
+                jest.advanceTimersByTime(30000);
+            });
+            expect(dismissIncomingCall).not.toHaveBeenCalled();
+            // eslint-disable-next-line @typescript-eslint/no-explicit-any
+            expect((store as any).dispatchedActions).toContainEqual(incomingCallCleared({channelID: 'ch-1', roomID: 'room-1'}));
+        } finally {
+            jest.useRealTimers();
+        }
+    });
+
     it('starts the countdown bar at the time left, not full', () => {
         const store = makeStore(
             {status: 'idle'},

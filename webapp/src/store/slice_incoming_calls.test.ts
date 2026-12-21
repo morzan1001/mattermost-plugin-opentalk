@@ -1,5 +1,6 @@
 import {
     incomingCallsReducer,
+    incomingCallAnswered,
     incomingCallReceived,
     incomingCallDismissed,
     incomingCallCleared,
@@ -71,6 +72,17 @@ describe('incomingCallsReducer', () => {
         const after = incomingCallsReducer(before, incomingCallDismissed({channelID: 'nonexistent'}));
         expect(after).toEqual(before);
         expect(after).toBe(before);
+    });
+
+    it('answered — marks the ring of that room only', () => {
+        let state = incomingCallsReducer(undefined, incomingCallReceived(call1));
+        expect(incomingCallsReducer(state, incomingCallAnswered({channelID: call1.channelID, roomID: 'an-older-room'}))).toBe(state);
+
+        state = incomingCallsReducer(state, incomingCallAnswered({channelID: call1.channelID, roomID: call1.roomID}));
+        expect(state.byChannelID[call1.channelID].answered).toBe(true);
+
+        state = incomingCallsReducer(state, incomingCallReceived({...call1, receivedAt: call1.receivedAt + 1}));
+        expect(state.byChannelID[call1.channelID].answered).toBeUndefined();
     });
 
     it('cleared — removes the entry entirely', () => {
