@@ -152,6 +152,7 @@ const PostTypeMeeting: React.FC<Props> = ({post}) => {
     const sessionStatus = useSelector(selectSessionStatus);
 
     const p = post.props;
+    const durationSeconds = p.duration_seconds ?? 0;
     const inMeetingAlready = sessionStatus !== 'idle';
 
     const onJoin = () => {
@@ -221,9 +222,9 @@ const PostTypeMeeting: React.FC<Props> = ({post}) => {
                         </button>
                     )}
 
-                    {p.status === 'ENDED' && p.duration_seconds && (
+                    {p.status === 'ENDED' && durationSeconds > 0 && (
                         <div style={{fontSize: 13, color: 'rgba(63, 67, 80, 0.7)'}}>
-                            {`${t({de: 'Meeting beendet · Dauer', en: 'Meeting ended · Duration'})} ${formatDuration(p.duration_seconds)}`}
+                            {`${t({de: 'Meeting beendet · Dauer', en: 'Meeting ended · Duration'})} ${formatDuration(durationSeconds)}`}
                         </div>
                     )}
 

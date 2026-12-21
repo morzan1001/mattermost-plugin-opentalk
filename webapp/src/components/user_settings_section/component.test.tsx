@@ -128,3 +128,67 @@ describe('OpenTalkSettingsSection ringtone sync', () => {
         expect(setRingtonePref).toHaveBeenCalledWith(true);
     });
 });
+
+describe('OpenTalkSettingsSection device pickers', () => {
+    const getUserMedia = jest.fn();
+    let devices: Array<Partial<MediaDeviceInfo>>;
+    let onDeviceChange: (() => void) | undefined;
+
+    beforeEach(() => {
+        getUserMedia.mockReset().mockResolvedValue({getTracks: () => [{stop: jest.fn()}]});
+        devices = [{kind: 'audioinput', deviceId: 'mic-1', label: ''}, {kind: 'videoinput', deviceId: 'cam-1', label: ''}];
+        onDeviceChange = undefined;
+        Object.defineProperty(navigator, 'mediaDevices', {
+            configurable: true,
+            value: {
+                getUserMedia,
+                enumerateDevices: jest.fn(async () => devices),
+                addEventListener: (_type: string, fn: () => void) => {
+                    onDeviceChange = fn;
+                },
+                removeEventListener: jest.fn(),
+            },
+        });
+    });
+
+    afterEach(() => {
+        Object.defineProperty(navigator, 'mediaDevices', {configurable: true, value: undefined});
+    });
+
+    it('lists devices without capturing the microphone or camera', async () => {
+        await act(async () => {
+            renderSection();
+        });
+
+        expect(getUserMedia).not.toHaveBeenCalled();
+        expect(screen.getByRole('option', {name: 'mic-1'})).toBeInTheDocument();
+    });
+
+    it('asks for access only when the user wants the device names', async () => {
+        await act(async () => {
+            renderSection();
+        });
+        devices = [{kind: 'audioinput', deviceId: 'mic-1', label: 'Desk mic'}, {kind: 'videoinput', deviceId: 'cam-1', label: 'Webcam'}];
+
+        await act(async () => {
+            fireEvent.click(screen.getByTestId('opentalk-show-device-names'));
+        });
+
+        expect(getUserMedia).toHaveBeenCalledTimes(2);
+        expect(screen.getByRole('option', {name: 'Desk mic'})).toBeInTheDocument();
+        expect(screen.queryByTestId('opentalk-show-device-names')).toBeNull();
+    });
+
+    it('picks up a device plugged in while the tab is open', async () => {
+        await act(async () => {
+            renderSection();
+        });
+        devices = [...devices, {kind: 'audioinput', deviceId: 'mic-2', label: ''}];
+
+        await act(async () => {
+            onDeviceChange?.();
+        });
+
+        expect(screen.getByRole('option', {name: 'mic-2'})).toBeInTheDocument();
+    });
+});

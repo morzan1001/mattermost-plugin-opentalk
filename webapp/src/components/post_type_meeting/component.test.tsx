@@ -95,6 +95,13 @@ describe('PostTypeMeeting', () => {
         expect(screen.getByText(/15:00/)).toBeInTheDocument();
     });
 
+    it('shows no duration line, and no stray 0, for a meeting ended within its first second', () => {
+        const p: MeetingPost = {...basePost, props: {...basePost.props, status: 'ENDED', duration_seconds: 0}};
+        const {container} = renderWithStore(p);
+        expect(screen.queryByText(/Meeting ended/)).toBeNull();
+        expect(container.textContent).not.toMatch(/(^|\D)0($|\D)/);
+    });
+
     it('shows MISSED state', () => {
         const p: MeetingPost = {...basePost, props: {...basePost.props, status: 'MISSED'}};
         renderWithStore(p);
