@@ -9,6 +9,7 @@ import (
 	"github.com/gorilla/mux"
 	"github.com/mattermost/mattermost/server/public/model"
 
+	"github.com/morzan1001/mattermost-plugin-opentalk/server/i18n"
 	"github.com/morzan1001/mattermost-plugin-opentalk/server/meeting"
 	"github.com/morzan1001/mattermost-plugin-opentalk/server/opentalk"
 	"github.com/morzan1001/mattermost-plugin-opentalk/server/store"
@@ -189,6 +190,14 @@ func (h *Handlers) MeetingsEnd(w nethttp.ResponseWriter, r *nethttp.Request) {
 	}
 }
 
+var (
+	replyNoLongerActive = i18n.Translatable{DE: "Dieses Meeting ist nicht mehr aktiv.", EN: "This meeting is no longer active."}
+	replyOnlyHostEnds   = i18n.Translatable{DE: "Nur der Host kann dieses Meeting beenden.", EN: "Only the host can end this meeting."}
+	replyEnded          = i18n.Translatable{DE: "Meeting beendet.", EN: "Meeting ended."}
+	replyYouAreHost     = i18n.Translatable{DE: "Du bist der Host dieses Meetings.", EN: "You are the host of this meeting."}
+	replyDeclined       = i18n.Translatable{DE: "Anruf abgelehnt.", EN: "Call declined."}
+)
+
 // postActionContext returns the channel and room a meeting card's action button names.
 func postActionContext(body *model.PostActionIntegrationRequest) (channelID, roomID string) {
 	channelID, _ = body.Context["channel_id"].(string)
@@ -214,16 +223,17 @@ func (h *Handlers) MeetingsPostActionEnd(w nethttp.ResponseWriter, r *nethttp.Re
 		return
 	}
 
+	locale := h.localeOf(mmUserID)
 	card, err := h.Meetings.EndByHost(r.Context(), channelID, roomID, mmUserID)
 	switch {
 	case errors.Is(err, meeting.ErrNoMeeting):
-		writePostActionResponse(w, h.staleMeetingResponse(channelID, body.PostId, mmUserID, "This meeting is no longer active."))
+		writePostActionResponse(w, h.staleMeetingResponse(channelID, body.PostId, mmUserID, i18n.T(locale, replyNoLongerActive)))
 	case errors.Is(err, meeting.ErrNotHost):
-		writePostActionResponse(w, &model.PostActionIntegrationResponse{EphemeralText: "Only the host can end this meeting."})
+		writePostActionResponse(w, &model.PostActionIntegrationResponse{EphemeralText: i18n.T(locale, replyOnlyHostEnds)})
 	case err != nil:
 		h.internalError(w, "MeetingsPostActionEnd", err, nethttp.StatusInternalServerError, "end meeting failed")
 	case card == nil:
-		writePostActionResponse(w, &model.PostActionIntegrationResponse{EphemeralText: "Meeting ended."})
+		writePostActionResponse(w, &model.PostActionIntegrationResponse{EphemeralText: i18n.T(locale, replyEnded)})
 	default:
 		writePostActionResponse(w, &model.PostActionIntegrationResponse{Update: card})
 	}
@@ -247,6 +257,7 @@ func (h *Handlers) MeetingsPostActionDismiss(w nethttp.ResponseWriter, r *nethtt
 		return
 	}
 
+	locale := h.localeOf(mmUserID)
 	outcome, card, err := h.Meetings.Dismiss(r.Context(), channelID, roomID, mmUserID)
 	switch {
 	case errors.Is(err, meeting.ErrForbidden):
@@ -254,13 +265,13 @@ func (h *Handlers) MeetingsPostActionDismiss(w nethttp.ResponseWriter, r *nethtt
 	case err != nil:
 		h.internalError(w, "MeetingsPostActionDismiss", err, nethttp.StatusInternalServerError, "save dismissal failed")
 	case outcome == meeting.NothingToDecline:
-		writePostActionResponse(w, h.staleMeetingResponse(channelID, body.PostId, mmUserID, "This meeting is no longer active."))
+		writePostActionResponse(w, h.staleMeetingResponse(channelID, body.PostId, mmUserID, i18n.T(locale, replyNoLongerActive)))
 	case outcome == meeting.HostDeclined:
-		writePostActionResponse(w, &model.PostActionIntegrationResponse{EphemeralText: "You are the host of this meeting."})
+		writePostActionResponse(w, &model.PostActionIntegrationResponse{EphemeralText: i18n.T(locale, replyYouAreHost)})
 	case card != nil:
 		writePostActionResponse(w, &model.PostActionIntegrationResponse{Update: card})
 	default:
-		writePostActionResponse(w, &model.PostActionIntegrationResponse{EphemeralText: "Call declined."})
+		writePostActionResponse(w, &model.PostActionIntegrationResponse{EphemeralText: i18n.T(locale, replyDeclined)})
 	}
 }
 

@@ -354,6 +354,49 @@ func TestMeetingsPostActionDismiss(t *testing.T) {
 	}
 }
 
+func TestMeetingsPostAction_RepliesInTheUsersLanguage(t *testing.T) {
+	cases := []struct {
+		path string
+		m    *stubMeetings
+		text string
+	}{
+		{"/api/v1/meetings/post-action/end", &stubMeetings{
+			endByHost: func(string, string, string) (*model.Post, error) { return nil, meeting.ErrNotHost },
+		}, "Nur der Host kann dieses Meeting beenden."},
+		{"/api/v1/meetings/post-action/end", &stubMeetings{
+			endByHost: func(string, string, string) (*model.Post, error) { return nil, nil },
+		}, "Meeting beendet."},
+		{"/api/v1/meetings/post-action/end", &stubMeetings{
+			endByHost: func(string, string, string) (*model.Post, error) { return nil, meeting.ErrNoMeeting },
+			card:      func(string, string, string) *model.Post { return nil },
+		}, "Dieses Meeting ist nicht mehr aktiv."},
+		{"/api/v1/meetings/post-action/dismiss", &stubMeetings{
+			dismiss: func(string, string, string) (meeting.Dismissal, *model.Post, error) {
+				return meeting.Declined, nil, nil
+			},
+		}, "Anruf abgelehnt."},
+		{"/api/v1/meetings/post-action/dismiss", &stubMeetings{
+			dismiss: func(string, string, string) (meeting.Dismissal, *model.Post, error) {
+				return meeting.HostDeclined, nil, nil
+			},
+		}, "Du bist der Host dieses Meetings."},
+	}
+	for _, tc := range cases {
+		t.Run(tc.text, func(t *testing.T) {
+			tc.m.t = t
+			h, _ := meetingHandlers(tc.m)
+			h.LocaleOf = func(mmUserID string) string {
+				assert.Equal(t, "u1", mmUserID)
+				return "de"
+			}
+
+			resp := decodePostAction(t, serve(h, tc.path, "u1", postAction("ch-1", "room-1", "post-1")))
+
+			assert.Equal(t, tc.text, resp.EphemeralText)
+		})
+	}
+}
+
 func TestMeetingsPostActionDismiss_RejectsNonMembers(t *testing.T) {
 	h, _ := meetingHandlers(&stubMeetings{t: t, dismiss: func(string, string, string) (meeting.Dismissal, *model.Post, error) {
 		return meeting.NothingToDecline, nil, meeting.ErrForbidden
