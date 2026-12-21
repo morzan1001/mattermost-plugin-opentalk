@@ -593,11 +593,14 @@ func (s *Service) notifyStarted(ch *model.Channel, host *model.User, am *store.A
 	}
 	s.API.LogInfo("[opentalk] incoming_call broadcast", "channel_id", am.ChannelID, "room_id", am.RoomID, "recipients", strings.Join(ids, ","))
 
-	s.pushCall(ch, hostName, ringing)
+	// The plugin API waits for the push proxy, and the host's signaling token expires 30 s after its start.
+	inBackground(func() { s.pushCall(ch, hostName, ringing) })
 }
 
-// pushCall sends the call push to everyone whose push settings allow it. The plugin API leaves
-// those settings, and the server's privacy setting for push contents, to the plugin.
+// inBackground runs work the caller's response must not wait for.
+var inBackground = func(work func()) { go work() }
+
+// pushCall applies the push settings and contents privacy itself: the plugin API leaves both to the plugin.
 func (s *Service) pushCall(ch *model.Channel, hostName string, ringing []recipient) {
 	contents := model.FullNotification
 	if cfg := s.API.GetConfig(); cfg != nil && cfg.EmailSettings.PushNotificationContents != nil {
