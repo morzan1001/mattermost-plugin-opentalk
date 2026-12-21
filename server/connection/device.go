@@ -148,6 +148,8 @@ func (m *Manager) StartDeviceConnect(ctx context.Context, mmUserID string, notif
 	if interval <= 0 {
 		interval = defaultDeviceInterval
 	}
+	_, pendingErr := m.PendingDeviceConnect(mmUserID)
+	replaces := pendingErr == nil
 	flow := &store.DeviceFlow{
 		UserCode:                da.UserCode,
 		VerificationURI:         da.VerificationURI,
@@ -172,6 +174,10 @@ func (m *Manager) StartDeviceConnect(ctx context.Context, mmUserID string, notif
 		return nil, err
 	}
 	m.API.LogInfo("[opentalk] device connect started", "user", mmUserID)
+	if replaces {
+		// The surfaces that show the old code fetch the new one.
+		m.broadcastDeviceState(mmUserID, DeviceReplaced)
+	}
 	return flow, nil
 }
 
@@ -196,7 +202,7 @@ func (m *Manager) pollDevice(ctx context.Context, mmUserID string, da *oauth2.De
 		return
 	}
 	if !current {
-		// Replaced or cancelled through another node, which tells the user.
+		// Replaced or cancelled, possibly through another node; that start or cancel has told the user.
 		if tok != nil {
 			m.revokeUnstored(ctx, mmUserID, tok)
 		}

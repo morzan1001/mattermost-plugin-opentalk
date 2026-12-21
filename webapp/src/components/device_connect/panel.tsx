@@ -8,13 +8,13 @@ import {failureReason} from '../../conference/notices';
 import type {DeviceConnectEnd} from '../../store/slice_device_connect';
 import {noticeSet} from '../../store/slice_notice';
 import {useT, type Translatable} from '../../util/i18n';
-import {selectDeviceConnectEnded, selectOAuthChanges, selectOAuthConnection, selectOAuthEmail} from '../../util/selectors';
+import {selectDeviceConnectEnded, selectDeviceConnectResyncs, selectOAuthChanges, selectOAuthConnection, selectOAuthEmail} from '../../util/selectors';
 
 // The server's reports since the code was requested tell its outcome apart from earlier ones.
 type Phase =
     | {name: 'choose'}
     | {name: 'starting'}
-    | {name: 'code'; code: DeviceCode; endedSeq: number; changes: number}
+    | {name: 'code'; code: DeviceCode; endedSeq: number; changes: number; resyncs: number}
     | {name: 'failed'; message: string};
 
 const ENDED: Record<DeviceConnectEnd, Translatable> = {
@@ -87,7 +87,7 @@ export const DeviceConnectPanel: React.FC<Props> = ({offerBrowser, onClose}) => 
         }
         let superseded = false;
         const state = store.getState();
-        const seen = {endedSeq: selectDeviceConnectEnded(state)?.seq ?? 0, changes: selectOAuthChanges(state)};
+        const seen = {endedSeq: selectDeviceConnectEnded(state)?.seq ?? 0, changes: selectOAuthChanges(state), resyncs: selectDeviceConnectResyncs(state)};
         const request = attempt === 1 ? getDeviceConnect().then((running) => running ?? startDeviceConnect()) : startDeviceConnect();
         request.then((code) => {
             live.current = true;
@@ -130,6 +130,29 @@ export const DeviceConnectPanel: React.FC<Props> = ({offerBrowser, onClose}) => 
         const id = window.setTimeout(() => setCopied(false), 2000);
         return () => window.clearTimeout(id);
     }, [copied]);
+
+    // Shows the code that is pending now, which a start elsewhere may have replaced; none pending leaves the end to its own report.
+    const resyncs = useSelector(selectDeviceConnectResyncs);
+    useEffect(() => {
+        if (phase.name !== 'code' || resyncs <= phase.resyncs) {
+            return undefined;
+        }
+        let superseded = false;
+        const recheck = (current: DeviceCode | null) => {
+            if (!superseded) {
+                setNow(Date.now());
+                setPhase((p) => (p.name === 'code' ? {...p, code: current && current.user_code !== p.code.user_code ? current : p.code, resyncs} : p));
+            }
+        };
+        getDeviceConnect().then(recheck, (err: unknown) => {
+            // eslint-disable-next-line no-console
+            console.warn('[opentalk] checking the pending device code failed:', err);
+            recheck(null);
+        });
+        return () => {
+            superseded = true;
+        };
+    }, [phase, resyncs]);
 
     const ended = useSelector(selectDeviceConnectEnded);
     const changes = useSelector(selectOAuthChanges);

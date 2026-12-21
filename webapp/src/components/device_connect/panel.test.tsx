@@ -1,4 +1,4 @@
-import {act, fireEvent, render, screen} from '@testing-library/react';
+import {act, fireEvent, render, screen, waitFor} from '@testing-library/react';
 import {Provider} from 'react-redux';
 import {createStore} from 'redux';
 
@@ -13,7 +13,7 @@ import {DeviceConnectPanel} from './panel';
 
 import {cancelDeviceConnect, getDeviceConnect, RestError, startDeviceConnect, type DeviceCode} from '../../client/rest';
 import reducer from '../../store/reducer';
-import {deviceConnectEnded} from '../../store/slice_device_connect';
+import {deviceConnectEnded, deviceConnectResync} from '../../store/slice_device_connect';
 import {connectionSeeded, setConnected} from '../../store/slice_oauth';
 import {PLUGIN_STATE_KEY, selectNotice, selectOAuthChanges} from '../../util/selectors';
 
@@ -117,6 +117,38 @@ describe('DeviceConnectPanel', () => {
         renderPanel(store);
 
         expect(await screen.findByTestId('opentalk-device-code')).toBeInTheDocument();
+        expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    });
+
+    it('shows the code that replaced its own elsewhere', async () => {
+        const store = makeStore();
+        renderPanel(store);
+        expect(await screen.findByTestId('opentalk-device-code')).toHaveTextContent('WDJB-MJHT');
+        jest.mocked(getDeviceConnect).mockResolvedValue(codeValidFor(60 * 1000, 'KDTR-XWQP'));
+
+        act(() => {
+            store.dispatch(deviceConnectResync());
+        });
+
+        await waitFor(() => expect(screen.getByTestId('opentalk-device-code')).toHaveTextContent('KDTR-XWQP'));
+        expect(screen.getByText(/The code is valid for (1:00|0:59)\./)).toBeInTheDocument();
+    });
+
+    it.each([
+        ['is still pending', codeValidFor(10 * 60 * 1000)],
+        ['is no longer pending', null],
+    ])('keeps its code when a check finds that it %s', async (_case, pending) => {
+        const store = makeStore();
+        renderPanel(store);
+        await screen.findByTestId('opentalk-device-code');
+        jest.mocked(getDeviceConnect).mockResolvedValue(pending);
+
+        await act(async () => {
+            store.dispatch(deviceConnectResync());
+        });
+
+        expect(getDeviceConnect).toHaveBeenCalledTimes(2);
+        expect(screen.getByTestId('opentalk-device-code')).toHaveTextContent('WDJB-MJHT');
         expect(screen.queryByRole('alert')).not.toBeInTheDocument();
     });
 

@@ -1,9 +1,9 @@
-import {deviceConnectClosed, deviceConnectEnded, deviceConnectOpened, deviceConnectReducer, isDeviceConnectEnd} from './slice_device_connect';
+import {deviceConnectClosed, deviceConnectEnded, deviceConnectOpened, deviceConnectReducer, deviceConnectResync, isDeviceConnectEnd} from './slice_device_connect';
 
 describe('deviceConnectReducer', () => {
     it('opens and closes the dialog', () => {
         let state = deviceConnectReducer(undefined, {type: '@@INIT'});
-        expect(state).toEqual({open: false, ended: null});
+        expect(state).toEqual({open: false, ended: null, resyncs: 0});
 
         state = deviceConnectReducer(state, deviceConnectOpened());
         expect(state.open).toBe(true);
@@ -18,6 +18,12 @@ describe('deviceConnectReducer', () => {
 
         state = deviceConnectReducer(state, deviceConnectEnded('expired'));
         expect(state.ended).toEqual({status: 'expired', seq: 2});
+    });
+
+    it('counts the requests to check the pending code again', () => {
+        let state = deviceConnectReducer(undefined, deviceConnectResync());
+        state = deviceConnectReducer(state, deviceConnectResync());
+        expect(state.resyncs).toBe(2);
     });
 });
 

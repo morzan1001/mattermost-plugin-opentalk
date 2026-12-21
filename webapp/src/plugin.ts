@@ -33,7 +33,7 @@ import {
 import manifest from './manifest';
 import reducer from './store/reducer';
 import {activeMeetingStarted, activeMeetingEnded} from './store/slice_active_meetings';
-import {deviceConnectEnded, isDeviceConnectEnd} from './store/slice_device_connect';
+import {deviceConnectEnded, deviceConnectResync, isDeviceConnectEnd} from './store/slice_device_connect';
 import {incomingCallReceived, incomingCallCleared, incomingCallsReset} from './store/slice_incoming_calls';
 import {connectionSeeded, connectMethodSet, setConnected} from './store/slice_oauth';
 import type {PluginRegistry} from './types/mattermost-webapp';
@@ -192,7 +192,9 @@ export default class Plugin {
         registry.registerWebSocketEventHandler(
             `custom_${pluginId}_device_connect_state`,
             (msg: DeviceConnectStateMessage) => {
-                if (isDeviceConnectEnd(msg.data.status)) {
+                if (msg.data.status === 'replaced') {
+                    store.dispatch(deviceConnectResync());
+                } else if (isDeviceConnectEnd(msg.data.status)) {
                     store.dispatch(deviceConnectEnded(msg.data.status));
                 }
             },
@@ -329,6 +331,7 @@ export default class Plugin {
         };
         registry.registerReconnectHandler(() => {
             seedConnectionStatus();
+            store.dispatch(deviceConnectResync());
         });
 
         // Seed OAuth state immediately on load — the WS broadcast only delivers

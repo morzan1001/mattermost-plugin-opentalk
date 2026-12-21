@@ -194,6 +194,23 @@ describe('Plugin', () => {
         expect(ends).toEqual([[{type: 'opentalk/device_connect/ended', status: 'denied'}]]);
     });
 
+    it('has the connect dialog check its code when another surface replaced it or the websocket was down', () => {
+        const {plugin, registry, store, registerWebSocketEventHandler, dispatch} = setup();
+        (getConnectionStatus as jest.Mock).mockResolvedValue({connected: false});
+        plugin.initialize(registry, store);
+        const handler = registerWebSocketEventHandler.mock.calls.find(
+            ([event]: [string]) => event === `custom_${pluginId}_device_connect_state`,
+        )?.[1];
+        const resyncs = () => dispatch.mock.calls.filter(([a]: [{type: string}]) => a.type === 'opentalk/device_connect/resync');
+
+        handler({data: {mm_user_id: 'u1', status: 'replaced'}});
+        expect(resyncs()).toHaveLength(1);
+        expect(dispatch).not.toHaveBeenCalledWith(expect.objectContaining({type: 'opentalk/device_connect/ended'}));
+
+        (registry.registerReconnectHandler as jest.Mock).mock.calls[0][0]();
+        expect(resyncs()).toHaveLength(2);
+    });
+
     describe('uninitialize', () => {
         beforeEach(() => {
             (getConnectionStatus as jest.Mock).mockResolvedValue({connected: false});

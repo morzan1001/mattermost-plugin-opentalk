@@ -191,6 +191,10 @@ export function selectDeviceConnectEnded(state: AnyState): import('../store/slic
     return state?.[stateKey]?.deviceConnect?.ended ?? null;
 }
 
+export function selectDeviceConnectResyncs(state: AnyState): number {
+    return state?.[stateKey]?.deviceConnect?.resyncs ?? 0;
+}
+
 // Notice slice
 
 export function selectNotice(state: AnyState): import('../store/slice_notice').NoticeState {

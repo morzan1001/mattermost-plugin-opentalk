@@ -218,7 +218,18 @@ func TestDeviceConnect_NewStartReplacesThePendingOne(t *testing.T) {
 	pending, err = m.PendingDeviceConnect(user)
 	require.NoError(t, err)
 	assert.Equal(t, second, pending)
-	assert.Empty(t, deviceStates(api), "the user follows the new code; nothing ended for them")
+	assert.Equal(t, []string{"replaced"}, deviceStates(api), "surfaces that show the old code fetch the new one")
+}
+
+func TestDeviceConnect_AFirstStartReplacesNothing(t *testing.T) {
+	t.Parallel()
+	m, api, idp := newDeviceManager(t)
+	idp.deviceToken = pollError("authorization_pending")
+
+	_, err := m.StartDeviceConnect(context.Background(), user, nil)
+	require.NoError(t, err)
+
+	assert.Empty(t, deviceStates(api))
 }
 
 func TestDeviceConnect_AFlowReplacedOnAnotherNodeCannotConnect(t *testing.T) {
