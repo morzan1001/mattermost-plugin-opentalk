@@ -59,6 +59,8 @@ type fakeAPI struct {
 	failCreatePost bool
 	// interfere runs once, before the next compare-and-set or compare-and-delete of a meeting record.
 	interfere func()
+	// pushGate, if set, holds every push until it is closed.
+	pushGate chan struct{}
 }
 
 func newFakeAPI() *fakeAPI {
@@ -215,6 +217,9 @@ func (f *fakeAPI) GetConfig() *model.Config {
 }
 
 func (f *fakeAPI) SendPushNotification(push *model.PushNotification, userID string) *model.AppError {
+	if f.pushGate != nil {
+		<-f.pushGate
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.pushes = append(f.pushes, sentPush{userID: userID, push: push})
@@ -376,6 +381,9 @@ type env struct {
 	ctl *fakeController
 	svc *Service
 }
+
+// inGoroutine is the runner the plugin uses; init replaces it before any test runs.
+var inGoroutine = inBackground
 
 // Pushes are sent in line, so a test sees them as soon as the call that sends them returns.
 func init() {

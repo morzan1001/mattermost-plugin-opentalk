@@ -59,6 +59,37 @@ func TestCreate_RingsADirectCallAndStartsTheHost(t *testing.T) {
 	assert.Equal(t, "Anruf von Alice Tester", e.api.pushes[0].push.Message, "pushes use the recipient's locale")
 }
 
+// The push proxy can be slow, and the host's signaling token expires 30 s after its start.
+func TestCreate_ReturnsWithoutWaitingForThePushes(t *testing.T) {
+	inLine := inBackground
+	inBackground = inGoroutine
+	t.Cleanup(func() { inBackground = inLine })
+	e := newEnv(t)
+	release := make(chan struct{})
+	e.api.pushGate = release
+
+	created := make(chan error, 1)
+	go func() {
+		_, err := e.svc.Create(ctx, "dm", "host", deviceSecret)
+		created <- err
+	}()
+	select {
+	case err := <-created:
+		require.NoError(t, err)
+	case <-time.After(5 * time.Second):
+		close(release)
+		t.Fatal("Create waited for the push")
+	}
+
+	close(release)
+	pushed := func() int {
+		e.api.mu.Lock()
+		defer e.api.mu.Unlock()
+		return len(e.api.pushes)
+	}
+	assert.Eventually(t, func() bool { return pushed() == 1 }, 5*time.Second, time.Millisecond)
+}
+
 func TestCreate_ChannelMeetingShowsTheToast(t *testing.T) {
 	e := newEnv(t)
 
