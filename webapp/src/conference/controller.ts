@@ -485,6 +485,7 @@ function bringUpLiveKit(access: LivekitAccess, store: AnyStore, opts: LiveKitOpt
                 then(() => {
                     if (isCurrent()) {
                         store.dispatch(setMicEnabled(true));
+                        holdMediaForConsent(lk, store);
                     }
                 }).
                 catch((err: unknown) => {
@@ -509,6 +510,7 @@ function bringUpLiveKit(access: LivekitAccess, store: AnyStore, opts: LiveKitOpt
                 if (isCurrent()) {
                     registerLocalCamTrack(store, lk);
                     store.dispatch(setCamEnabled(true));
+                    holdMediaForConsent(lk, store);
                 }
             }).
             catch((err: unknown) => {
@@ -605,14 +607,18 @@ export function toggleMic(): Promise<void> {
         if (!activeLiveKit || !activeStore) {
             return;
         }
+        const lk = activeLiveKit;
         const store = activeStore;
-        const enable = !activeLiveKit.isMicEnabled();
+        const enable = !lk.isMicEnabled();
         if (enable && selectMicBlockedByConsent(store.getState())) {
             store.dispatch(consentPromptOpened());
             return;
         }
         try {
-            await setLocalMic(activeLiveKit, store, enable);
+            await setLocalMic(lk, store, enable);
+            if (enable) {
+                await holdMediaForConsent(lk, store);
+            }
         } catch (err) {
             if (enable) {
                 reportMediaFailure(store.dispatch, 'mic', err);
@@ -635,14 +641,18 @@ export function toggleCam(): Promise<void> {
         if (!activeLiveKit || !activeStore) {
             return;
         }
+        const lk = activeLiveKit;
         const store = activeStore;
-        const enable = !activeLiveKit.isCamEnabled();
+        const enable = !lk.isCamEnabled();
         if (enable && selectVideoBlockedByConsent(store.getState())) {
             store.dispatch(consentPromptOpened());
             return;
         }
         try {
-            await setLocalCam(activeLiveKit, store, enable);
+            await setLocalCam(lk, store, enable);
+            if (enable) {
+                await holdMediaForConsent(lk, store);
+            }
         } catch (err) {
             if (enable) {
                 reportMediaFailure(store.dispatch, 'cam', err);
@@ -699,6 +709,7 @@ async function doToggleScreenShare(): Promise<void> {
         activeStore.dispatch(consentPromptOpened());
     } else {
         await startLocalScreenShare(lk, activeStore);
+        await holdMediaForConsent(lk, activeStore);
     }
 }
 

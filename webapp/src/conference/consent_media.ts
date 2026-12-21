@@ -22,7 +22,8 @@ export function setConsentHeldMedia(media: LocalMediaState): void {
 }
 
 // Switches off what the pending consent covers. Screen share is not restored
-// afterwards: restarting it needs a user gesture.
+// afterwards: restarting it needs a user gesture. Also runs after every publish,
+// since consent can be required while one is in flight.
 export async function holdMediaForConsent(lk: LiveKitRoom | null, store: AnyStore): Promise<void> {
     if (!lk) {
         return;

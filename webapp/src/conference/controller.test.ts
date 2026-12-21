@@ -2471,6 +2471,56 @@ describe('consent (controller 3.0)', () => {
         expect(mediaFlags(store)).toEqual({mic: true, cam: true, screen: false});
     });
 
+    it('holds a mic whose join publish was still in flight when consent became required', async () => {
+        const store = makePluginStore();
+        startConferenceConnection('room-1', 'ch-1', 'Alice', store);
+        await Promise.resolve();
+        c().trigger('connected', joinedEvent({livekit: {url: 'wss://lk.example', token: 'tok'}, consent: {features: [], given: false}}));
+        const lk = lkRoom();
+        let publish!: () => void;
+        lk.enableMic.mockReturnValueOnce(new Promise<void>((resolve) => {
+            publish = resolve;
+        }));
+        lk.trigger('connected');
+        await flush();
+
+        c().trigger('consent_required', {features: [{feature: 'recording'}], consentsReset: true});
+        await flush();
+        expect(lk.disableMic).not.toHaveBeenCalled();
+
+        lk.isMicEnabled.mockReturnValue(true);
+        publish();
+        await flush();
+
+        expect(lk.disableMic).toHaveBeenCalledTimes(1);
+        expect(mediaFlags(store).mic).toBe(false);
+
+        c().trigger('consent_given');
+        await flush();
+        expect(lk.enableMic).toHaveBeenCalledTimes(2);
+    });
+
+    it('holds a mic the user unmuted while consent became required', async () => {
+        const store = await joinWithConsent({features: [], given: false});
+        const lk = lkRoom();
+        lk.isMicEnabled.mockReturnValue(false);
+        let publish!: () => void;
+        lk.enableMic.mockReturnValueOnce(new Promise<void>((resolve) => {
+            publish = resolve;
+        }));
+
+        const toggled = toggleMic();
+        c().trigger('consent_required', {features: [{feature: 'recording'}], consentsReset: true});
+        await flush();
+        lk.isMicEnabled.mockReturnValue(true);
+        publish();
+        await toggled;
+        await flush();
+
+        expect(lk.disableMic).toHaveBeenCalledTimes(1);
+        expect(mediaFlags(store).mic).toBe(false);
+    });
+
     it('keeps the camera for audio-only features', async () => {
         await joinWithConsent({features: [], given: false});
         const lk = lkRoom();
