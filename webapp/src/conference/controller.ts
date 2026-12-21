@@ -16,6 +16,7 @@ import {
     stopLocalScreenShare,
 } from './local_media';
 import {commandErrorMessage, endedNotice, reportFailure} from './notices';
+import {cancelRejoin, noteDrop, rejoinChannelID, resetDrops, startRejoin, type RejoinTarget} from './rejoin';
 import {JoinCancelledError, SessionEndedError, type LivekitAccess} from './signaling/conference_room';
 import type {Participant} from './signaling/modules/core';
 import {clearOpenTalkStatus, setOpenTalkStatus} from './status';
@@ -88,25 +89,9 @@ function toParticipantInfo(p: Participant): ParticipantInfo {
 let activeClient: OpenTalkConferenceClient | null = null;
 let activeLiveKit: LiveKitRoom | null = null;
 
-// Auto-rejoin after a recoverable drop; each attempt is a fresh REST join and signaling session.
-const REJOIN_MAX_ATTEMPTS = 5;
-const REJOIN_DELAY_MS = 5000;
-
 type LocalMediaState = {mic: boolean; cam: boolean};
 
-interface PendingRejoin {
-    roomID: string;
-    channelID: string;
-    displayName: string;
-    store: AnyStore;
-    attempt: number;
-    timer?: ReturnType<typeof setTimeout>;
-
-    // The first attempt waits on this so a leave racing the gap can still cancel.
-    after?: Promise<void>;
-}
-
-let pendingRejoin: PendingRejoin | null = null;
+// What a rejoin restores once LiveKit is back up.
 let pendingMediaRestore: LocalMediaState | null = null;
 
 // Media switched off, or held back at join, while consent is pending; restored once given.
@@ -177,67 +162,11 @@ function readLocalMediaState(store: AnyStore): LocalMediaState {
 }
 
 function cancelPendingRejoin(): void {
-    const rejoin = pendingRejoin;
-    pendingRejoin = null;
+    cancelRejoin();
     pendingMediaRestore = null;
-    if (rejoin?.timer !== undefined) {
-        clearTimeout(rejoin.timer);
-    }
 }
 
-function runRejoinAttempt(rejoin: PendingRejoin): void {
-    const proceed = () => {
-        if (pendingRejoin !== rejoin) {
-            return;
-        }
-        rejoin.attempt += 1;
-        rejoin.store.dispatch(setReconnectAttempt(rejoin.attempt));
-        establishConference(rejoin.roomID, rejoin.channelID, rejoin.displayName, rejoin.store, {notifyOnFailure: false}).then((joined) => {
-            if (pendingRejoin !== rejoin) {
-                return;
-            }
-            if (joined) {
-                pendingRejoin = null;
-                return;
-            }
-            if (rejoin.attempt >= REJOIN_MAX_ATTEMPTS) {
-                pendingRejoin = null;
-                rejoin.store.dispatch(setReconnectAttempt(0));
-                rejoin.store.dispatch(noticeSet({
-                    kind: 'error',
-                    message: t({de: 'Verbindung konnte nicht wiederhergestellt werden', en: 'Could not restore the meeting connection'}),
-                }));
-                return;
-            }
-            rejoin.timer = setTimeout(() => {
-                rejoin.timer = undefined;
-                runRejoinAttempt(rejoin);
-            }, REJOIN_DELAY_MS);
-        }).catch((e: unknown) => {
-            // The server ended the session for good; stop retrying and say why.
-            if (pendingRejoin !== rejoin || !(e instanceof SessionEndedError)) {
-                return;
-            }
-            pendingRejoin = null;
-            rejoin.store.dispatch(setReconnectAttempt(0));
-            rejoin.store.dispatch(noticeSet(endedNotice(e.reason)));
-        });
-    };
-    if (rejoin.after) {
-        rejoin.after.then(proceed);
-    } else {
-        proceed();
-    }
-}
-
-function beginRejoin(roomID: string, channelID: string, displayName: string,
-    store: AnyStore, media: LocalMediaState, after?: Promise<void>): void {
-    cancelPendingRejoin();
-    pendingMediaRestore = media;
-    const rejoin: PendingRejoin = {roomID, channelID, displayName, store, attempt: 0, after};
-    pendingRejoin = rejoin;
-    runRejoinAttempt(rejoin);
-}
+const JOIN_FAILED = {de: 'Meeting-Beitritt fehlgeschlagen', en: 'Could not join the meeting'};
 
 export function setActiveStore(store: AnyStore): void {
     activeStore = store;
@@ -255,6 +184,7 @@ export async function startConferenceConnection(
     // down first or the join below would silently no-op.
     const rejoining = selectReconnectAttempt(store.getState()) > 0;
     cancelPendingRejoin();
+    resetDrops();
     store.dispatch(setReconnectAttempt(0));
     if (rejoining && activeClient) {
         await tearDownActiveConference();
@@ -264,12 +194,16 @@ export async function startConferenceConnection(
     } catch (e: unknown) {
         if (e instanceof SessionEndedError) {
             store.dispatch(noticeSet(endedNotice(e.reason)));
+        } else {
+            reportFailure(store.dispatch, JOIN_FAILED, e);
         }
     }
 }
 
-// Resolves true on 'connected', false on failure or cancellation; rejoin attempts
-// report through their loop. Rejects with SessionEndedError when the server ends the session.
+const rejoinAttempt = (target: RejoinTarget) => establishConference(target.roomID, target.channelID, target.displayName, target.store, {notifyOnFailure: false});
+
+// Resolves true on 'connected', false when cancelled or another call is active.
+// Rejects with what made the join fail; the caller reports it.
 async function establishConference(
     roomID: string,
     channelID: string,
@@ -289,7 +223,17 @@ async function establishConference(
         // Capture media intent before teardown wipes it and register the
         // rejoin so a racing leave can cancel it.
         const teardown = tearDownActiveConference();
-        beginRejoin(roomID, channelID, displayName, store, mediaWanted, teardown);
+        pendingMediaRestore = mediaWanted;
+        startRejoin({roomID, channelID, displayName, store}, rejoinAttempt, teardown);
+    };
+
+    const giveUpAfterDrops = () => {
+        tearDownActiveConference().finally(() => {
+            store.dispatch(noticeSet({
+                kind: 'error',
+                message: t({de: 'Die Verbindung zum Meeting bricht immer wieder ab. Tritt erneut bei, sobald sie stabil ist.', en: 'The meeting connection keeps dropping. Join again once it is stable.'}),
+            }));
+        });
     };
 
     // LiveKit gave up while signaling stays: fresh credentials restore media
@@ -303,7 +247,7 @@ async function establishConference(
                     return;
                 }
                 pendingMediaRestore = mediaWanted;
-                bringUpLiveKit(access, store, {joinMuted: false, onDrop: recoverMedia, onConnectFailure: () => rejoinAfterDrop(mediaWanted)});
+                bringUpLiveKit(access, store, {joinMuted: false, onDrop: mediaDropped, onConnectFailure: () => rejoinAfterDrop(mediaWanted)});
             }).
             catch(() => {
                 if (activeClient === client) {
@@ -311,6 +255,7 @@ async function establishConference(
                 }
             });
     };
+    const mediaDropped = () => (noteDrop() ? recoverMedia() : giveUpAfterDrops());
 
     client.on('connected', (data) => {
         // Moderation rights: ownership or moderator role at join; promotions arrive via role_updated.
@@ -336,7 +281,7 @@ async function establishConference(
         if (data.livekit) {
             bringUpLiveKit(data.livekit, store, {
                 joinMuted: data.joinMutedAndCameraOff,
-                onDrop: recoverMedia,
+                onDrop: mediaDropped,
                 onConnectFailure: () => {
                     // The OpenTalk session stays up, so nothing else tells the user media is
                     // dead. Silent for auto-rejoin attempts; their loop reports once.
@@ -418,20 +363,6 @@ async function establishConference(
         store.dispatch(participantsChanged({participantCount: client.getParticipants().length}));
         store.dispatch(participantRemoved({id}));
     });
-    let connectErrorDispatched = false;
-    const dispatchConnectError = (err: Error) => {
-        if (connectErrorDispatched) {
-            return;
-        }
-        connectErrorDispatched = true;
-        store.dispatch(connectError({error: err.message}));
-
-        // Teardown hides the widget, so surface the error here; rejoin attempts stay silent.
-        if (opts.notifyOnFailure) {
-            reportFailure(store.dispatch, {de: 'Meeting-Beitritt fehlgeschlagen', en: 'Could not join the meeting'}, err);
-        }
-    };
-
     client.on('closed', (data) => {
         // Stale events must not touch state that may belong to a newer call,
         // and a join-phase close rejects connect(), whose catch owns reporting.
@@ -439,23 +370,17 @@ async function establishConference(
             return;
         }
         if (data.recoverable) {
-            rejoinAfterDrop();
+            if (noteDrop()) {
+                rejoinAfterDrop();
+            } else {
+                giveUpAfterDrops();
+            }
             return;
         }
         const notice = endedNotice(data.reason);
         tearDownActiveConference().finally(() => {
             store.dispatch(noticeSet(notice));
         });
-    });
-    client.on('error', (err) => {
-        // Every socket error is followed by a classified close; once joined,
-        // that close owns reporting — an error here would mislabel a drop.
-        if (activeClient !== client || joinSettled) {
-            return;
-        }
-
-        // Dispatch after teardown or disconnected() wipes it in the same tick.
-        tearDownActiveConference().finally(() => dispatchConnectError(err));
     });
 
     store.dispatch(connectStarted({channelID, roomID}));
@@ -473,11 +398,10 @@ async function establishConference(
         if (e instanceof JoinCancelledError) {
             return false;
         }
-        if (e instanceof SessionEndedError) {
-            throw e;
+        if (!(e instanceof SessionEndedError)) {
+            store.dispatch(connectError({error: (e as Error).message}));
         }
-        dispatchConnectError(e as Error);
-        return false;
+        throw e;
     }
 }
 
@@ -586,13 +510,13 @@ function bringUpLiveKit(access: LivekitAccess, store: AnyStore, opts: LiveKitOpt
     });
 }
 
-// Between rejoin attempts the session slice is idle and has dropped the channel; the pending rejoin still holds it.
 export function activeConferenceChannelID(): string | undefined {
-    return pendingRejoin?.channelID ?? selectChannelID(activeStore?.getState());
+    return rejoinChannelID() ?? selectChannelID(activeStore?.getState());
 }
 
 export async function leaveActiveConference(): Promise<void> {
     cancelPendingRejoin();
+    resetDrops();
     activeStore?.dispatch(setReconnectAttempt(0));
     await tearDownActiveConference();
 }
@@ -844,6 +768,7 @@ export function revokeScreenShare(participantId: string): void {
 // eslint-disable-next-line no-underscore-dangle, @typescript-eslint/naming-convention
 export function _reset(): void {
     cancelPendingRejoin();
+    resetDrops();
     activeClient = null;
     activeLiveKit = null;
     activeStore = null;

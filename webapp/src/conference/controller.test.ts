@@ -513,7 +513,7 @@ describe('"closed" client event', () => {
     });
 });
 
-describe('"error" client event', () => {
+describe('join failures', () => {
     const flush = async () => {
         for (let i = 0; i < 5; i++) {
             // eslint-disable-next-line no-await-in-loop
@@ -521,34 +521,7 @@ describe('"error" client event', () => {
         }
     };
 
-    it('waits for the classified close event on a mid-call socket error', async () => {
-        const store = makeTestStore();
-        startConferenceConnection('room-1', 'ch-1', 'Alice', store);
-        await Promise.resolve();
-
-        c().trigger('connected', joinedEvent());
-        await Promise.resolve();
-        dispatched = [];
-        mockFetch.mockReset();
-        mockFetch.mockResolvedValue({ok: true});
-
-        c().trigger('error', new Error('signaling connection lost'));
-        await flush();
-
-        // Every socket error is followed by a close carrying the code;
-        // reporting here would mislabel the drop as a failed join.
-        expect(dispatched.find((a) => a.type === 'opentalk/session/connect_error')).toBeUndefined();
-        expect(dispatched.find((a) => a.type === 'opentalk/notice/set')).toBeUndefined();
-
-        c().trigger('closed', {recoverable: true});
-        await flush();
-
-        // The recoverable close hands over to the auto-rejoin loop.
-        expect(reconnectAttemptsIn(dispatched)).toEqual([1]);
-        expect(dispatched.find((a) => a.type === 'opentalk/notice/set')).toBeUndefined();
-    });
-
-    it('reports a join-phase socket error immediately as a join failure', async () => {
+    it('reports a join-phase socket failure once, through the connect rejection', async () => {
         const store = makeTestStore();
         let rejectConnect!: (e: Error) => void;
 
@@ -558,17 +531,12 @@ describe('"error" client event', () => {
         startConferenceConnection('room-1', 'ch-1', 'Alice', store);
         await Promise.resolve();
 
-        c().trigger('error', new Error('could not connect to the signaling server'));
+        rejectConnect(new Error('could not connect to the signaling server'));
         await flush();
 
         const errAction = dispatched.find((a) => a.type === 'opentalk/session/connect_error');
         expect(errAction?.payload?.error).toBe('could not connect to the signaling server');
-        expect(dispatched.filter((a) => a.type === 'opentalk/notice/set')).toHaveLength(1);
-
-        // The eventual close of the aborted socket must not add a second toast.
-        rejectConnect(new Error('socket closed before joinSuccess'));
-        await flush();
-        expect(dispatched.filter((a) => a.type === 'opentalk/notice/set')).toHaveLength(1);
+        expect(dispatched.filter((a) => a.type === 'opentalk/notice/set').map((a) => a.payload.message)).toEqual(['Could not join the meeting: The connection to OpenTalk failed']);
     });
 });
 
@@ -731,11 +699,112 @@ describe('auto rejoin', () => {
 
         expect(failures).toBe(5);
         expect(notices()).toHaveLength(1);
-        expect(notices()[0].payload?.message).toBe('Could not restore the meeting connection');
+        expect(notices()[0].payload?.message).toBe('Could not restore the meeting connection: The connection to OpenTalk failed');
 
         await advanceAndFlush(30 * 1000);
         expect(failures).toBe(5);
         expect(jest.getTimerCount()).toBe(0);
+    });
+
+    it('stops at once and names the reason when the server refuses the rejoin', async () => {
+        await connectActive();
+        let attempts = 0;
+        helpers.reg.clientConnectFactory = (): Promise<void> => {
+            attempts += 1;
+            return Promise.reject(new RestError(404, 'not_found'));
+        };
+        dispatched = [];
+
+        c().trigger('closed', {recoverable: true});
+        await flush();
+        await advanceAndFlush(30 * 1000);
+
+        expect(attempts).toBe(1);
+        expect(reconnectAttempts()).toEqual([1, 0]);
+        expect(notices().map((n) => n.payload?.message)).toEqual(['Could not restore the meeting connection: This meeting is no longer running']);
+        expect(jest.getTimerCount()).toBe(0);
+    });
+
+    it('offers to reconnect the account when the host rejoin finds the OpenTalk connection dead', async () => {
+        await connectActive();
+        helpers.reg.clientConnectFactory = () => Promise.reject(new RestError(401, 'reauth_required'));
+        dispatched = [];
+
+        c().trigger('closed', {recoverable: true});
+        await flush();
+
+        expect(dispatched).toContainEqual({type: 'opentalk/oauth/set_connected', connected: false, email: undefined});
+        expect(notices()[0]?.payload?.action).toBe('connect');
+    });
+
+    it('keeps retrying while OpenTalk is temporarily unavailable', async () => {
+        await connectActive();
+        let attempts = 0;
+        helpers.reg.clientConnectFactory = (): Promise<void> => {
+            attempts += 1;
+            return attempts < 3 ? Promise.reject(new RestError(503, 'opentalk_unavailable')) : Promise.resolve();
+        };
+        dispatched = [];
+
+        c().trigger('closed', {recoverable: true});
+        await flush();
+        await advanceAndFlush(5000);
+        await advanceAndFlush(5000);
+
+        expect(attempts).toBe(3);
+        expect(notices()).toHaveLength(0);
+    });
+
+    async function dropAndRejoin() {
+        c().trigger('closed', {recoverable: true});
+        await flush();
+        c().trigger('connected', joinedEvent());
+        await flush();
+    }
+
+    it('gives up on a call that keeps dropping right after every rejoin', async () => {
+        await connectActive();
+        for (let i = 0; i < 5; i++) {
+            // eslint-disable-next-line no-await-in-loop
+            await dropAndRejoin();
+        }
+        expect(notices()).toHaveLength(0);
+        const last = c();
+        dispatched = [];
+
+        last.trigger('closed', {recoverable: true});
+        await flush();
+
+        expect(c()).toBe(last);
+        expect(reconnectAttempts()).toHaveLength(0);
+        expect(notices().map((n) => n.payload?.message)).toEqual(['The meeting connection keeps dropping. Join again once it is stable.']);
+        expect(dispatched.map((a) => a.type)).toContain('opentalk/session/disconnected');
+    });
+
+    it('allows drops that are spread out over time', async () => {
+        await connectActive();
+        for (let i = 0; i < 8; i++) {
+            // eslint-disable-next-line no-await-in-loop
+            await dropAndRejoin();
+            jest.setSystemTime(Date.now() + (2 * 60 * 1000));
+        }
+        expect(notices()).toHaveLength(0);
+    });
+
+    it('a fresh join by the user starts with a fresh drop budget', async () => {
+        await connectActive();
+        for (let i = 0; i < 5; i++) {
+            // eslint-disable-next-line no-await-in-loop
+            await dropAndRejoin();
+        }
+        await leaveActiveConference();
+        await connectActive();
+        dispatched = [];
+
+        await dropAndRejoin();
+
+        expect(notices()).toHaveLength(0);
+        expect(reconnectAttempts()).toEqual([1]);
     });
 
     it('an explicit leave cancels a pending rejoin', async () => {
@@ -860,6 +929,26 @@ describe('auto rejoin', () => {
         await flush();
 
         expectCameraRestored(restoredLk);
+    });
+
+    it('stops recovering media that keeps dropping and leaves the call', async () => {
+        await connectWithLiveCamera();
+        const signaling = c();
+        for (let i = 0; i < 5; i++) {
+            lkRoom().trigger('disconnected', {recoverable: true});
+            // eslint-disable-next-line no-await-in-loop
+            await flush();
+            lkRoom().trigger('connected');
+        }
+        expect(signaling.requestLivekitAccess).toHaveBeenCalledTimes(5);
+        dispatched = [];
+
+        lkRoom().trigger('disconnected', {recoverable: true});
+        await flush();
+
+        expect(signaling.requestLivekitAccess).toHaveBeenCalledTimes(5);
+        expect(signaling.leave).toHaveBeenCalled();
+        expect(notices().map((n) => n.payload?.message)).toEqual(['The meeting connection keeps dropping. Join again once it is stable.']);
     });
 
     it('falls back to a full rejoin when no fresh media credentials arrive', async () => {
@@ -1093,22 +1182,6 @@ describe('stale session events after teardown', () => {
         }
     };
 
-    it('a late socket error after an intentional leave dispatches nothing', async () => {
-        const store = makeTestStore();
-        startConferenceConnection('room-1', 'ch-1', 'Alice', store);
-        await Promise.resolve();
-        c().trigger('connected', joinedEvent());
-        await leaveActiveConference();
-
-        dispatched = [];
-        c().trigger('error', new Error('ws gone'));
-        await flush();
-
-        expect(dispatched.find((a) => a.type === 'opentalk/notice/set')).toBeUndefined();
-        expect(dispatched.find((a) => a.type === 'opentalk/session/connect_error')).toBeUndefined();
-        expect(dispatched.find((a) => a.type === 'opentalk/session/disconnected')).toBeUndefined();
-    });
-
     it('closes signaling before waiting on the media disconnect', async () => {
         const store = makeTestStore();
         startConferenceConnection('room-1', 'ch-1', 'Alice', store);
@@ -1149,7 +1222,7 @@ describe('stale session events after teardown', () => {
         expect(dispatched.find((a) => a.type === 'opentalk/session/connect_started')?.payload).toEqual({channelID: 'ch-3', roomID: 'room-3'});
     });
 
-    it("a stale client's late closed/error cannot tear down a newer call", async () => {
+    it("a stale client's late close cannot tear down a newer call", async () => {
         const store1 = makeTestStore();
         startConferenceConnection('room-1', 'ch-1', 'Alice', store1);
         await Promise.resolve();
@@ -1165,7 +1238,6 @@ describe('stale session events after teardown', () => {
 
         dispatched = [];
         stale.trigger('closed', {recoverable: false, reason: 'room_deleted'});
-        stale.trigger('error', new Error('ws gone'));
         await flush();
 
         expect(dispatched.find((a) => a.type === 'opentalk/session/disconnected')).toBeUndefined();

@@ -28,8 +28,7 @@ type ConferenceEvent =
     | 'consent_required'
     | 'consent_given'
     | 'command_error'
-    | 'closed'
-    | 'error';
+    | 'closed';
 
 const restAuth: AuthProvider = {
     async getSignalingURL(roomID, channelID, deviceSecret) {
@@ -62,7 +61,6 @@ export class OpenTalkConferenceClient {
     public on(event: 'consent_given', cb: () => void): () => void;
     public on(event: 'command_error', cb: (data: CommandErrorEvent) => void): () => void;
     public on(event: 'closed', cb: (data: ClosedEvent) => void): () => void;
-    public on(event: 'error', cb: (err: Error) => void): () => void;
 
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     public on(event: ConferenceEvent, cb: (data: any) => void): () => void {
