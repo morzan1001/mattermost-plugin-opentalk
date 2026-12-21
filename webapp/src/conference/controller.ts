@@ -298,7 +298,7 @@ async function establishConference(
             });
         }
 
-        startHeartbeat(channelID);
+        startHeartbeat(channelID, (err) => reportFailure(store.dispatch, {de: 'Mattermost kann das Meeting nicht mehr aktiv halten', en: 'Mattermost can no longer keep the meeting alive'}, err));
         setOpenTalkStatus();
     });
     client.on('waiting', () => {

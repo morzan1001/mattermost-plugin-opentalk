@@ -195,7 +195,7 @@ import {pickScreenSource} from './livekit/screen_picker';
 import * as trackRegistryMock from './livekit/track_registry';
 import {JoinCancelledError, SessionEndedError, type ConnectedEvent} from './signaling/conference_room';
 
-import {endMeeting, getOrCreateDeviceSecret, RestError} from '../client/rest';
+import {endMeeting, getOrCreateDeviceSecret, heartbeat, RestError} from '../client/rest';
 import pluginReducer from '../store/reducer';
 import {sessionReducer, setCamEnabled} from '../store/slice_session';
 import {selectSession} from '../util/selectors';
@@ -394,6 +394,24 @@ describe('media connection from the inline join credentials', () => {
 });
 
 describe('"connected" client event', () => {
+    it('tells the user when Mattermost refuses the heartbeat that keeps the meeting alive', async () => {
+        jest.mocked(heartbeat).mockRejectedValueOnce(new RestError(401, 'unauthorized'));
+        const store = makeTestStore();
+        startConferenceConnection('room-1', 'ch-1', 'Alice', store);
+        await Promise.resolve();
+        dispatched = [];
+
+        c().trigger('connected', joinedEvent());
+        for (let i = 0; i < 5; i++) {
+            // eslint-disable-next-line no-await-in-loop
+            await Promise.resolve();
+        }
+
+        expect(dispatched.find((a) => a.type === 'opentalk/notice/set')?.payload?.message).toBe(
+            'Mattermost can no longer keep the meeting alive: Your Mattermost session is no longer valid. Reload the page and sign in again.',
+        );
+    });
+
     it('dispatches connected + participantsBulkSet and starts heartbeat', async () => {
         const store = makeTestStore();
         startConferenceConnection('room-1', 'ch-1', 'Alice', store);
