@@ -63,7 +63,11 @@
                     {"key": "TokenEncryptionKey", "type": "generated",
                      "display_name": "Token Encryption Key",
                      "secret": true,
-                     "help_text": "AES key used to encrypt OAuth tokens at rest. Auto-generated; rotate by clearing this field."}
+                     "help_text": "AES key used to encrypt OAuth tokens at rest. Auto-generated; rotate by clearing this field."},
+                    {"key": "RequireMatchingEmail", "type": "bool",
+                     "display_name": "Require matching email",
+                     "help_text": "Only lets users connect an OpenTalk account whose email address equals their Mattermost email address (case-insensitive). Turn off only if the addresses differ between Mattermost and the identity provider.",
+                     "default": true}
                 ]
             },
             {

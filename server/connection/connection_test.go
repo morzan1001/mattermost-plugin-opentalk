@@ -250,21 +250,103 @@ func TestWithAccessToken_OtherControllerErrorsAreNotRetried(t *testing.T) {
 	assert.Equal(t, 1, calls)
 }
 
+func signIn(refresh string) *oauth2.Token {
+	return (&oauth2.Token{AccessToken: "fresh-at", RefreshToken: refresh, Expiry: time.Now().Add(5 * time.Minute)}).
+		WithExtra(map[string]any{"scope": "openid email profile offline_access"})
+}
+
+var alice = &oidc.UserInfo{Sub: "kc-sub", Email: "alice@example.com"}
+
 func TestCompleteConnect_StoresTheConnectionForThisClient(t *testing.T) {
 	api := newFakeAPI()
-	m := newManager(api, newFakeIdP(t))
+	ctl := newFakeController(t)
+	m := newConnectingManager(t, api, newFakeIdP(t), ctl)
 	seed(t, m, user, "old", "old-rt", time.Hour)
 
-	tok := (&oauth2.Token{AccessToken: "at", RefreshToken: "rt", Expiry: time.Now().Add(5 * time.Minute)})
-	require.NoError(t, m.CompleteConnect(context.Background(), user, tok, &oidc.UserInfo{Sub: "kc-sub", Email: "alice@example.com"}))
+	require.NoError(t, m.CompleteConnect(context.Background(), user, signIn("rt"), alice))
 
 	info := stored(t, m, user)
 	assert.Equal(t, m.OIDC.Issuer(), info.Issuer)
 	assert.Equal(t, m.OIDC.ClientID(), info.ClientID)
+	assert.Equal(t, "ac382329-2bea-459a-af36-d9196b758281", info.OpenTalkUserID)
 	assert.Equal(t, "rt", info.RefreshToken, "a new connect replaces the earlier one")
+	assert.Equal(t, []string{"Bearer fresh-at"}, ctl.bearers, "the controller must accept the token before it is stored")
 	events := api.connectedEvents()
 	require.Len(t, events, 1)
 	assert.Equal(t, map[string]any{"mm_user_id": user, "connected": true, "email": "alice@example.com"}, events[0].payload)
+}
+
+func TestCompleteConnect_RefusesAndRevokes(t *testing.T) {
+	cases := []struct {
+		name  string
+		setup func(m *Manager, api *fakeAPI, ctl *fakeController)
+		want  error
+	}{
+		{"another person's OpenTalk account", func(_ *Manager, api *fakeAPI, _ *fakeController) {
+			api.users[user].Email = "bob@example.com"
+		}, ErrIdentityMismatch},
+		{"controller rejects the token", func(_ *Manager, _ *fakeAPI, ctl *fakeController) {
+			ctl.status = http.StatusUnauthorized
+			ctl.header.Set("WWW-Authenticate", `Bearer error="invalid_token", error_description="The provided access token expired"`)
+			ctl.body = `{"code":"unauthorized","message":"Authentication failed"}`
+		}, ErrTokenRejected},
+		{"controller unreachable", func(m *Manager, _ *fakeAPI, ctl *fakeController) {
+			ctl.srv.Close()
+		}, nil},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			api := newFakeAPI()
+			idp := newFakeIdP(t)
+			ctl := newFakeController(t)
+			m := newConnectingManager(t, api, idp, ctl)
+			tc.setup(m, api, ctl)
+
+			err := m.CompleteConnect(context.Background(), user, signIn("unwanted-rt"), alice)
+
+			require.Error(t, err)
+			if tc.want != nil {
+				assert.ErrorIs(t, err, tc.want)
+			}
+			assert.False(t, api.has(store.UserInfoKey(user)))
+			assert.Equal(t, []string{"unwanted-rt"}, idp.revocations, "an unstored token must not keep its IdP session")
+			assert.Empty(t, api.connectedEvents())
+		})
+	}
+}
+
+func TestCompleteConnect_EmailCheckCanBeTurnedOff(t *testing.T) {
+	api := newFakeAPI()
+	m := newConnectingManager(t, api, newFakeIdP(t), newFakeController(t))
+	m.RequireMatchingEmail = false
+	api.users[user].Email = "someone-else@example.com"
+
+	require.NoError(t, m.CompleteConnect(context.Background(), user, signIn("rt"), alice))
+	assert.True(t, api.has(store.UserInfoKey(user)))
+}
+
+func TestCompleteConnect_RequiresARefreshToken(t *testing.T) {
+	api := newFakeAPI()
+	ctl := newFakeController(t)
+	m := newConnectingManager(t, api, newFakeIdP(t), ctl)
+
+	err := m.CompleteConnect(context.Background(), user, signIn(""), alice)
+
+	require.ErrorIs(t, err, ErrNoRefreshToken)
+	assert.False(t, api.has(store.UserInfoKey(user)))
+	assert.Empty(t, ctl.bearers)
+	require.Len(t, api.errors, 1)
+	assert.Contains(t, api.errors[0], "offline_access")
+}
+
+func TestCompleteConnect_WarnsWithoutOfflineAccess(t *testing.T) {
+	api := newFakeAPI()
+	m := newConnectingManager(t, api, newFakeIdP(t), newFakeController(t))
+	tok := signIn("session-bound-rt").WithExtra(map[string]any{"scope": "openid email profile"})
+
+	require.NoError(t, m.CompleteConnect(context.Background(), user, tok, alice))
+	require.Len(t, api.warns, 1)
+	assert.Contains(t, api.warns[0], "offline_access")
 }
 
 func TestDisconnect(t *testing.T) {

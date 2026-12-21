@@ -21,6 +21,8 @@ type Configuration struct {
 
 	TokenEncryptionKey string
 
+	RequireMatchingEmail bool
+
 	DefaultEnableSIP   bool
 	DefaultWaitingRoom bool
 }

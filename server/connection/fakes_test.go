@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"sync"
@@ -15,6 +16,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/morzan1001/mattermost-plugin-opentalk/server/oidc"
+	"github.com/morzan1001/mattermost-plugin-opentalk/server/opentalk"
 	"github.com/morzan1001/mattermost-plugin-opentalk/server/store"
 )
 
@@ -227,8 +229,52 @@ func (f *fakeIdP) refreshCount() int {
 	return len(f.refreshes)
 }
 
+// fakeController answers GET /v1/users/me; by default with the profile of the 0.35 fixture.
+type fakeController struct {
+	srv *httptest.Server
+
+	mu      sync.Mutex
+	bearers []string
+	status  int
+	header  http.Header
+	body    string
+}
+
+func newFakeController(t *testing.T) *fakeController {
+	t.Helper()
+	f := &fakeController{
+		status: http.StatusOK,
+		header: http.Header{},
+		body:   `{"id":"ac382329-2bea-459a-af36-d9196b758281","email":"alice@example.com","display_name":"Alice"}`,
+	}
+	f.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		if r.URL.Path != "/v1/users/me" {
+			http.NotFound(w, r)
+			return
+		}
+		f.bearers = append(f.bearers, r.Header.Get("Authorization"))
+		maps.Copy(w.Header(), f.header)
+		w.Header().Set("Content-Type", "text/json; charset=utf-8")
+		w.WriteHeader(f.status)
+		_, _ = w.Write([]byte(f.body))
+	}))
+	t.Cleanup(f.srv.Close)
+	return f
+}
+
 func newManager(api *fakeAPI, idp *fakeIdP) *Manager {
 	return &Manager{API: api, Store: store.New(api), EncryptionKey: encKey, OIDC: idp.client()}
+}
+
+func newConnectingManager(t *testing.T, api *fakeAPI, idp *fakeIdP, ctl *fakeController) *Manager {
+	t.Helper()
+	m := newManager(api, idp)
+	m.OpenTalk = opentalk.NewClient(ctl.srv.URL)
+	m.RequireMatchingEmail = true
+	api.users[user] = &model.User{Id: user, Email: "Alice@Example.com"}
+	return m
 }
 
 // seed stores a connection issued by idp whose access token expires after ttl.

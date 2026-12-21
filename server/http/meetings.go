@@ -21,10 +21,14 @@ import (
 // public message. Upstream errors from OIDC/OpenTalk can contain token bodies
 // or provider error descriptions; never echo them to the browser.
 func (h *Handlers) internalError(w nethttp.ResponseWriter, logTag string, err error, status int, publicMsg string) {
-	if h.LogWarn != nil && err != nil {
+	h.logWarn(logTag, err)
+	nethttp.Error(w, publicMsg, status)
+}
+
+func (h *Handlers) logWarn(logTag string, err error) {
+	if h.LogWarn != nil {
 		h.LogWarn("[opentalk] "+logTag, "err", err.Error())
 	}
-	nethttp.Error(w, publicMsg, status)
 }
 
 // localeOf is a nil-safe wrapper around the LocaleOf dependency.

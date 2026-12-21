@@ -2,6 +2,7 @@ package http
 
 import (
 	"context"
+	"fmt"
 	nethttp "net/http"
 
 	"github.com/google/uuid"
@@ -81,60 +82,81 @@ type MeetingDefaults struct {
 // and redirecting the browser to the IdP's authorization endpoint.
 func (h *Handlers) OAuthStart(w nethttp.ResponseWriter, r *nethttp.Request) {
 	mmUserID := r.Header.Get("Mattermost-User-ID")
+	locale := h.localeOf(mmUserID)
 	if mmUserID == "" {
-		nethttp.Error(w, "unauthorized", nethttp.StatusUnauthorized)
+		pageSignedOut.render(w, locale)
 		return
 	}
 	state := uuid.New().String()
 	verifier := oidc.GenerateVerifier()
 	authURL, err := h.OIDC.AuthCodeURL(r.Context(), state, verifier)
 	if err != nil {
-		h.internalError(w, "OAuthStart: AuthCodeURL", err, nethttp.StatusServiceUnavailable, "identity provider unavailable")
+		h.logWarn("OAuthStart: AuthCodeURL", err)
+		pageUnavailable.render(w, locale)
 		return
 	}
 	if err := h.Store.SaveOAuthState(state, mmUserID, verifier); err != nil {
-		h.internalError(w, "OAuthStart: SaveOAuthState", err, nethttp.StatusInternalServerError, "save state failed")
+		h.logWarn("OAuthStart: SaveOAuthState", err)
+		pageNotSaved.render(w, locale)
 		return
 	}
 	nethttp.Redirect(w, r, authURL, nethttp.StatusFound)
 }
 
-const successPage = `<!DOCTYPE html>
-<html><head><meta charset="utf-8"><title>OpenTalk</title></head>
-<body style="font-family:system-ui;text-align:center;padding:48px;">
-<h1>Connected to OpenTalk</h1>
-<p lang="en">You can close this window now.</p>
-<p lang="de">Du kannst dieses Fenster jetzt schließen.</p>
-<script>setTimeout(function(){window.close();},1500);</script>
-</body></html>`
-
-// OAuthCallback completes the OIDC auth-code flow: it consumes the one-shot
-// state, exchanges the code for tokens and userinfo, and stores the connection.
+// OAuthCallback completes the auth-code flow for the Mattermost session that started it.
 func (h *Handlers) OAuthCallback(w nethttp.ResponseWriter, r *nethttp.Request) {
-	state := r.URL.Query().Get("state")
-	code := r.URL.Query().Get("code")
-	if state == "" || code == "" {
-		nethttp.Error(w, "missing state or code", nethttp.StatusBadRequest)
+	q := r.URL.Query()
+	sessionUser := r.Header.Get("Mattermost-User-ID")
+	locale := h.localeOf(sessionUser)
+
+	state := q.Get("state")
+	if state == "" {
+		pageIncomplete.render(w, locale)
 		return
 	}
+	// Consumed before any check, so a refused attempt cannot be replayed.
 	st, err := h.Store.ConsumeOAuthState(state)
 	if err != nil {
-		nethttp.Error(w, "invalid state", nethttp.StatusBadRequest)
+		pageExpired.render(w, locale)
+		return
+	}
+	// The state alone proves only that some user started a flow. Without this check an attacker
+	// could send their own authorization link and receive the victim's OpenTalk tokens.
+	if sessionUser == "" || sessionUser != st.MattermostUserID {
+		h.logWarn("OAuthCallback: completed by another Mattermost session", fmt.Errorf("started by %q, completed by %q", st.MattermostUserID, sessionUser))
+		pageOtherAccount.render(w, locale)
+		return
+	}
+	if err = h.OIDC.VerifyResponseIssuer(r.Context(), q.Get("iss")); err != nil {
+		h.logWarn("OAuthCallback: issuer check", err)
+		pageFor(err).render(w, locale)
+		return
+	}
+	if idpErr := q.Get("error"); idpErr != "" {
+		h.logWarn("OAuthCallback: the IdP refused the sign-in", fmt.Errorf("%s: %s", idpErr, q.Get("error_description")))
+		if idpErr == "access_denied" {
+			pageCancelled.render(w, locale)
+		} else {
+			pageRejected.render(w, locale)
+		}
+		return
+	}
+	code := q.Get("code")
+	if code == "" {
+		pageIncomplete.render(w, locale)
 		return
 	}
 
 	tok, info, err := h.OIDC.Exchange(r.Context(), code, st.PKCEVerifier)
 	if err != nil {
-		h.internalError(w, "OAuthCallback: code exchange", err, nethttp.StatusBadGateway, "code exchange failed")
+		h.logWarn("OAuthCallback: code exchange", err)
+		pageFor(err).render(w, locale)
 		return
 	}
-
-	if err := h.Connections.CompleteConnect(r.Context(), st.MattermostUserID, tok, info); err != nil {
-		h.internalError(w, "OAuthCallback: CompleteConnect", err, nethttp.StatusInternalServerError, "store user info failed")
+	if err = h.Connections.CompleteConnect(r.Context(), st.MattermostUserID, tok, info); err != nil {
+		h.logWarn("OAuthCallback: CompleteConnect", err)
+		pageFor(err).render(w, locale)
 		return
 	}
-
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	w.WriteHeader(nethttp.StatusOK)
-	_, _ = w.Write([]byte(successPage))
+	renderConnected(w, locale, info.Email)
 }

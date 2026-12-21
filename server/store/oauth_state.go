@@ -3,15 +3,13 @@ package store
 import (
 	"encoding/json"
 	"fmt"
-	"time"
 )
 
 const oauthStateTTLSeconds = 600 // 10 minutes
 
 type OAuthState struct {
-	MattermostUserID string    `json:"mm_user_id"`
-	PKCEVerifier     string    `json:"pkce_verifier"`
-	CreatedAt        time.Time `json:"created_at"`
+	MattermostUserID string `json:"mm_user_id"`
+	PKCEVerifier     string `json:"pkce_verifier"`
 }
 
 func oauthStateKey(state string) string {
@@ -22,7 +20,6 @@ func (s *Store) SaveOAuthState(state, mmUserID, pkceVerifier string) error {
 	payload, err := json.Marshal(OAuthState{
 		MattermostUserID: mmUserID,
 		PKCEVerifier:     pkceVerifier,
-		CreatedAt:        time.Now().UTC(),
 	})
 	if err != nil {
 		return fmt.Errorf("marshal OAuthState: %w", err)

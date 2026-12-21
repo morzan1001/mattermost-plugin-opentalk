@@ -17,14 +17,16 @@ var ErrUndecryptable = errors.New("stored record does not decrypt with the curre
 type UserInfo struct {
 	MattermostUserID string `json:"mm_user_id"`
 	// Issuer and ClientID name the OIDC client the tokens were issued to.
-	Issuer        string    `json:"issuer"`
-	ClientID      string    `json:"client_id"`
-	OpenTalkSub   string    `json:"sub"`
-	OpenTalkEmail string    `json:"email"`
-	AccessToken   string    `json:"access_token"`
-	RefreshToken  string    `json:"refresh_token"`
-	AccessExpiry  time.Time `json:"access_expiry"`
-	ConnectedAt   time.Time `json:"connected_at"`
+	Issuer      string `json:"issuer"`
+	ClientID    string `json:"client_id"`
+	OpenTalkSub string `json:"sub"`
+	// OpenTalkUserID is the controller's id of the account, which differs from the IdP subject.
+	OpenTalkUserID string    `json:"opentalk_user_id"`
+	OpenTalkEmail  string    `json:"email"`
+	AccessToken    string    `json:"access_token"`
+	RefreshToken   string    `json:"refresh_token"`
+	AccessExpiry   time.Time `json:"access_expiry"`
+	ConnectedAt    time.Time `json:"connected_at"`
 }
 
 func UserInfoKey(mmUserID string) string {

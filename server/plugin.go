@@ -218,10 +218,12 @@ func (p *Plugin) UserHasBeenDeactivated(_ *plugin.Context, user *model.User) {
 
 func (p *Plugin) connections(rc *runtimeConfig) *connection.Manager {
 	return &connection.Manager{
-		API:           p.API,
-		Store:         p.store,
-		EncryptionKey: []byte(rc.cfg.TokenEncryptionKey),
-		OIDC:          rc.oidc,
+		API:                  p.API,
+		Store:                p.store,
+		EncryptionKey:        []byte(rc.cfg.TokenEncryptionKey),
+		OIDC:                 rc.oidc,
+		OpenTalk:             rc.openTalk,
+		RequireMatchingEmail: rc.cfg.RequireMatchingEmail,
 	}
 }
 

@@ -30,9 +30,7 @@ func writeError(w nethttp.ResponseWriter, status int, code string) {
 
 // failOpenTalk logs err and answers with the contract code for a failed OpenTalk connection or controller call.
 func (h *Handlers) failOpenTalk(w nethttp.ResponseWriter, logTag string, err error) {
-	if h.LogWarn != nil {
-		h.LogWarn("[opentalk] "+logTag, "err", err.Error())
-	}
+	h.logWarn(logTag, err)
 	status, code := openTalkFailure(err)
 	writeError(w, status, code)
 }

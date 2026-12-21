@@ -38,7 +38,7 @@ func (m *Manager) WithAccessToken(ctx context.Context, mmUserID string, call fun
 	}
 	err = call(token)
 	if opentalk.KindOf(err) == opentalk.KindTokenRejected {
-		m.API.LogError("[opentalk] the OpenTalk controller rejected a freshly refreshed token; check that the plugin's Keycloak client "+
+		m.API.LogError("[opentalk] the OpenTalk controller rejected a token fresh from the IdP; check that the plugin's Keycloak client "+
 			"puts the controller's client ID into the token audience and that OIDC Authority matches the controller's issuer",
 			"user", mmUserID, "err", err.Error())
 		return fmt.Errorf("%w: %w", ErrTokenRejected, err)
