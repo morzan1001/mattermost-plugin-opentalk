@@ -63,7 +63,11 @@
     ],
     "clearMocks": true,
     "collectCoverageFrom": [
-      "src/**/*.{js,jsx}"
+      "src/**/*.{ts,tsx}",
+      "!src/**/*.test.{ts,tsx}",
+      "!src/**/*.d.ts",
+      "!src/test/**",
+      "!src/manifest.ts"
     ],
     "coverageReporters": [
       "lcov",
