@@ -484,14 +484,32 @@ describe('IncomingCallModal', () => {
     });
 
     describe('keyboard', () => {
-        it('focuses the Accept button when a call rings', () => {
+        it('focuses the dialog rather than Accept when a call rings', () => {
             const store = makeStore(
                 {status: 'idle'},
                 {byChannelID: {'ch-1': makeCall()}},
             );
             renderModal(store);
 
-            expect(document.activeElement).toBe(screen.getByRole('button', {name: 'Accept'}));
+            expect(document.activeElement).toBe(screen.getByRole('dialog'));
+        });
+
+        it('leaves the focus in the text field the user is typing in', () => {
+            const composer = document.createElement('textarea');
+            document.body.appendChild(composer);
+            composer.focus();
+            try {
+                const store = makeStore(
+                    {status: 'idle'},
+                    {byChannelID: {'ch-1': makeCall()}},
+                );
+                renderModal(store);
+
+                expect(screen.getByTestId('incoming-call-modal')).toBeInTheDocument();
+                expect(document.activeElement).toBe(composer);
+            } finally {
+                composer.remove();
+            }
         });
 
         it('leaves Enter to the focused button, so Enter in the composer or on Decline never accepts', async () => {

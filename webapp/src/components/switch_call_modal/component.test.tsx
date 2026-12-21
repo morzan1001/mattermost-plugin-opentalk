@@ -263,6 +263,30 @@ describe('SwitchCallModal', () => {
         });
     });
 
+    describe('keyboard', () => {
+        it('focuses the dialog rather than Switch when a call rings', () => {
+            const store = makeStore({status: 'connected', channelID: 'ch-0'}, {byChannelID: {'ch-1': mockCall()}});
+            renderModal(store);
+
+            expect(document.activeElement).toBe(screen.getByRole('dialog'));
+        });
+
+        it('leaves the focus in the text field the user is typing in', () => {
+            const composer = document.createElement('textarea');
+            document.body.appendChild(composer);
+            composer.focus();
+            try {
+                const store = makeStore({status: 'connected', channelID: 'ch-0'}, {byChannelID: {'ch-1': mockCall()}});
+                renderModal(store);
+
+                expect(screen.getByTestId('switch-call-modal')).toBeInTheDocument();
+                expect(document.activeElement).toBe(composer);
+            } finally {
+                composer.remove();
+            }
+        });
+    });
+
     it('shows inside the fullscreen call view, which hides everything else', () => {
         const fullscreenView = document.createElement('div');
         document.body.appendChild(fullscreenView);

@@ -13,6 +13,7 @@ import {
     incomingCallCleared,
     type IncomingCall,
 } from '../../store/slice_incoming_calls';
+import {isEditableTarget} from '../../util/editable_target';
 import {useT} from '../../util/i18n';
 import {selectChannelID, selectCurrentDisplayName, selectSession, selectIncomingCallsByChannelID} from '../../util/selectors';
 
@@ -107,12 +108,12 @@ const SwitchCallModal: React.FC = () => {
         dispatch(incomingCallCleared({channelID: call.channelID, roomID: call.roomID}));
     };
 
-    // Enter is left to the focused button: a window-wide Enter also caught the
-    // composer, where Mattermost's type-to-focus puts the user's typing.
-    const switchBtnRef = useRef<HTMLButtonElement>(null);
+    // Focus goes to the dialog, never to Switch, and stays in a text field: Enter or
+    // Space typed as the ring appears must not leave the current meeting.
+    const dialogRef = useRef<HTMLDivElement>(null);
     useEffect(() => {
-        if (visible) {
-            switchBtnRef.current?.focus();
+        if (visible && !isEditableTarget(document.activeElement)) {
+            dialogRef.current?.focus();
         }
     }, [visible, call?.channelID]);
     useEscapeLayer(visible, onCancel);
@@ -143,10 +144,13 @@ const SwitchCallModal: React.FC = () => {
             }}
         >
             <div
+                ref={dialogRef}
                 role='dialog'
                 aria-modal={true}
                 aria-label={t({de: 'Anruf annehmen und wechseln?', en: 'Switch calls?'})}
+                tabIndex={-1}
                 style={{
+                    outline: 'none',
                     background: '#1c2230',
                     color: 'white',
                     borderRadius: 12,
@@ -169,7 +173,6 @@ const SwitchCallModal: React.FC = () => {
                         disabled={busy}
                     >{t({de: 'Abbrechen', en: 'Cancel'})}</button>
                     <button
-                        ref={switchBtnRef}
                         type='button'
                         onClick={onSwitch}
                         style={switchStyle}

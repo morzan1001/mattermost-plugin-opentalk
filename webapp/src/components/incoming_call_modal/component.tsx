@@ -14,6 +14,7 @@ import {
     type IncomingCall,
 } from '../../store/slice_incoming_calls';
 import {readRingtone, RINGTONE_CHANGED_EVENT, ringtoneSettingKey} from '../../user_settings';
+import {isEditableTarget} from '../../util/editable_target';
 import {useT} from '../../util/i18n';
 import {initialsOf} from '../../util/initials';
 import {selectCurrentDisplayName, selectSessionStatus, selectIncomingCallsByChannelID} from '../../util/selectors';
@@ -158,12 +159,12 @@ const IncomingCallModal: React.FC = () => {
         }
     });
 
-    // Enter is left to the focused button: a window-wide Enter also caught the
-    // composer, where Mattermost's type-to-focus puts the user's typing.
-    const acceptBtnRef = useRef<HTMLButtonElement>(null);
+    // Focus goes to the dialog, never to Accept, and stays in a text field: Enter or
+    // Space typed as the ring appears must not answer it with the mic open.
+    const dialogRef = useRef<HTMLDivElement>(null);
     useEffect(() => {
-        if (isShowingCall) {
-            acceptBtnRef.current?.focus();
+        if (isShowingCall && !isEditableTarget(document.activeElement)) {
+            dialogRef.current?.focus();
         }
     }, [isShowingCall, call?.channelID]);
     useEscapeLayer(isShowingCall, onDecline);
@@ -176,11 +177,14 @@ const IncomingCallModal: React.FC = () => {
 
     return (
         <div
+            ref={dialogRef}
             data-testid='incoming-call-modal'
             role='dialog'
             aria-modal={true}
             aria-label={`${call.hostName} ${t({de: 'ruft an', en: 'is calling'})}`}
+            tabIndex={-1}
             style={{
+                outline: 'none',
                 position: 'fixed',
                 inset: 0,
                 background: 'rgba(0,0,0,0.55)',
@@ -266,7 +270,6 @@ const IncomingCallModal: React.FC = () => {
                     }}
                 >
                     <button
-                        ref={acceptBtnRef}
                         type='button'
                         onClick={onAccept}
                         disabled={busy}
