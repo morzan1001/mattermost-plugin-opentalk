@@ -75,6 +75,7 @@ func TestDisconnect_StoreErrorReturnsEphemeral(t *testing.T) {
 	api.On("KVGet", mock.AnythingOfType("string")).Return([]byte(nil), nil)
 	api.On("KVDelete", mock.AnythingOfType("string")).
 		Return(&model.AppError{Message: "kv delete failed"})
+	api.On("LogWarn", "[opentalk] /opentalk disconnect failed", "user", "u1", "err", mock.Anything).Return()
 	// PublishWebSocketEvent must NOT be called on error — no .On() → would panic.
 
 	h := newHandler(api)
@@ -83,4 +84,5 @@ func TestDisconnect_StoreErrorReturnsEphemeral(t *testing.T) {
 	assert.Nil(t, appErr)
 	assert.NotNil(t, resp)
 	assert.Contains(t, resp.Text, "Failed to remove")
+	assert.NotContains(t, resp.Text, "kv delete failed")
 }

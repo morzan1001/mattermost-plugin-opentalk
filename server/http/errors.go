@@ -2,13 +2,9 @@ package http
 
 import (
 	"encoding/json"
-	"errors"
 	nethttp "net/http"
-	"net/url"
 
 	"github.com/morzan1001/mattermost-plugin-opentalk/server/connection"
-	"github.com/morzan1001/mattermost-plugin-opentalk/server/oidc"
-	"github.com/morzan1001/mattermost-plugin-opentalk/server/opentalk"
 )
 
 // Error codes of the plugin REST contract; the webapp maps each to a message.
@@ -36,25 +32,15 @@ func (h *Handlers) failOpenTalk(w nethttp.ResponseWriter, logTag string, err err
 }
 
 func openTalkFailure(err error) (int, string) {
-	switch {
-	case errors.Is(err, connection.ErrNotConnected), errors.Is(err, connection.ErrReauthRequired):
+	switch connection.Classify(err) {
+	case connection.FailureReauth:
 		return nethttp.StatusUnauthorized, codeReauthRequired
-	case errors.Is(err, connection.ErrTokenRejected):
+	case connection.FailureTokenRejected:
 		return nethttp.StatusBadGateway, codeTokenRejected
-	case errors.Is(err, oidc.ErrUnavailable):
+	case connection.FailureUnavailable:
 		return nethttp.StatusServiceUnavailable, codeUnavailable
-	case errors.Is(err, oidc.ErrRejected), errors.Is(err, opentalk.ErrUnexpectedResponse):
+	case connection.FailureRejected:
 		return nethttp.StatusBadGateway, codeOpenTalkError
-	}
-	if apiErr, ok := errors.AsType[*opentalk.APIError](err); ok {
-		switch apiErr.Status {
-		case nethttp.StatusBadGateway, nethttp.StatusServiceUnavailable, nethttp.StatusGatewayTimeout:
-			return nethttp.StatusServiceUnavailable, codeUnavailable
-		}
-		return nethttp.StatusBadGateway, codeOpenTalkError
-	}
-	if _, ok := errors.AsType[*url.Error](err); ok {
-		return nethttp.StatusServiceUnavailable, codeUnavailable
 	}
 	return nethttp.StatusInternalServerError, codeOpenTalkError
 }

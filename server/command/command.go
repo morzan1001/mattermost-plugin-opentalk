@@ -94,6 +94,17 @@ func (h *Handler) localeOf(mmUserID string) string {
 	return h.LocaleOf(mmUserID)
 }
 
+var (
+	notConnected = i18n.Translatable{
+		DE: "Du bist nicht mit OpenTalk verbunden. /opentalk connect zum Starten.",
+		EN: "You are not connected to OpenTalk. Use /opentalk connect to get started.",
+	}
+	tryAgainLater = i18n.Translatable{
+		DE: "Das hat gerade nicht geklappt. Versuche es bitte noch einmal.",
+		EN: "That did not work right now. Please try again.",
+	}
+)
+
 func ephemeral(msg string) *model.CommandResponse {
 	return &model.CommandResponse{
 		ResponseType: model.CommandResponseTypeEphemeral,

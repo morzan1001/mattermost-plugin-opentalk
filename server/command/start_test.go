@@ -1,51 +1,23 @@
 package command
 
 import (
-	"encoding/json"
-	"errors"
+	"fmt"
+	"net/http"
 	"testing"
-	"time"
 
 	"github.com/mattermost/mattermost/server/public/model"
 	"github.com/mattermost/mattermost/server/public/plugin/plugintest"
 	"github.com/mattermost/mattermost/server/public/plugin/plugintest/mock"
 	"github.com/stretchr/testify/assert"
-	"github.com/stretchr/testify/require"
 
-	"github.com/morzan1001/mattermost-plugin-opentalk/server/crypto"
+	"github.com/morzan1001/mattermost-plugin-opentalk/server/connection"
+	"github.com/morzan1001/mattermost-plugin-opentalk/server/oidc"
+	"github.com/morzan1001/mattermost-plugin-opentalk/server/opentalk"
 	"github.com/morzan1001/mattermost-plugin-opentalk/server/store"
 )
 
-// connectedUserInfoBytes returns AES-GCM-encrypted UserInfo so that
-// h.Store.LoadUserInfo returns a non-ErrNotFound result.
-func connectedUserInfoBytes(t *testing.T) []byte {
-	t.Helper()
-	info := &store.UserInfo{
-		MattermostUserID: "u1",
-		Issuer:           testIssuer,
-		ClientID:         testClientID,
-		AccessToken:      "tok",
-		RefreshToken:     "rt",
-		AccessExpiry:     time.Now().Add(time.Hour),
-	}
-	raw, err := json.Marshal(info)
-	require.NoError(t, err)
-	enc, err := crypto.Encrypt(encKey, raw, []byte(store.UserInfoKey(info.MattermostUserID)))
-	require.NoError(t, err)
-	return enc
-}
-
-func TestStart_NoticesNotConnected(t *testing.T) {
-	api := &plugintest.API{}
-	api.On("KVGet", mock.AnythingOfType("string")).Return([]byte(nil), nil)
-	h := newHandler(api)
-	resp, _ := h.Execute(&model.CommandArgs{UserId: "u1", ChannelId: "ch", Command: "/opentalk start"})
-	assert.Contains(t, resp.Text, "/opentalk connect")
-}
-
 func TestStart_CreatesMeeting(t *testing.T) {
 	api := &plugintest.API{}
-	api.On("KVGet", mock.AnythingOfType("string")).Return(connectedUserInfoBytes(t), nil)
 
 	var capturedChannel, capturedHost string
 	h := newHandler(api)
@@ -62,14 +34,44 @@ func TestStart_CreatesMeeting(t *testing.T) {
 	assert.Equal(t, "u1", capturedHost)
 }
 
-func TestStart_PropagatesCreationError(t *testing.T) {
-	api := &plugintest.API{}
-	api.On("KVGet", mock.AnythingOfType("string")).Return(connectedUserInfoBytes(t), nil)
-
-	h := newHandler(api)
-	h.MeetingCreator = func(string, string) (*store.ActiveMeeting, error) {
-		return nil, errors.New("create-room failed")
+func TestStart_ExplainsFailuresWithoutUpstreamDetails(t *testing.T) {
+	upstream := &opentalk.APIError{Method: "POST", Path: "/v1/events", Status: http.StatusInternalServerError, Body: "internal host db-7.corp"}
+	cases := []struct {
+		err  error
+		text string
+	}{
+		{store.ErrMeetingAlreadyActive, "/opentalk join"},
+		{connection.ErrNotConnected, "not connected to OpenTalk"},
+		{fmt.Errorf("%w: invalid_grant", connection.ErrReauthRequired), "has expired"},
+		{fmt.Errorf("%w: %w", connection.ErrTokenRejected, upstream), "audience mapper"},
+		{fmt.Errorf("%w: dial tcp: timeout", oidc.ErrUnavailable), "cannot be reached"},
+		{fmt.Errorf("create event: %w", upstream), "check the server log"},
 	}
+	for _, tc := range cases {
+		t.Run(tc.text, func(t *testing.T) {
+			api := &plugintest.API{}
+			api.On("LogWarn", "[opentalk] /opentalk start failed", "user", "u1", "channel", "ch", "err", tc.err.Error()).Return().Maybe()
+			h := newHandler(api)
+			h.MeetingCreator = func(string, string) (*store.ActiveMeeting, error) { return nil, tc.err }
+
+			resp, _ := h.Execute(&model.CommandArgs{UserId: "u1", ChannelId: "ch", Command: "/opentalk start"})
+
+			assert.Contains(t, resp.Text, tc.text)
+			assert.NotContains(t, resp.Text, "db-7.corp")
+			assert.NotContains(t, resp.Text, "/v1/events")
+		})
+	}
+}
+
+func TestStart_GermanFailure(t *testing.T) {
+	api := &plugintest.API{}
+	api.On("LogWarn", mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return()
+	h := newHandler(api)
+	h.LocaleOf = func(string) string { return "de" }
+	h.MeetingCreator = func(string, string) (*store.ActiveMeeting, error) {
+		return nil, fmt.Errorf("%w: x", oidc.ErrUnavailable)
+	}
+
 	resp, _ := h.Execute(&model.CommandArgs{UserId: "u1", ChannelId: "ch", Command: "/opentalk start"})
-	assert.Contains(t, resp.Text, "Failed to create meeting")
+	assert.Contains(t, resp.Text, "nicht erreichbar")
 }

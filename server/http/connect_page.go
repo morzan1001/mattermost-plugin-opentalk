@@ -9,7 +9,6 @@ import (
 	"github.com/morzan1001/mattermost-plugin-opentalk/server/connection"
 	"github.com/morzan1001/mattermost-plugin-opentalk/server/i18n"
 	"github.com/morzan1001/mattermost-plugin-opentalk/server/oidc"
-	"github.com/morzan1001/mattermost-plugin-opentalk/server/opentalk"
 )
 
 // The OAuth routes run as a browser tab or the Desktop app's plugin popup. They always answer with
@@ -102,15 +101,11 @@ func pageFor(err error) connectPage {
 		return pageIdentityMismatch
 	case errors.Is(err, oidc.ErrInvalidGrant):
 		return pageExpired
-	case errors.Is(err, connection.ErrNoRefreshToken), errors.Is(err, connection.ErrTokenRejected),
-		errors.Is(err, oidc.ErrRejected), errors.Is(err, oidc.ErrIssuerMismatch):
-		return pageRejected
 	}
-	if _, code := openTalkFailure(err); code == codeUnavailable {
+	switch connection.Classify(err) {
+	case connection.FailureUnavailable:
 		return pageUnavailable
-	}
-	// The controller refused the token for another reason, e.g. a missing email claim.
-	if _, ok := errors.AsType[*opentalk.APIError](err); ok || errors.Is(err, opentalk.ErrUnexpectedResponse) {
+	case connection.FailureTokenRejected, connection.FailureRejected:
 		return pageRejected
 	}
 	return pageNotSaved

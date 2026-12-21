@@ -91,7 +91,9 @@ func TestConnect_NoticesAlreadyConnected(t *testing.T) {
 	api.On("KVGet", mock.AnythingOfType("string")).Return(enc, nil)
 	h := newHandler(api)
 	resp, _ := h.Execute(mkArgs("u1", "/opentalk connect"))
-	assert.Contains(t, resp.Text, "already connected")
+	assert.Contains(t, resp.Text, "connected to OpenTalk as **a@b**")
+	assert.Contains(t, resp.Text, "[Reconnect](http://localhost:8065/plugins/com.github.morzan1001.mattermost-plugin-opentalk/oauth/start)",
+		"a connection that only looks fine must still be replaceable")
 }
 
 func TestDisconnect_DeletesAndBroadcasts(t *testing.T) {
