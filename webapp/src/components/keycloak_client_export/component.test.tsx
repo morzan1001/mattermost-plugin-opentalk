@@ -66,6 +66,7 @@ describe('KeycloakClientExport', () => {
     });
 
     afterEach(() => {
+        jest.useRealTimers();
         jest.restoreAllMocks();
     });
 
@@ -86,6 +87,17 @@ describe('KeycloakClientExport', () => {
             deviceGrant: true,
         }));
         expect(downloads).toEqual([{href: 'blob:keycloak-client', download: 'mm-opentalk.json'}]);
+    });
+
+    it('releases the file only a while after the download started', () => {
+        jest.useFakeTimers();
+        renderExport(adminConfig('https://chat.example.com'));
+
+        fireEvent.click(downloadButton());
+        jest.advanceTimersByTime(39 * 1000);
+        expect(URL.revokeObjectURL).not.toHaveBeenCalled();
+
+        jest.advanceTimersByTime(1000);
         expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:keycloak-client');
     });
 

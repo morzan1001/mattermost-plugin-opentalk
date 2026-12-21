@@ -17,6 +17,9 @@ function savedSetting(config: AdminConsoleCustomSettingProps['config'], key: str
         pluginManifest.settings_schema?.sections?.flatMap((s) => s.settings).find((s) => s.key === key)?.default;
 }
 
+// Revoking the object URL right after click() can cancel the download in some browsers; Mattermost's support packet download waits as long.
+const REVOKE_OBJECT_URL_DELAY_MS = 40 * 1000;
+
 function isAbsoluteHTTPURL(raw: string): boolean {
     try {
         const {protocol} = new URL(raw);
@@ -45,7 +48,6 @@ const KeycloakClientExport: React.FC<AdminConsoleCustomSettingProps> = ({id, con
         blocker = t({de: 'Die Client-ID des OpenTalk-Controllers eingeben.', en: "Enter the OpenTalk controller's client ID."});
     }
 
-    // Revoking right after click() is safe: Mattermost downloads its own generated files the same way.
     const download = () => {
         const client = keycloakClient({siteURL, clientID, controllerClientID, deviceGrant});
         const url = URL.createObjectURL(new Blob([JSON.stringify(client, null, 4) + '\n'], {type: 'application/json'}));
@@ -55,7 +57,7 @@ const KeycloakClientExport: React.FC<AdminConsoleCustomSettingProps> = ({id, con
         document.body.appendChild(a);
         a.click();
         a.remove();
-        URL.revokeObjectURL(url);
+        window.setTimeout(() => URL.revokeObjectURL(url), REVOKE_OBJECT_URL_DELAY_MS);
     };
 
     return (
