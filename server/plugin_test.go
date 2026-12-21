@@ -123,7 +123,7 @@ func TestPlugin_AccessTokenFor_ReturnsCachedTokenIfStillValid(t *testing.T) {
 	p.SetAPI(api)
 	p.client = pluginapi.NewClient(api, nil)
 	p.store = store.New(api)
-	p.setConfigurationAndClient(&Configuration{TokenEncryptionKey: string(testEncKey)}, nil)
+	p.runtime.Store(&runtimeConfig{cfg: &Configuration{TokenEncryptionKey: string(testEncKey)}})
 
 	tok, err := p.accessTokenFor("u1")
 	require.NoError(t, err)
@@ -138,7 +138,7 @@ func TestPlugin_AccessTokenFor_PropagatesNotFound(t *testing.T) {
 	p.SetAPI(api)
 	p.client = pluginapi.NewClient(api, nil)
 	p.store = store.New(api)
-	p.setConfigurationAndClient(&Configuration{TokenEncryptionKey: string(testEncKey)}, nil)
+	p.runtime.Store(&runtimeConfig{cfg: &Configuration{TokenEncryptionKey: string(testEncKey)}})
 
 	_, err := p.accessTokenFor("absent-user")
 	require.Error(t, err)

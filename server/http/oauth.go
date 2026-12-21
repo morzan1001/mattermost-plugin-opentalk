@@ -82,11 +82,16 @@ func (h *Handlers) OAuthStart(w nethttp.ResponseWriter, r *nethttp.Request) {
 	}
 	state := uuid.New().String()
 	verifier := oidc.GenerateVerifier()
+	authURL, err := h.OIDC.AuthCodeURL(r.Context(), state, verifier)
+	if err != nil {
+		h.internalError(w, "OAuthStart: AuthCodeURL", err, nethttp.StatusServiceUnavailable, "identity provider unavailable")
+		return
+	}
 	if err := h.Store.SaveOAuthState(state, mmUserID, verifier); err != nil {
 		h.internalError(w, "OAuthStart: SaveOAuthState", err, nethttp.StatusInternalServerError, "save state failed")
 		return
 	}
-	nethttp.Redirect(w, r, h.OIDC.AuthCodeURL(state, verifier), nethttp.StatusFound)
+	nethttp.Redirect(w, r, authURL, nethttp.StatusFound)
 }
 
 const successPage = `<!DOCTYPE html>

@@ -1,7 +1,6 @@
 package http
 
 import (
-	"context"
 	"encoding/json"
 	nethttp "net/http"
 	"net/http/httptest"
@@ -37,15 +36,13 @@ func stubOIDCClient(t *testing.T) *oidc.Client {
 		}
 	}))
 	t.Cleanup(srv.Close)
-	c, err := oidc.NewClient(context.Background(), oidc.Config{
+	return oidc.NewClient(oidc.Config{
 		Issuer:       srv.URL,
 		ClientID:     "test-client",
 		ClientSecret: "test-secret",
 		RedirectURL:  "http://localhost:8065/plugins/com.github.morzan1001.mattermost-plugin-opentalk/oauth/callback",
 		Scopes:       []string{"openid", "email", "profile", "offline_access"},
 	})
-	require.NoError(t, err)
-	return c
 }
 
 func TestOAuthStart_RedirectsAndStoresState(t *testing.T) {
@@ -78,6 +75,21 @@ func TestOAuthStart_RejectsMissingUserHeader(t *testing.T) {
 	rr := httptest.NewRecorder()
 	h.OAuthStart(rr, req)
 	assert.Equal(t, nethttp.StatusUnauthorized, rr.Code)
+}
+
+func TestOAuthStart_IdPUnreachableIsServiceUnavailable(t *testing.T) {
+	down := httptest.NewServer(nethttp.NotFoundHandler())
+	down.Close()
+	h := &Handlers{
+		Store:   store.New(&plugintest.API{}),
+		OIDC:    oidc.NewClient(oidc.Config{Issuer: down.URL, ClientID: "test-client"}),
+		LogWarn: func(string, ...any) {},
+	}
+	req := httptest.NewRequest(nethttp.MethodGet, "/oauth/start", nil)
+	req.Header.Set("Mattermost-User-ID", "mm-user-1")
+	rr := httptest.NewRecorder()
+	h.OAuthStart(rr, req)
+	assert.Equal(t, nethttp.StatusServiceUnavailable, rr.Code)
 }
 
 // stubOIDCFullClient also serves /token + /userinfo so Exchange works.
@@ -114,15 +126,13 @@ func stubOIDCFullClient(t *testing.T) *oidc.Client {
 		}
 	}))
 	t.Cleanup(srv.Close)
-	c, err := oidc.NewClient(context.Background(), oidc.Config{
+	return oidc.NewClient(oidc.Config{
 		Issuer:       srv.URL,
 		ClientID:     "test-client",
 		ClientSecret: "test-secret",
 		RedirectURL:  "http://localhost:8065/plugins/com.github.morzan1001.mattermost-plugin-opentalk/oauth/callback",
 		Scopes:       []string{"openid", "email", "profile", "offline_access"},
 	})
-	require.NoError(t, err)
-	return c
 }
 
 func TestOAuthCallback_ExchangesAndStoresUserInfo(t *testing.T) {

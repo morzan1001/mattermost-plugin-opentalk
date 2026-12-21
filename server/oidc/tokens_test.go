@@ -2,6 +2,8 @@ package oidc
 
 import (
 	"context"
+	"encoding/json"
+	"net/http"
 	"testing"
 	"time"
 
@@ -25,15 +27,13 @@ func TestEnsureFreshToken_ReturnsExistingIfNotExpired(t *testing.T) {
 }
 
 func TestEnsureFreshToken_RefreshesIfExpired(t *testing.T) {
-	srv, _ := mockOIDCServer(t, map[string]any{
-		"access_token":  "fresh-jwt",
-		"refresh_token": "rotated-refresh-jwt",
-		"token_type":    "Bearer",
-		"expires_in":    300,
-	})
-	defer srv.Close()
-
-	client := newTestClient(t, srv)
+	idp := newFakeIdP(t)
+	idp.token = func(w http.ResponseWriter) {
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"access_token": "fresh-jwt", "refresh_token": "rotated-refresh-jwt", "token_type": "Bearer", "expires_in": 300,
+		})
+	}
+	client := idp.client("test-secret")
 
 	info := &store.UserInfo{
 		AccessToken:  "expired",
@@ -51,12 +51,11 @@ func TestEnsureFreshToken_RefreshesIfExpired(t *testing.T) {
 }
 
 func TestEnsureFreshToken_RefreshesEagerlyWithinLeeway(t *testing.T) {
-	srv, _ := mockOIDCServer(t, map[string]any{
-		"access_token": "fresh-jwt", "token_type": "Bearer", "expires_in": 300,
-	})
-	defer srv.Close()
-
-	client := newTestClient(t, srv)
+	idp := newFakeIdP(t)
+	idp.token = func(w http.ResponseWriter) {
+		_ = json.NewEncoder(w).Encode(map[string]any{"access_token": "fresh-jwt", "token_type": "Bearer", "expires_in": 300})
+	}
+	client := idp.client("test-secret")
 
 	// 10 seconds away from expiry — within 30s leeway, must refresh.
 	info := &store.UserInfo{

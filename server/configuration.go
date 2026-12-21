@@ -49,23 +49,18 @@ func (c *Configuration) IsValid() error {
 	return nil
 }
 
-func (p *Plugin) getConfiguration() *Configuration {
-	p.configurationLock.RLock()
-	defer p.configurationLock.RUnlock()
-	if p.configuration == nil {
-		return &Configuration{}
-	}
-	return p.configuration
+// runtimeConfig is published as one value, so no caller pairs a configuration with clients built from another one.
+type runtimeConfig struct {
+	cfg      *Configuration
+	openTalk *opentalk.Client
+	oidc     *oidc.Client
 }
 
-// setConfigurationAndClient publishes the new configuration and the matching
-// OpenTalk client under a single lock acquisition so concurrent readers never
-// observe a (new config, old client) or (old config, new client) pair.
-func (p *Plugin) setConfigurationAndClient(configuration *Configuration, ot *opentalk.Client) {
-	p.configurationLock.Lock()
-	defer p.configurationLock.Unlock()
-	p.configuration = configuration
-	p.otClient = ot
+func (p *Plugin) getConfiguration() *Configuration {
+	if rc := p.runtime.Load(); rc != nil {
+		return rc.cfg
+	}
+	return &Configuration{}
 }
 
 func (p *Plugin) OnConfigurationChange() error {
@@ -79,28 +74,30 @@ func (p *Plugin) OnConfigurationChange() error {
 		return fmt.Errorf("invalid plugin configuration: %w", err)
 	}
 
-	redirectURL := fmt.Sprintf("%s/plugins/%s/oauth/callback", p.getSiteURL(), pluginID)
-	client, err := oidc.NewClient(context.Background(), oidc.Config{
-		Issuer:       configuration.OIDCAuthority,
-		ClientID:     configuration.OIDCClientID,
-		ClientSecret: configuration.OIDCClientSecret,
-		RedirectURL:  redirectURL,
-		Scopes:       splitScopes(configuration.OIDCScopes),
-	})
-	if err != nil {
-		return fmt.Errorf("oidc client init: %w", err)
+	rc := &runtimeConfig{
+		cfg:      configuration,
+		openTalk: opentalk.NewClient(configuration.OpenTalkControllerURL),
+		oidc: oidc.NewClient(oidc.Config{
+			Issuer:       configuration.OIDCAuthority,
+			ClientID:     configuration.OIDCClientID,
+			ClientSecret: configuration.OIDCClientSecret,
+			RedirectURL:  fmt.Sprintf("%s/plugins/%s/oauth/callback", p.getSiteURL(), pluginID),
+			Scopes:       splitScopes(configuration.OIDCScopes),
+		}),
 	}
+	p.runtime.Store(rc)
 
-	// Publish config, OpenTalk client, and OIDC client only after all of them
-	// succeed, so an OIDC failure leaves the prior working state untouched
-	// instead of a half-applied (new config, stale/nil oidc) mix.
-	ot := opentalk.NewClient(configuration.OpenTalkControllerURL)
-	p.setConfigurationAndClient(configuration, ot)
-	p.setOIDCClient(client)
-
-	go p.logControllerVersion(ot)
+	go p.discoverOIDC(rc.oidc)
+	go p.logControllerVersion(rc.openTalk)
 
 	return nil
+}
+
+// discoverOIDC surfaces an unreachable or misconfigured IdP at configuration time; requests retry discovery on their own.
+func (p *Plugin) discoverOIDC(client *oidc.Client) {
+	if err := client.Discover(context.Background()); err != nil {
+		p.API.LogError("[opentalk] OIDC discovery failed; it is retried when a sign-in or token refresh needs it", "err", err.Error())
+	}
 }
 
 // logControllerVersion is diagnostics only: behaviour never branches on the controller version.

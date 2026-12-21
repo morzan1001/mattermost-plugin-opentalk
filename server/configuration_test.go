@@ -1,10 +1,12 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -13,6 +15,7 @@ import (
 	"github.com/mattermost/mattermost/server/public/plugin/plugintest/mock"
 	"github.com/mattermost/mattermost/server/public/pluginapi"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func TestConfiguration_IsValid(t *testing.T) {
@@ -171,11 +174,49 @@ func TestPlugin_OnConfigurationChange(t *testing.T) {
 		err := p.OnConfigurationChange()
 		assert.NoError(t, err)
 		assert.Equal(t, ctlSrv.URL, p.getConfiguration().OpenTalkControllerURL)
-		assert.NotNil(t, p.getOIDCClient(), "oidc client must be initialized after successful config change")
+		rc := p.runtime.Load()
+		require.NotNil(t, rc)
+		// Serialises with the background discovery, so it cannot log after the test.
+		require.NoError(t, rc.oidc.Discover(context.Background()))
 		select {
 		case <-versionLogged:
 		case <-time.After(5 * time.Second):
 			t.Fatal("controller version was not logged")
+		}
+	})
+
+	t.Run("publishes the configuration while the IdP is unreachable", func(t *testing.T) {
+		down := httptest.NewServer(http.NotFoundHandler())
+		down.Close()
+
+		api := &plugintest.API{}
+		api.On("LoadPluginConfiguration", mock.AnythingOfType("*main.Configuration")).
+			Return(func(dest any) error {
+				cfg := dest.(*Configuration)
+				cfg.OpenTalkControllerURL = down.URL
+				cfg.OpenTalkFrontendURL = "https://opentalk.example"
+				cfg.OpenTalkRoomserverURL = "wss://controller.example"
+				cfg.OIDCAuthority = down.URL
+				cfg.OIDCClientID = "mattermost-plugin-opentalk"
+				cfg.OIDCScopes = "openid email profile offline_access"
+				cfg.TokenEncryptionKey = "a-32-byte-encryption-key-padded!"
+				return nil
+			})
+		api.On("GetConfig").Return(mmConfig)
+		discoveryLogged := make(chan struct{})
+		api.On("LogError", mock.MatchedBy(func(msg string) bool { return strings.Contains(msg, "OIDC discovery failed") }),
+			"err", mock.Anything).Run(func(mock.Arguments) { close(discoveryLogged) }).Return()
+		api.On("LogWarn", "[opentalk] controller version check failed", "err", mock.Anything).Return().Maybe()
+
+		p := &Plugin{client: pluginapi.NewClient(api, nil)}
+		p.SetAPI(api)
+
+		require.NoError(t, p.OnConfigurationChange())
+		require.NotNil(t, p.runtime.Load(), "requests must retry discovery instead of answering 503")
+		select {
+		case <-discoveryLogged:
+		case <-time.After(5 * time.Second):
+			t.Fatal("discovery failure was not logged")
 		}
 	})
 

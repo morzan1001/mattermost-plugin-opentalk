@@ -9,6 +9,7 @@ import (
 	nethttp "net/http"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/mattermost/mattermost/server/public/model"
@@ -38,16 +39,11 @@ type Plugin struct {
 
 	client *pluginapi.Client
 
-	configurationLock sync.RWMutex
-	configuration     *Configuration
+	runtime atomic.Pointer[runtimeConfig]
 
 	botUserID string
 
-	store      *store.Store
-	oidcClient *oidc.Client
-	oidcMu     sync.RWMutex
-
-	otClient *opentalk.Client
+	store *store.Store
 
 	reaper *reaper.Reaper
 
@@ -131,17 +127,27 @@ func (p *Plugin) OnActivate() error {
 }
 
 func (p *Plugin) ExecuteCommand(c *plugin.Context, args *model.CommandArgs) (*model.CommandResponse, *model.AppError) {
-	cfg := p.getConfiguration()
+	rc := p.runtime.Load()
+	if rc == nil {
+		return &model.CommandResponse{
+			ResponseType: model.CommandResponseTypeEphemeral,
+			Text: i18n.T(p.localeOf(args.UserId), i18n.Translatable{
+				DE: "Das OpenTalk-Plugin ist noch nicht eingerichtet. Bitte wende dich an deine Systemadministration.",
+				EN: "The OpenTalk plugin is not set up yet. Please contact your system administrator.",
+			}),
+		}, nil
+	}
+	cfg := rc.cfg
 	h := &command.Handler{
 		API:            p.API,
 		Store:          p.store,
-		OIDCClient:     p.getOIDCClient(),
+		OIDCClient:     rc.oidc,
 		EncryptionKey:  []byte(cfg.TokenEncryptionKey),
 		SiteURL:        p.getSiteURL(),
 		PluginID:       pluginID,
 		FrontendURL:    cfg.OpenTalkFrontendURL,
 		MeetingCreator: p.CreateMeeting,
-		OpenTalk:       p.getOTClient(),
+		OpenTalk:       rc.openTalk,
 		AccessTokenFor: p.accessTokenFor,
 		PostGetter: func(postID string) (*model.Post, error) {
 			mp, appErr := p.API.GetPost(postID)
@@ -205,24 +211,6 @@ func (p *Plugin) UserHasBeenDeactivated(_ *plugin.Context, user *model.User) {
 	}
 }
 
-func (p *Plugin) getOIDCClient() *oidc.Client {
-	p.oidcMu.RLock()
-	defer p.oidcMu.RUnlock()
-	return p.oidcClient
-}
-
-func (p *Plugin) getOTClient() *opentalk.Client {
-	p.configurationLock.RLock()
-	defer p.configurationLock.RUnlock()
-	return p.otClient
-}
-
-func (p *Plugin) setOIDCClient(c *oidc.Client) {
-	p.oidcMu.Lock()
-	defer p.oidcMu.Unlock()
-	p.oidcClient = c
-}
-
 func (p *Plugin) getSiteURL() string {
 	cfg := p.API.GetConfig()
 	if cfg != nil && cfg.ServiceSettings.SiteURL != nil {
@@ -252,25 +240,24 @@ func displayNameOf(u *model.User) string {
 }
 
 // ServeHTTP routes plugin HTTP requests through the gorilla/mux-Router in
-// server/http. Returns 503 if the plugin has not been configured yet (i.e.,
-// OnConfigurationChange has not produced a valid OIDC client).
+// server/http. Returns 503 while no valid configuration has been loaded.
 func (p *Plugin) ServeHTTP(c *plugin.Context, w nethttp.ResponseWriter, r *nethttp.Request) {
-	oidcClient := p.getOIDCClient()
-	if oidcClient == nil || p.store == nil {
+	rc := p.runtime.Load()
+	if rc == nil || p.store == nil {
 		nethttp.Error(w, "plugin not configured", nethttp.StatusServiceUnavailable)
 		return
 	}
 
-	cfg := p.getConfiguration()
+	cfg := rc.cfg
 	handlers := &pluginhttp.Handlers{
 		Store:         p.store,
-		OIDC:          oidcClient,
+		OIDC:          rc.oidc,
 		EncryptionKey: []byte(cfg.TokenEncryptionKey),
 		BroadcastFunc: func(event string, payload map[string]any, b *model.WebsocketBroadcast) {
 			p.API.PublishWebSocketEvent(event, payload, b)
 		},
 
-		OpenTalk:      p.getOTClient(),
+		OpenTalk:      rc.openTalk,
 		RoomserverURL: cfg.OpenTalkRoomserverURL,
 		Defaults: pluginhttp.MeetingDefaults{
 			EnableSIP:   cfg.DefaultEnableSIP,
@@ -304,7 +291,6 @@ func (p *Plugin) ServeHTTP(c *plugin.Context, w nethttp.ResponseWriter, r *netht
 		LocaleOf: p.localeOf,
 
 		IsConnected: func(mmUserID string) bool {
-			cfg := p.getConfiguration()
 			_, err := p.store.LoadUserInfo([]byte(cfg.TokenEncryptionKey), mmUserID)
 			return err == nil
 		},
@@ -349,7 +335,8 @@ func (p *Plugin) ServeHTTP(c *plugin.Context, w nethttp.ResponseWriter, r *netht
 // CreateMeeting provisions an OpenTalk event + bot post for channelID on
 // behalf of mmUserID.
 func (p *Plugin) CreateMeeting(channelID, mmUserID string) (*store.ActiveMeeting, error) {
-	cfg := p.getConfiguration()
+	rc := p.runtime.Load()
+	cfg := rc.cfg
 
 	token, err := p.accessTokenFor(mmUserID)
 	if err != nil {
@@ -369,7 +356,7 @@ func (p *Plugin) CreateMeeting(channelID, mmUserID string) (*store.ActiveMeeting
 		return nil, err
 	}
 
-	ot := p.getOTClient()
+	ot := rc.openTalk
 
 	hostUsername := mmUserID
 	hostDisplayName := mmUserID
@@ -583,15 +570,15 @@ func (p *Plugin) accessTokenFor(mmUserID string) (string, error) {
 	m.Lock()
 	defer m.Unlock()
 
-	cfg := p.getConfiguration()
-	encKey := []byte(cfg.TokenEncryptionKey)
+	rc := p.runtime.Load()
+	encKey := []byte(rc.cfg.TokenEncryptionKey)
 
 	info, err := p.store.LoadUserInfo(encKey, mmUserID)
 	if err != nil {
 		return "", err
 	}
 
-	fresh, err := oidc.EnsureFreshToken(context.Background(), p.getOIDCClient(), info)
+	fresh, err := oidc.EnsureFreshToken(context.Background(), rc.oidc, info)
 	if err != nil {
 		return "", err
 	}
