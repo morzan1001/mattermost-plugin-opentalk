@@ -92,6 +92,7 @@ function renderToast(store: ReturnType<typeof makeStore>) {
 beforeEach(() => {
     jest.clearAllMocks();
     (startConferenceConnection as jest.Mock).mockResolvedValue(undefined);
+    (switchConference as jest.Mock).mockResolvedValue(undefined);
 });
 
 describe('ChannelCallToast', () => {
@@ -175,6 +176,24 @@ describe('ChannelCallToast', () => {
 
         expect(switchConference).toHaveBeenCalledWith('room-1', 'ch-1', 'tester', store);
         expect(startConferenceConnection).not.toHaveBeenCalled();
+    });
+
+    it('ignores a second click while the join runs', async () => {
+        let finish!: () => void;
+        (startConferenceConnection as jest.Mock).mockReturnValueOnce(new Promise<void>((resolve) => {
+            finish = resolve;
+        }));
+        renderToast(makeStore({channelType: 'O'}));
+
+        fireEvent.click(screen.getByText('Join'));
+        fireEvent.click(screen.getByText('Join'));
+        expect(startConferenceConnection).toHaveBeenCalledTimes(1);
+        expect(screen.getByText('Join')).toBeDisabled();
+
+        await act(async () => {
+            finish();
+        });
+        expect(screen.getByText('Join')).toBeEnabled();
     });
 
     it('click × dispatches activeMeetingDismissed', () => {

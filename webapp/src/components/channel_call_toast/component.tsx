@@ -1,4 +1,5 @@
 import type React from 'react';
+import {useState} from 'react';
 import {useDispatch, useSelector, useStore} from 'react-redux';
 
 import {startConferenceConnection, switchConference} from '../../conference/controller';
@@ -60,6 +61,9 @@ const ChannelCallToast: React.FC = () => {
     const reconnecting = useSelector(selectReconnectAttempt) > 0;
     const ringPromptShown = useSelector(selectRingPromptShown);
 
+    // A second click while the first join runs would tear that join down again.
+    const [joining, setJoining] = useState(false);
+
     // The expanded call view and the ring prompts cover the page; an offer for another
     // meeting does not go on top of them. Between rejoin attempts the session is idle,
     // but the call being restored must not show up as one to join.
@@ -81,12 +85,13 @@ const ChannelCallToast: React.FC = () => {
     const switching = sessionStatus !== 'idle';
 
     const onJoin = () => {
-        const displayName = selectCurrentDisplayName(store.getState());
-        if (switching) {
-            switchConference(meeting.roomID, meeting.channelID, displayName, store);
-        } else {
-            startConferenceConnection(meeting.roomID, meeting.channelID, displayName, store);
+        if (joining) {
+            return;
         }
+        setJoining(true);
+        const displayName = selectCurrentDisplayName(store.getState());
+        const join = switching ? switchConference(meeting.roomID, meeting.channelID, displayName, store) : startConferenceConnection(meeting.roomID, meeting.channelID, displayName, store);
+        join.finally(() => setJoining(false));
     };
 
     const onDismiss = () => {
@@ -103,6 +108,7 @@ const ChannelCallToast: React.FC = () => {
             <button
                 type='button'
                 onClick={onJoin}
+                disabled={joining}
                 style={joinButtonStyle}
                 title={switching ? t({de: 'Aktuelles Meeting verlassen und diesem beitreten', en: 'Leave the current meeting and join this one'}) : undefined}
             >
