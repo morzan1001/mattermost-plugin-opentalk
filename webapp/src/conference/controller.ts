@@ -224,12 +224,8 @@ export async function switchConference(roomID: string, channelID: string, displa
     }
 
     // Straight from the old call to connecting this one: an idle moment would show this very ring in the idle ring prompt.
-    await leaveActiveConference({channelID, roomID});
-
-    // A leave or another join while the old call shut down takes precedence.
-    if (selectRoomID(store.getState()) !== roomID) {
-        return;
-    }
+    // Not awaited: the old call is released at once, and its media disconnect can outlast the 30 s signaling token.
+    leaveActiveConference({channelID, roomID});
     await startConferenceConnection(roomID, channelID, displayName, store, signalingURL);
 }
 
