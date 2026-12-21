@@ -163,6 +163,7 @@ jest.mock('./livekit/track_registry', () => ({
 // ── module under test ─────────────────────────────────────────────────────
 import {
     activeConferenceChannelID,
+    activeConferenceRoomID,
     setActiveStore,
     startConferenceConnection,
     leaveActiveConference,
@@ -1385,10 +1386,11 @@ describe('activeConferenceChannelID', () => {
         return store;
     }
 
-    it('reports the channel of the connected conference', async () => {
+    it('reports the channel and room of the connected conference', async () => {
         await connectActive();
 
         expect(activeConferenceChannelID()).toBe('ch-1');
+        expect(activeConferenceRoomID()).toBe('room-1');
     });
 
     it('keeps reporting the channel while a rejoin waits for its next attempt', async () => {
@@ -1402,6 +1404,7 @@ describe('activeConferenceChannelID', () => {
         expect(session).toMatchObject({status: 'idle', reconnectAttempt: 1});
         expect(session.channelID).toBeUndefined();
         expect(activeConferenceChannelID()).toBe('ch-1');
+        expect(activeConferenceRoomID()).toBe('room-1');
     });
 
     it('reports no channel once the conference is left', async () => {
@@ -1413,6 +1416,7 @@ describe('activeConferenceChannelID', () => {
         await leaveActiveConference();
 
         expect(activeConferenceChannelID()).toBeUndefined();
+        expect(activeConferenceRoomID()).toBeUndefined();
     });
 });
 

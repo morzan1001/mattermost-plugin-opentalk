@@ -196,7 +196,7 @@ describe('IncomingCallModal', () => {
 
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
         const dispatched = (store as any).dispatchedActions as unknown[];
-        const clearedAction = incomingCallCleared({channelID: 'ch-1'});
+        const clearedAction = incomingCallCleared({channelID: 'ch-1', roomID: 'room-1'});
         expect(dispatched).toEqual(
             expect.arrayContaining([
                 expect.objectContaining(clearedAction),
@@ -221,7 +221,7 @@ describe('IncomingCallModal', () => {
 
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
         const dispatched = (store as any).dispatchedActions as unknown[];
-        const clearedAction = incomingCallCleared({channelID: 'ch-1'});
+        const clearedAction = incomingCallCleared({channelID: 'ch-1', roomID: 'room-1'});
         expect(dispatched).not.toContainEqual(
             expect.objectContaining(clearedAction),
         );
@@ -267,7 +267,7 @@ describe('IncomingCallModal', () => {
         const dispatched = (store as any).dispatchedActions as unknown[];
         expect(dispatched).not.toEqual(
             expect.arrayContaining([
-                expect.objectContaining(incomingCallCleared({channelID: 'ch-1'})),
+                expect.objectContaining(incomingCallCleared({channelID: 'ch-1', roomID: 'room-1'})),
             ]),
         );
 
@@ -335,7 +335,7 @@ describe('IncomingCallModal', () => {
             jest.advanceTimersByTime(300);
         });
 
-        const clearedAction = incomingCallCleared({channelID: 'ch-1'});
+        const clearedAction = incomingCallCleared({channelID: 'ch-1', roomID: 'room-1'});
         expect(dispatched).toEqual(
             expect.arrayContaining([
                 expect.objectContaining(clearedAction),
@@ -427,7 +427,7 @@ describe('IncomingCallModal', () => {
             const dispatched = (store as any).dispatchedActions as unknown[];
             expect(dispatched).toEqual(
                 expect.arrayContaining([
-                    expect.objectContaining(incomingCallCleared({channelID: 'ch-1'})),
+                    expect.objectContaining(incomingCallCleared({channelID: 'ch-1', roomID: 'room-1'})),
                 ]),
             );
             expect(dispatched).not.toEqual(

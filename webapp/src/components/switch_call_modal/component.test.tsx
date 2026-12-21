@@ -183,7 +183,7 @@ describe('SwitchCallModal', () => {
             jest.advanceTimersByTime(300);
         });
 
-        const clearedAction = incomingCallCleared({channelID: 'ch-1'});
+        const clearedAction = incomingCallCleared({channelID: 'ch-1', roomID: 'room-1'});
         expect(dispatched).toEqual(
             expect.arrayContaining([
                 expect.objectContaining(clearedAction),
@@ -206,7 +206,7 @@ describe('SwitchCallModal', () => {
 
         expect(switchConference).toHaveBeenCalledWith('room-1', 'ch-1', 'tester', store);
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        expect((store as any).dispatchedActions).toContainEqual(incomingCallCleared({channelID: 'ch-1'}));
+        expect((store as any).dispatchedActions).toContainEqual(incomingCallCleared({channelID: 'ch-1', roomID: 'room-1'}));
     });
 
     it('keeps the ring and re-enables the buttons when the switch was refused', async () => {
@@ -218,7 +218,7 @@ describe('SwitchCallModal', () => {
         });
 
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        expect((store as any).dispatchedActions).not.toContainEqual(incomingCallCleared({channelID: 'ch-1'}));
+        expect((store as any).dispatchedActions).not.toContainEqual(incomingCallCleared({channelID: 'ch-1', roomID: 'room-1'}));
         expect(screen.getByText('Switch')).not.toBeDisabled();
     });
 });

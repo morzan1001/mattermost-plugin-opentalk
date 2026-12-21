@@ -95,9 +95,9 @@ export function cancelRejoin(): void {
     pending = null;
 }
 
-// Between attempts the session slice is idle and has dropped the channel.
-export function rejoinChannelID(): string | undefined {
-    return pending?.channelID;
+// Between attempts the session slice is idle and has dropped the call.
+export function rejoinTarget(): RejoinTarget | null {
+    return pending;
 }
 
 // False once the call dropped too often within the window to keep reconnecting.

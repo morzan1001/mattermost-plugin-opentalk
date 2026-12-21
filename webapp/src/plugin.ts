@@ -20,6 +20,7 @@ import SwitchCallModal from './components/switch_call_modal/component';
 import WaitingRoomPanel from './components/waiting_room_panel/component';
 import {
     activeConferenceChannelID,
+    activeConferenceRoomID,
     setActiveStore,
     toggleMic,
     toggleCam,
@@ -36,7 +37,7 @@ import {connectMethodSet, setConnected} from './store/slice_oauth';
 import type {PluginRegistry} from './types/mattermost-webapp';
 import {registerOpenTalkUserSettings, readRingtone, writeRingtone, applyRingtoneLocal} from './user_settings';
 import {setModuleLocale, t} from './util/i18n';
-import {selectCurrentUserId, selectCurrentUserLocale, selectSession} from './util/selectors';
+import {selectCurrentUserId, selectCurrentUserLocale} from './util/selectors';
 
 declare global {
     interface Window {
@@ -159,11 +160,13 @@ export default class Plugin {
         registry.registerWebSocketEventHandler(
             `custom_${pluginId}_meeting_ended`,
             (msg: MeetingEndedMessage) => {
-                if (activeConferenceChannelID() === msg.data.channel_id) {
+                // Cluster nodes do not order their events, so the end of an older meeting
+                // in this channel can arrive after the next one started.
+                if (activeConferenceRoomID() === msg.data.room_id) {
                     leaveActiveConference();
                 }
-                store.dispatch(incomingCallCleared({channelID: msg.data.channel_id}));
-                store.dispatch(activeMeetingEnded({channelID: msg.data.channel_id}));
+                store.dispatch(incomingCallCleared({channelID: msg.data.channel_id, roomID: msg.data.room_id}));
+                store.dispatch(activeMeetingEnded({channelID: msg.data.channel_id, roomID: msg.data.room_id}));
             },
         );
         registry.registerWebSocketEventHandler(
@@ -186,11 +189,9 @@ export default class Plugin {
 
                 const ownCall = Boolean(myId && msg.data.host_user_id === myId);
 
-                // Re-ring for the channel this session is already connected to:
-                // the SwitchCallModal would surface and its Cancel would flip
-                // the live meeting to MISSED. Never ring for your own live call.
-                const ownSession = selectSession(store.getState());
-                const alreadyHere = ownSession.status !== 'idle' && ownSession.channelID === msg.data.channel_id;
+                // A re-ring for the call this tab is in, or is rejoining between attempts:
+                // declining or letting it time out would flip the live meeting to MISSED.
+                const alreadyHere = activeConferenceChannelID() === msg.data.channel_id;
 
                 // Verbose-level only; visible when devtools is set to Verbose.
                 // eslint-disable-next-line no-console
@@ -235,7 +236,7 @@ export default class Plugin {
             `custom_${pluginId}_incoming_call_dismissed`,
             (msg: IncomingCallDismissedMessage) => {
                 if (msg.data.mm_user_id === selectCurrentUserId(store.getState())) {
-                    store.dispatch(incomingCallCleared({channelID: msg.data.channel_id}));
+                    store.dispatch(incomingCallCleared({channelID: msg.data.channel_id, roomID: msg.data.room_id}));
                 }
             },
         );

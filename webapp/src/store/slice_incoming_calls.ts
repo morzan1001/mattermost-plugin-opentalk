@@ -30,7 +30,9 @@ export function incomingCallReceived(call: IncomingCall) {
 export function incomingCallDismissed(payload: {channelID: string}) {
     return {type: ACTION_TYPES.DISMISSED, payload};
 }
-export function incomingCallCleared(payload: {channelID: string}) {
+
+// Removes the ring only while it is still for roomID, so a late clear cannot drop a newer call in the channel.
+export function incomingCallCleared(payload: {channelID: string; roomID: string}) {
     return {type: ACTION_TYPES.CLEARED, payload};
 }
 export function incomingCallsReset() {
@@ -67,8 +69,8 @@ export function incomingCallsReducer(state: IncomingCallsState = initial, action
         };
     }
     case ACTION_TYPES.CLEARED: {
-        const {channelID} = action.payload as {channelID: string};
-        if (!state.byChannelID[channelID]) {
+        const {channelID, roomID} = action.payload as {channelID: string; roomID: string};
+        if (state.byChannelID[channelID]?.roomID !== roomID) {
             return state;
         }
         const byChannelID = {...state.byChannelID};

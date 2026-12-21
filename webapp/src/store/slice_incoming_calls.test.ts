@@ -73,13 +73,19 @@ describe('incomingCallsReducer', () => {
 
     it('cleared — removes the entry entirely', () => {
         let state = incomingCallsReducer(undefined, incomingCallReceived(call1));
-        state = incomingCallsReducer(state, incomingCallCleared({channelID: call1.channelID}));
+        state = incomingCallsReducer(state, incomingCallCleared({channelID: call1.channelID, roomID: call1.roomID}));
         expect(state.byChannelID[call1.channelID]).toBeUndefined();
+    });
+
+    it('cleared — keeps a newer call that replaced the cleared room in the channel', () => {
+        const before = incomingCallsReducer(undefined, incomingCallReceived(call1));
+        const after = incomingCallsReducer(before, incomingCallCleared({channelID: call1.channelID, roomID: 'an-older-room'}));
+        expect(after).toBe(before);
     });
 
     it('cleared — no-op when channel is absent', () => {
         const before = incomingCallsReducer(undefined, {type: '@@INIT'});
-        const after = incomingCallsReducer(before, incomingCallCleared({channelID: 'nonexistent'}));
+        const after = incomingCallsReducer(before, incomingCallCleared({channelID: 'nonexistent', roomID: 'room'}));
         expect(after).toEqual(before);
         expect(after).toBe(before);
     });

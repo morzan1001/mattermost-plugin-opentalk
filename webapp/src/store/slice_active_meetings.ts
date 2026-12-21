@@ -23,7 +23,9 @@ const initial: ActiveMeetingsState = {byChannelID: {}};
 export function activeMeetingStarted(am: ActiveMeeting) {
     return {type: ACTION_TYPES.STARTED, payload: {am}};
 }
-export function activeMeetingEnded(payload: {channelID: string}) {
+
+// Removes the entry only while it is still for roomID, so a late end cannot drop a newer meeting in the channel.
+export function activeMeetingEnded(payload: {channelID: string; roomID: string}) {
     return {type: ACTION_TYPES.ENDED, payload};
 }
 export function activeMeetingDismissed(payload: {channelID: string}) {
@@ -46,8 +48,8 @@ export function activeMeetingsReducer(state: ActiveMeetingsState = initial, acti
         };
     }
     case ACTION_TYPES.ENDED: {
-        const {channelID} = action.payload as {channelID: string};
-        if (!state.byChannelID[channelID]) {
+        const {channelID, roomID} = action.payload as {channelID: string; roomID: string};
+        if (state.byChannelID[channelID]?.roomID !== roomID) {
             return state;
         }
         const byChannelID = {...state.byChannelID};

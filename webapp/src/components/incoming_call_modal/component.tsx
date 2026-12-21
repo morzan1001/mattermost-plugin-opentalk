@@ -103,7 +103,7 @@ const IncomingCallModal: React.FC = () => {
         }
 
         setTimeout(() => {
-            dispatch(incomingCallCleared({channelID: call.channelID}));
+            dispatch(incomingCallCleared({channelID: call.channelID, roomID: call.roomID}));
         }, 250);
     };
 
@@ -122,7 +122,7 @@ const IncomingCallModal: React.FC = () => {
             setBusy(false);
             return;
         }
-        dispatch(incomingCallCleared({channelID: call.channelID}));
+        dispatch(incomingCallCleared({channelID: call.channelID, roomID: call.roomID}));
     };
 
     // The scheduled auto-decline captures whichever onDecline closure was live
@@ -148,7 +148,7 @@ const IncomingCallModal: React.FC = () => {
         setBarTransition('none');
         setBarWidth(100);
         if (remaining <= 0) {
-            dispatch(incomingCallCleared({channelID: call.channelID}));
+            dispatch(incomingCallCleared({channelID: call.channelID, roomID: call.roomID}));
             return undefined;
         }
         const rafId = requestAnimationFrame(() => {

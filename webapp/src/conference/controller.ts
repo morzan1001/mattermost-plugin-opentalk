@@ -16,7 +16,7 @@ import {
     stopLocalScreenShare,
 } from './local_media';
 import {commandErrorMessage, endedNotice, reportFailure, reportMediaFailure} from './notices';
-import {cancelRejoin, noteDrop, rejoinChannelID, resetDrops, startRejoin, type RejoinTarget} from './rejoin';
+import {cancelRejoin, noteDrop, rejoinTarget, resetDrops, startRejoin, type RejoinTarget} from './rejoin';
 import {JoinCancelledError, SessionEndedError, type LivekitAccess} from './signaling/conference_room';
 import type {Participant} from './signaling/modules/core';
 import {clearOpenTalkStatus, setOpenTalkStatus} from './status';
@@ -73,6 +73,7 @@ import {
     selectMicEnabled,
     selectRaiseHandsEnabled,
     selectReconnectAttempt,
+    selectRoomID,
     selectVideoBlockedByConsent,
 } from '../util/selectors';
 
@@ -525,7 +526,11 @@ function bringUpLiveKit(access: LivekitAccess, store: AnyStore, opts: LiveKitOpt
 }
 
 export function activeConferenceChannelID(): string | undefined {
-    return rejoinChannelID() ?? selectChannelID(activeStore?.getState());
+    return rejoinTarget()?.channelID ?? selectChannelID(activeStore?.getState());
+}
+
+export function activeConferenceRoomID(): string | undefined {
+    return rejoinTarget()?.roomID ?? selectRoomID(activeStore?.getState());
 }
 
 export async function leaveActiveConference(): Promise<void> {

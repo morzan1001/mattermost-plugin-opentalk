@@ -76,6 +76,10 @@ export function selectChannelID(state: AnyState): string | undefined {
     return state?.[stateKey]?.session?.channelID as string | undefined;
 }
 
+export function selectRoomID(state: AnyState): string | undefined {
+    return state?.[stateKey]?.session?.roomID as string | undefined;
+}
+
 export function selectReconnectAttempt(state: AnyState): number {
     return state?.[stateKey]?.session?.reconnectAttempt ?? 0;
 }

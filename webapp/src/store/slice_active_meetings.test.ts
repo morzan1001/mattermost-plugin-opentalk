@@ -53,8 +53,14 @@ describe('activeMeetingsReducer', () => {
 
     it('removes a meeting on ENDED', () => {
         let state = activeMeetingsReducer(initial, activeMeetingStarted(am1));
-        state = activeMeetingsReducer(state, activeMeetingEnded({channelID: am1.channelID}));
+        state = activeMeetingsReducer(state, activeMeetingEnded({channelID: am1.channelID, roomID: am1.roomID}));
         expect(state.byChannelID[am1.channelID]).toBeUndefined();
+    });
+
+    it('keeps a newer meeting when an older room of the channel ends', () => {
+        const before = activeMeetingsReducer(initial, activeMeetingStarted(am1));
+        const after = activeMeetingsReducer(before, activeMeetingEnded({channelID: am1.channelID, roomID: 'an-older-room'}));
+        expect(after).toBe(before);
     });
 
     it('sets dismissed flag on DISMISSED without removing', () => {
@@ -73,13 +79,13 @@ describe('activeMeetingsReducer', () => {
     it('handles multiple meetings independently', () => {
         let state = activeMeetingsReducer(initial, activeMeetingStarted(am1));
         state = activeMeetingsReducer(state, activeMeetingStarted(am2));
-        state = activeMeetingsReducer(state, activeMeetingEnded({channelID: am1.channelID}));
+        state = activeMeetingsReducer(state, activeMeetingEnded({channelID: am1.channelID, roomID: am1.roomID}));
         expect(state.byChannelID[am1.channelID]).toBeUndefined();
         expect(state.byChannelID[am2.channelID]).toBeDefined();
     });
 
     it('is a no-op when ENDED on absent channelID', () => {
-        const state = activeMeetingsReducer(initial, activeMeetingEnded({channelID: 'nonexistent'}));
+        const state = activeMeetingsReducer(initial, activeMeetingEnded({channelID: 'nonexistent', roomID: 'room'}));
         expect(state).toBe(initial);
     });
 });

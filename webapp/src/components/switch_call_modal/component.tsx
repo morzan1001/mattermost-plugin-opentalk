@@ -99,7 +99,7 @@ const SwitchCallModal: React.FC = () => {
             console.warn('[opentalk] switch-cancel dismiss failed:', (e as Error).message);
         }
         setTimeout(() => {
-            dispatch(incomingCallCleared({channelID: call.channelID}));
+            dispatch(incomingCallCleared({channelID: call.channelID, roomID: call.roomID}));
         }, 200);
     };
 
@@ -112,7 +112,7 @@ const SwitchCallModal: React.FC = () => {
             setBusy(false);
             return;
         }
-        dispatch(incomingCallCleared({channelID: call.channelID}));
+        dispatch(incomingCallCleared({channelID: call.channelID, roomID: call.roomID}));
     };
 
     return (
