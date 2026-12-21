@@ -264,7 +264,7 @@ export class ConferenceRoom {
         };
     }
 
-    // A signalingURL the caller already holds (the host's, from creating the meeting) saves a REST join.
+    // A signalingURL skips the REST join; its token is single-use and expires 30 s after issue.
     public connect(roomID: string, channelID: string, displayName: string, deviceSecret: string, signalingURL?: string): Promise<void> {
         if (this.state !== 'idle') {
             return Promise.reject(new Error(`ConferenceRoom: connect() called from non-idle state (${this.state})`));

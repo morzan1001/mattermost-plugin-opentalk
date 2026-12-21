@@ -172,7 +172,7 @@ export function setActiveStore(store: AnyStore): void {
     activeStore = store;
 }
 
-// signalingURL: one the caller already holds, such as the host's from creating the meeting.
+// signalingURL carries a single-use token from an earlier REST call; without it the join fetches one.
 export async function startConferenceConnection(
     roomID: string,
     channelID: string,
