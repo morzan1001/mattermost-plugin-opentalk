@@ -8,7 +8,7 @@ jest.mock('../../conference/controller');
 import SwitchCallModal from './component';
 
 import {dismissIncomingCall} from '../../client/rest';
-import {leaveActiveConference, startConferenceConnection} from '../../conference/controller';
+import {switchConference} from '../../conference/controller';
 import {incomingCallDismissed, incomingCallCleared} from '../../store/slice_incoming_calls';
 import {PLUGIN_STATE_KEY} from '../../util/selectors';
 
@@ -26,23 +26,26 @@ const mockCall = {
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 function makeStore(sessionOverrides: any = {}, incomingCalls: any = {byChannelID: {}}) {
     const dispatched: unknown[] = [];
-    const store = createStore(() => ({
-        entities: {
-            users: {
-                currentUserId: 'u1',
-                profiles: {
-                    u1: {username: 'tester', nickname: '', first_name: '', last_name: ''},
+    let session = {status: 'connected', ...sessionOverrides};
+
+    // test/session stands in for the session moving to another call.
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const store = createStore((_state: unknown, action: any) => {
+        if (action.type === 'test/session') {
+            session = action.session;
+        }
+        return {
+            entities: {
+                users: {
+                    currentUserId: 'u1',
+                    profiles: {
+                        u1: {username: 'tester', nickname: '', first_name: '', last_name: ''},
+                    },
                 },
             },
-        },
-        [stateKey]: {
-            session: {
-                status: 'connected',
-                ...sessionOverrides,
-            },
-            incomingCalls,
-        },
-    }));
+            [stateKey]: {session, incomingCalls},
+        };
+    });
 
     const originalDispatch = store.dispatch.bind(store);
 
@@ -69,8 +72,7 @@ function renderModal(store: ReturnType<typeof makeStore>) {
 beforeEach(() => {
     jest.clearAllMocks();
     (dismissIncomingCall as jest.Mock).mockResolvedValue(undefined);
-    (leaveActiveConference as jest.Mock).mockResolvedValue(undefined);
-    (startConferenceConnection as jest.Mock).mockResolvedValue(undefined);
+    (switchConference as jest.Mock).mockResolvedValue(undefined);
     jest.useRealTimers();
 });
 
@@ -191,46 +193,32 @@ describe('SwitchCallModal', () => {
         jest.useRealTimers();
     });
 
-    it('click Switch calls leaveActiveConference then startConferenceConnection and dispatches incomingCallCleared', async () => {
-        jest.useFakeTimers();
-        const store = makeStore(
-            {status: 'connected'},
-            {byChannelID: {'ch-1': mockCall}},
-        );
+    it('switches through the controller and clears the ring once the session moved to the caller', async () => {
+        const store = makeStore({status: 'connected', channelID: 'ch-0'}, {byChannelID: {'ch-1': mockCall}});
+        (switchConference as jest.Mock).mockImplementation(async () => {
+            store.dispatch({type: 'test/session', session: {status: 'connecting', channelID: 'ch-1'}});
+        });
         renderModal(store);
 
-        // Click Switch; leaveActiveConference resolves, then there's a
-        // 50 ms settle timeout before startConferenceConnection is called.
-        fireEvent.click(screen.getByText('Switch'));
-
-        // Let leaveActiveConference's promise microtask queue flush.
         await act(async () => {
-            await Promise.resolve();
+            fireEvent.click(screen.getByText('Switch'));
         });
 
-        expect(leaveActiveConference).toHaveBeenCalled();
+        expect(switchConference).toHaveBeenCalledWith('room-1', 'ch-1', 'tester', store);
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        expect((store as any).dispatchedActions).toContainEqual(incomingCallCleared({channelID: 'ch-1'}));
+    });
 
-        // Advance past the 50 ms settle.
+    it('keeps the ring and re-enables the buttons when the switch was refused', async () => {
+        const store = makeStore({status: 'connected', channelID: 'ch-0'}, {byChannelID: {'ch-1': mockCall}});
+        renderModal(store);
+
         await act(async () => {
-            jest.advanceTimersByTime(100);
+            fireEvent.click(screen.getByText('Switch'));
         });
-
-        expect(startConferenceConnection).toHaveBeenCalledWith(
-            'room-1',
-            'ch-1',
-            expect.any(String),
-            expect.any(Object),
-        );
 
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        const dispatched = (store as any).dispatchedActions as unknown[];
-        const clearedAction = incomingCallCleared({channelID: 'ch-1'});
-        expect(dispatched).toEqual(
-            expect.arrayContaining([
-                expect.objectContaining(clearedAction),
-            ]),
-        );
-
-        jest.useRealTimers();
+        expect((store as any).dispatchedActions).not.toContainEqual(incomingCallCleared({channelID: 'ch-1'}));
+        expect(screen.getByText('Switch')).not.toBeDisabled();
     });
 });

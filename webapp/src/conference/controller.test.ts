@@ -135,6 +135,7 @@ jest.mock('../client/rest', () => ({
     getOrCreateDeviceSecret: jest.fn().mockReturnValue('device-secret-xyz'),
     heartbeat: jest.fn().mockResolvedValue(undefined),
     endMeeting: jest.fn().mockResolvedValue(undefined),
+    joinMeeting: jest.fn().mockResolvedValue({websocket_url: 'wss://ot.example/v1/signaling/switch-tok'}),
 }));
 
 jest.mock('./livekit/desktop_capturer', () => ({
@@ -187,6 +188,7 @@ import {
     declineConsent,
     grantScreenShare,
     revokeScreenShare,
+    switchConference,
     _reset,
 } from './controller';
 import {isElectron, getDesktopSources, captureDesktopStream} from './livekit/desktop_capturer';
@@ -195,7 +197,7 @@ import {pickScreenSource} from './livekit/screen_picker';
 import * as trackRegistryMock from './livekit/track_registry';
 import {JoinCancelledError, SessionEndedError, type ConnectedEvent} from './signaling/conference_room';
 
-import {endMeeting, getOrCreateDeviceSecret, heartbeat, RestError} from '../client/rest';
+import {endMeeting, getOrCreateDeviceSecret, heartbeat, joinMeeting, RestError} from '../client/rest';
 import pluginReducer from '../store/reducer';
 import {sessionReducer, setCamEnabled} from '../store/slice_session';
 import {selectSession} from '../util/selectors';
@@ -1459,6 +1461,42 @@ describe('leaveActiveConference', () => {
 
         expect(clientRef.leave).toHaveBeenCalled();
         expect(jest.getTimerCount()).toBe(0);
+    });
+});
+
+describe('switchConference', () => {
+    async function inCall() {
+        const store = makeTestStore('ch-1');
+        startConferenceConnection('room-1', 'ch-1', 'Alice', store);
+        await Promise.resolve();
+        c().trigger('connected', joinedEvent());
+        await Promise.resolve();
+        return store;
+    }
+
+    it('keeps the current call when the new meeting refuses the join', async () => {
+        const store = await inCall();
+        const current = c();
+        jest.mocked(joinMeeting).mockRejectedValueOnce(new RestError(404, 'not_found'));
+        dispatched = [];
+
+        await switchConference('room-2', 'ch-2', 'Alice', store);
+
+        expect(current.leave).not.toHaveBeenCalled();
+        expect(c()).toBe(current);
+        expect(dispatched.find((a) => a.type === 'opentalk/session/disconnected')).toBeUndefined();
+        expect(dispatched.find((a) => a.type === 'opentalk/notice/set')?.payload?.message).toBe('Could not switch, you stay in the current meeting: This meeting is no longer running');
+    });
+
+    it('leaves the current call only after the new join is authorised, then opens it', async () => {
+        const store = await inCall();
+        const current = c();
+
+        await switchConference('room-2', 'ch-2', 'Alice', store);
+
+        expect(jest.mocked(joinMeeting).mock.invocationCallOrder[0]).toBeLessThan(current.leave.mock.invocationCallOrder[0]);
+        expect(c()).not.toBe(current);
+        expect(c().connect).toHaveBeenCalledWith('room-2', 'ch-2', 'Alice', 'device-secret-xyz', 'wss://ot.example/v1/signaling/switch-tok');
     });
 });
 

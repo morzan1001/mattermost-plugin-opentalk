@@ -7,7 +7,7 @@ jest.mock('../../client/rest');
 
 import ChannelCallToast from './component';
 
-import {startConferenceConnection} from '../../conference/controller';
+import {startConferenceConnection, switchConference} from '../../conference/controller';
 import {activeMeetingDismissed} from '../../store/slice_active_meetings';
 import {PLUGIN_STATE_KEY} from '../../util/selectors';
 
@@ -159,6 +159,18 @@ describe('ChannelCallToast', () => {
             'tester',
             expect.any(Object),
         );
+    });
+
+    it('offers a switch while the user is in a call in another channel, and switches through the controller', async () => {
+        const store = makeStore({channelType: 'O', sessionOverrides: {status: 'connected', channelID: 'ch-other'}});
+        renderToast(store);
+
+        await act(async () => {
+            fireEvent.click(screen.getByText('Switch'));
+        });
+
+        expect(switchConference).toHaveBeenCalledWith('room-1', 'ch-1', 'tester', store);
+        expect(startConferenceConnection).not.toHaveBeenCalled();
     });
 
     it('click × dispatches activeMeetingDismissed', () => {

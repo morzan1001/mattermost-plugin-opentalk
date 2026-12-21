@@ -21,7 +21,7 @@ import {JoinCancelledError, SessionEndedError, type LivekitAccess} from './signa
 import type {Participant} from './signaling/modules/core';
 import {clearOpenTalkStatus, setOpenTalkStatus} from './status';
 
-import {endMeeting, getOrCreateDeviceSecret} from '../client/rest';
+import {endMeeting, getOrCreateDeviceSecret, joinMeeting} from '../client/rest';
 import {
     consentAgreed,
     consentDeclined,
@@ -198,6 +198,19 @@ export async function startConferenceConnection(
             reportFailure(store.dispatch, JOIN_FAILED, e);
         }
     }
+}
+
+// Fetches the new join before leaving the live call, so a refused join leaves the user where they are.
+export async function switchConference(roomID: string, channelID: string, displayName: string, store: AnyStore): Promise<void> {
+    let signalingURL: string;
+    try {
+        signalingURL = (await joinMeeting(roomID, channelID, getOrCreateDeviceSecret(selectCurrentUserId(store.getState())!))).websocket_url;
+    } catch (e: unknown) {
+        reportFailure(store.dispatch, {de: 'Wechsel fehlgeschlagen, du bleibst im aktuellen Meeting', en: 'Could not switch, you stay in the current meeting'}, e);
+        return;
+    }
+    await leaveActiveConference();
+    await startConferenceConnection(roomID, channelID, displayName, store, signalingURL);
 }
 
 const rejoinAttempt = (target: RejoinTarget) => establishConference(target.roomID, target.channelID, target.displayName, target.store, {notifyOnFailure: false});

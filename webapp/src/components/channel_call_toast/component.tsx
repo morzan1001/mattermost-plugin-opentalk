@@ -1,7 +1,7 @@
 import type React from 'react';
 import {useDispatch, useSelector, useStore} from 'react-redux';
 
-import {leaveActiveConference, startConferenceConnection} from '../../conference/controller';
+import {startConferenceConnection, switchConference} from '../../conference/controller';
 import {activeMeetingDismissed, type ActiveMeeting} from '../../store/slice_active_meetings';
 import {useT} from '../../util/i18n';
 import {selectCurrentDisplayName, selectSessionStatus, selectCurrentChannelId, selectChannelType, selectActiveMeetingsByChannelID, selectChannelID} from '../../util/selectors';
@@ -77,19 +77,15 @@ const ChannelCallToast: React.FC = () => {
         return null;
     }
 
-    const onJoin = async () => {
+    // In a call in another channel, joining here means leaving that one; the button says so.
+    const switching = sessionStatus !== 'idle';
+
+    const onJoin = () => {
         const displayName = selectCurrentDisplayName(store.getState());
-        try {
-            // Already in a call in another channel: startConferenceConnection
-            // would no-op on the live client. Leave first, then join here.
-            if (sessionStatus !== 'idle') {
-                await leaveActiveConference();
-                await new Promise((r) => setTimeout(r, 50));
-            }
-            await startConferenceConnection(meeting.roomID, meeting.channelID, displayName, store);
-        } catch (e) {
-            // eslint-disable-next-line no-console
-            console.warn('[opentalk] toast-join failed:', (e as Error).message);
+        if (switching) {
+            switchConference(meeting.roomID, meeting.channelID, displayName, store);
+        } else {
+            startConferenceConnection(meeting.roomID, meeting.channelID, displayName, store);
         }
     };
 
@@ -108,8 +104,9 @@ const ChannelCallToast: React.FC = () => {
                 type='button'
                 onClick={onJoin}
                 style={joinButtonStyle}
+                title={switching ? t({de: 'Aktuelles Meeting verlassen und diesem beitreten', en: 'Leave the current meeting and join this one'}) : undefined}
             >
-                {t({de: 'Beitreten', en: 'Join'})}
+                {switching ? t({de: 'Wechseln', en: 'Switch'}) : t({de: 'Beitreten', en: 'Join'})}
             </button>
             <button
                 type='button'

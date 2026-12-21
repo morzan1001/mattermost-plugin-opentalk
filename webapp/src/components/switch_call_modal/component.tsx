@@ -3,14 +3,14 @@ import {useEffect, useMemo, useRef, useState} from 'react';
 import {useDispatch, useSelector, useStore} from 'react-redux';
 
 import {dismissIncomingCall} from '../../client/rest';
-import {leaveActiveConference, startConferenceConnection} from '../../conference/controller';
+import {switchConference} from '../../conference/controller';
 import {
     incomingCallDismissed,
     incomingCallCleared,
     type IncomingCall,
 } from '../../store/slice_incoming_calls';
 import {useT} from '../../util/i18n';
-import {selectCurrentDisplayName, selectSession, selectSessionStatus, selectIncomingCallsByChannelID} from '../../util/selectors';
+import {selectChannelID, selectCurrentDisplayName, selectSession, selectIncomingCallsByChannelID} from '../../util/selectors';
 
 const cancelStyle: React.CSSProperties = {
     background: 'transparent',
@@ -105,25 +105,14 @@ const SwitchCallModal: React.FC = () => {
 
     const onSwitch = async () => {
         setBusy(true);
-        try {
-            await leaveActiveConference();
+        await switchConference(call.roomID, call.channelID, selectCurrentDisplayName(store.getState()), store);
 
-            // Brief settle so the leave-dispatches land before connect starts.
-            await new Promise((r) => setTimeout(r, 50));
-
-            const displayName = selectCurrentDisplayName(store.getState());
-            await startConferenceConnection(call.roomID, call.channelID, displayName, store);
-            if (selectSessionStatus(store.getState()) === 'idle') {
-                // Connect failed and tore down; keep the ring for a retry.
-                setBusy(false);
-                return;
-            }
-            dispatch(incomingCallCleared({channelID: call.channelID}));
-        } catch (e) {
-            // eslint-disable-next-line no-console
-            console.warn('[opentalk] switch-call failed:', (e as Error).message);
+        // A refused switch keeps the current call and a failed join ends idle; either way keep the ring for a retry.
+        if (selectChannelID(store.getState()) !== call.channelID) {
             setBusy(false);
+            return;
         }
+        dispatch(incomingCallCleared({channelID: call.channelID}));
     };
 
     return (
