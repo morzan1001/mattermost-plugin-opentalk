@@ -377,13 +377,13 @@ type env struct {
 	svc *Service
 }
 
-// newEnv has a DM (host, bob), a GM (host, bob, carol, a bot and a deactivated user) and an open
-// channel (host, bob) whose meetings host "host" starts.
 // Pushes are sent in line, so a test sees them as soon as the call that sends them returns.
 func init() {
 	inBackground = func(work func()) { work() }
 }
 
+// newEnv has a DM (host, bob), a GM (host, bob, carol, a bot and a deactivated user) and an open
+// channel (host, bob) whose meetings host "host" starts.
 func newEnv(t *testing.T) *env {
 	t.Helper()
 	api := newFakeAPI()

@@ -391,7 +391,7 @@ func (s *Service) Dismiss(ctx context.Context, channelID, roomID, userID string)
 				}
 				continue
 			}
-			// Nobody answered, so nobody is in the room a failed event delete leaves open.
+			// Nobody in Mattermost answered and the host's client leaves on meeting_ended; a failed event delete can only leave external guests in the room.
 			s.stopRinging(am, userID)
 			return Missed, card, nil
 		}
