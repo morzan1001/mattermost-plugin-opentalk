@@ -28,11 +28,13 @@ export function useAutoHide(enabled: boolean, idleMs = 4000): {
             arm();
         };
         window.addEventListener('pointermove', onActivity);
-        window.addEventListener('keydown', onActivity);
+
+        // Capture: the call shortcuts stop their keys' propagation on window.
+        window.addEventListener('keydown', onActivity, true);
         arm();
         return () => {
             window.removeEventListener('pointermove', onActivity);
-            window.removeEventListener('keydown', onActivity);
+            window.removeEventListener('keydown', onActivity, true);
             if (timerRef.current !== null) {
                 clearTimeout(timerRef.current);
                 timerRef.current = null;
