@@ -210,7 +210,7 @@ func splitScopes(s string) []string {
 func (p *Plugin) ServeHTTP(c *plugin.Context, w nethttp.ResponseWriter, r *nethttp.Request) {
 	rc := p.runtime.Load()
 	if rc == nil || p.store == nil {
-		pluginhttp.NotConfigured(w)
+		pluginhttp.NotConfigured(w, r, p.localeOf(r.Header.Get("Mattermost-User-ID")))
 		return
 	}
 

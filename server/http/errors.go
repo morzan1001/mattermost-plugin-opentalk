@@ -3,6 +3,7 @@ package http
 import (
 	"encoding/json"
 	nethttp "net/http"
+	"strings"
 
 	"github.com/morzan1001/mattermost-plugin-opentalk/server/connection"
 	"github.com/morzan1001/mattermost-plugin-opentalk/server/opentalk"
@@ -37,8 +38,13 @@ func writeJSON(w nethttp.ResponseWriter, status int, body any) {
 	_ = json.NewEncoder(w).Encode(body)
 }
 
-// NotConfigured answers any plugin route while no valid configuration is loaded.
-func NotConfigured(w nethttp.ResponseWriter) {
+// NotConfigured answers any plugin route while no valid configuration is loaded. The OAuth routes
+// are browser navigations and get a page.
+func NotConfigured(w nethttp.ResponseWriter, r *nethttp.Request, locale string) {
+	if strings.HasPrefix(r.URL.Path, "/oauth/") {
+		pageNotConfigured.render(w, locale)
+		return
+	}
 	writeError(w, nethttp.StatusServiceUnavailable, codeNotConfigured)
 }
 

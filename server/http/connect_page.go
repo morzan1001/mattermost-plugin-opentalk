@@ -62,6 +62,10 @@ var (
 		DE: "OpenTalk ist gerade nicht erreichbar. Versuche es in ein paar Minuten noch einmal.",
 		EN: "OpenTalk cannot be reached right now. Try again in a few minutes.",
 	}}
+	pageNotConfigured = connectPage{nethttp.StatusServiceUnavailable, titleFailed, i18n.Translatable{
+		DE: "Das OpenTalk-Plugin ist noch nicht eingerichtet. Bitte wende dich an deine Systemadministration.",
+		EN: "The OpenTalk plugin is not set up yet. Please contact your system administrator.",
+	}}
 	pageNotSaved = connectPage{nethttp.StatusInternalServerError, titleFailed, i18n.Translatable{
 		DE: "Die Verbindung konnte nicht gespeichert werden. Versuche es noch einmal.",
 		EN: "The connection could not be saved. Please try again.",

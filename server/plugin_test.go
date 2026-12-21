@@ -76,6 +76,22 @@ func TestPlugin_ServeHTTPWithoutAConfigurationAnswersWithACode(t *testing.T) {
 	assert.JSONEq(t, `{"error":"not_configured"}`, rr.Body.String())
 }
 
+// The OAuth routes open in a browser tab, where a JSON body would be all the user sees.
+func TestPlugin_ServeHTTPWithoutAConfigurationShowsAPageOnTheOAuthRoutes(t *testing.T) {
+	for _, path := range []string{"/oauth/start", "/oauth/callback?state=s&code=c"} {
+		t.Run(path, func(t *testing.T) {
+			p := &Plugin{}
+			rr := httptest.NewRecorder()
+
+			p.ServeHTTP(nil, rr, httptest.NewRequest(nethttp.MethodGet, path, nil))
+
+			assert.Equal(t, nethttp.StatusServiceUnavailable, rr.Code)
+			assert.Equal(t, "text/html; charset=utf-8", rr.Header().Get("Content-Type"))
+			assert.Contains(t, rr.Body.String(), "The OpenTalk plugin is not set up yet.")
+		})
+	}
+}
+
 func TestPlugin_OnDeactivate(t *testing.T) {
 	t.Run("returns nil", func(t *testing.T) {
 		p := &Plugin{deviceFlows: connection.NewDeviceFlows()}
