@@ -14,6 +14,10 @@ const PING_INTERVAL_MS = 12 * 1000;
 const ECHO_TIMEOUT_MS = 10 * 1000;
 const HEARTBEAT_CLOSE_CODE = 4999;
 
+// Ids used as map keys must survive the camelCasing. Module ids are map keys
+// too and do get renamed (module_data.raise_hands -> moduleData.raiseHands).
+const UUID_KEY = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 const camelToSnake = (s: string): string => s.replace(/[A-Z]/g, (m) => `_${m.toLowerCase()}`);
 
 /**
@@ -78,7 +82,7 @@ export class SignalingSocket {
                 if ((raw as {namespace?: string})?.namespace === 'echo') {
                     this.lastEchoAt = Date.now();
                 }
-                const message = camelcaseKeys(raw, {deep: true});
+                const message = camelcaseKeys(raw, {deep: true, exclude: [UUID_KEY]});
                 this.emit('message', message);
             } catch (err) {
                 this.emit('error', err);

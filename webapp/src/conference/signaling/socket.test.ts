@@ -54,6 +54,16 @@ describe('SignalingSocket', () => {
         expect(onMessage).toHaveBeenCalledWith({snakeCaseKey: 'v', nested: {anotherKey: 1}});
     });
 
+    it('keeps UUID map keys verbatim while camelCasing module-id keys', () => {
+        const s = new SignalingSocket('wss://rs.example');
+        const onMessage = jest.fn();
+        s.on('message', onMessage);
+        s.connect();
+        const peer = '0f3e2a4b-1c2d-4e5f-8a9b-0c1d2e3f4a5b';
+        FakeWebSocket.instances[0].onmessage?.({data: JSON.stringify({module_data: {raise_hands: {}, chat: {last_seen_timestamps_private: {[peer]: 't'}}}})} as MessageEvent);
+        expect(onMessage).toHaveBeenCalledWith({moduleData: {raiseHands: {}, chat: {lastSeenTimestampsPrivate: {[peer]: 't'}}}});
+    });
+
     it('snake_cases keys in outgoing payloads', () => {
         const s = new SignalingSocket('wss://rs.example');
         s.connect();

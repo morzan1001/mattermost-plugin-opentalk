@@ -137,6 +137,34 @@ describe('EventListener', () => {
         expect(handler).not.toHaveBeenCalled();
     });
 
+    it('keys error-namespace frames by their error code and keeps the free-text message', () => {
+        const sock = new SignalingSocket('wss://rs');
+        sock.connect();
+        const el = new EventListener(sock);
+        const unknownNamespace = jest.fn();
+        const invalidJson = jest.fn();
+        el.on('error', 'unknownNamespace', unknownNamespace);
+        el.on('error', 'invalidJson', invalidJson);
+
+        emitRaw(FakeWebSocket.instances[0], {namespace: 'error', payload: {error: 'unknown_namespace', invalid_namespace: 'control'}});
+        emitRaw(FakeWebSocket.instances[0], {namespace: 'error', transaction_id: 3, payload: {error: 'invalid_json', message: 'Failed to deserialize message'}});
+
+        expect(unknownNamespace).toHaveBeenCalledWith({action: 'unknownNamespace', error: 'unknown_namespace', invalidNamespace: 'control'});
+        expect(invalidJson).toHaveBeenCalledWith(expect.objectContaining({action: 'invalidJson', message: 'Failed to deserialize message'}));
+    });
+
+    it('drops an error-namespace frame without an error code', () => {
+        const sock = new SignalingSocket('wss://rs');
+        sock.connect();
+        const el = new EventListener(sock);
+        const all = jest.fn();
+        el.onAny(all);
+
+        emitRaw(FakeWebSocket.instances[0], {namespace: 'error', payload: {message: 'pong'}});
+
+        expect(all).not.toHaveBeenCalled();
+    });
+
     it('camelCases multi-segment action values (snake_case_with_three_words)', () => {
         const sock = new SignalingSocket('wss://rs');
         sock.connect();

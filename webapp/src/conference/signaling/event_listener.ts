@@ -29,14 +29,19 @@ function normalize(raw: unknown): NormalizedFrame | null {
         return null;
     }
     const p = f.payload as Record<string, unknown>;
+
+    // Generic errors are tagged by `error` alone, and their `message` is free text.
+    if (f.namespace === 'error') {
+        return typeof p.error === 'string' ? {namespace: f.namespace, payload: {...p, action: snakeToCamel(p.error)}} : null;
+    }
     const rawAction = p.action ?? p.message;
     if (typeof rawAction !== 'string') {
         return null;
     }
     const actionValue = snakeToCamel(rawAction);
 
-    // Some incoming frames carry the action under `message` (livekit
-    // namespace) instead of `action`; rebuild a normalised payload either way.
+    // Events carry their discriminant in `message`, commands in `action`;
+    // both normalise to `action`.
     const normalizedPayload: {action: string; [k: string]: unknown} = {action: actionValue};
     for (const [key, value] of Object.entries(p)) {
         if (key === 'action' || key === 'message') {
