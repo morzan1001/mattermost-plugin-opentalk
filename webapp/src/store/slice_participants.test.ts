@@ -3,7 +3,6 @@ import {
     participantAdded,
     participantRemoved,
     participantsBulkSet,
-    speakingChanged,
     participantsReset,
     handRaised,
     handLowered,
@@ -61,15 +60,6 @@ describe('participantsReducer', () => {
         expect(state.byId[p1.id]).toEqual(p1);
         expect(state.byId[p2.id]).toEqual(p2);
         expect(state.byId[pOld.id]).toBeUndefined();
-    });
-
-    it('SPEAKING_CHANGED — only listed IDs have isSpeaking=true; others become false', () => {
-        const p1 = {id: 'a', displayName: 'Alice', isSpeaking: true};
-        const p2 = {id: 'b', displayName: 'Bob', isSpeaking: false};
-        let state = participantsReducer(undefined, participantsBulkSet({participants: [p1, p2]}));
-        state = participantsReducer(state, speakingChanged({speakers: [p2.id]}));
-        expect(state.byId[p1.id].isSpeaking).toBe(false);
-        expect(state.byId[p2.id].isSpeaking).toBe(true);
     });
 
     it('RESET — back to empty state', () => {

@@ -108,6 +108,11 @@ export function selectActiveSpeakers(state: AnyState): string[] {
     return state?.[stateKey]?.tracks?.activeSpeakers ?? [];
 }
 
+// Per tile, so a speaker change re-renders only the tiles whose state flips.
+export function selectIsSpeaking(state: AnyState, participantId: string): boolean {
+    return selectActiveSpeakers(state).includes(participantId);
+}
+
 export function selectScreenSharerId(state: AnyState): string | undefined {
     const perParticipant = selectTracksPerParticipant(state);
     return selectParticipantOrder(state).find((id) => Boolean(perParticipant[id]?.screenTrackId));

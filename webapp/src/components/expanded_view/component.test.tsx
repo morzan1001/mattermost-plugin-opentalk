@@ -1,4 +1,4 @@
-import {render, screen, fireEvent} from '@testing-library/react';
+import {act, render, screen, fireEvent} from '@testing-library/react';
 import {Provider} from 'react-redux';
 import {createStore} from 'redux';
 
@@ -380,6 +380,9 @@ describe('ExpandedView', () => {
     describe('fullscreen portal targets', () => {
         function setFullscreenElement(el: Element | null) {
             Object.defineProperty(document, 'fullscreenElement', {configurable: true, writable: true, value: el});
+            act(() => {
+                document.dispatchEvent(new Event('fullscreenchange'));
+            });
         }
 
         afterEach(() => setFullscreenElement(null));

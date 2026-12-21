@@ -5,7 +5,7 @@ import {participantIdFromIdentity, type LiveKitRoom} from './livekit/room';
 import {pickScreenSource} from './livekit/screen_picker';
 import * as trackRegistry from './livekit/track_registry';
 
-import {participantMediaChanged, speakingChanged} from '../store/slice_participants';
+import {participantMediaChanged} from '../store/slice_participants';
 import {setCamEnabled, setMicEnabled, setScreenShareEnabled} from '../store/slice_session';
 import {activeSpeakersChanged, trackSubscribed, trackUnsubscribed, type TrackKind} from '../store/slice_tracks';
 import {t} from '../util/i18n';
@@ -189,7 +189,6 @@ export function bindTrackEvents(lk: LiveKitRoom, store: AnyStore): void {
 
     lk.on('active_speakers_changed', (speakers: unknown) => {
         store.dispatch(activeSpeakersChanged({speakers: speakers as string[]}));
-        store.dispatch(speakingChanged({speakers: speakers as string[]}));
     });
 
     // eslint-disable-next-line @typescript-eslint/no-explicit-any

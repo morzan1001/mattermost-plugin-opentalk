@@ -2,10 +2,12 @@ import type React from 'react';
 import {useRef} from 'react';
 import {useSelector} from 'react-redux';
 
+import type {GlobalState} from '@mattermost/types/store';
+
 import * as trackRegistry from '../../conference/livekit/track_registry';
 import {useAttachTrack} from '../../hooks/use_attach_track';
 import type {ParticipantInfo} from '../../store/slice_participants';
-import {selectParticipantOrder, selectParticipantsById, selectTracksPerParticipant, selectLocalParticipantId} from '../../util/selectors';
+import {selectIsSpeaking, selectParticipantOrder, selectParticipantsById, selectTracksPerParticipant, selectLocalParticipantId} from '../../util/selectors';
 
 const MAX_VISIBLE = 4;
 
@@ -76,7 +78,7 @@ const VideoTile: React.FC<{trackId: string; participantId: string}> = ({trackId,
 };
 
 const Tile: React.FC<{participant: ParticipantInfo; videoTrackId?: string}> = ({participant, videoTrackId}) => {
-    const isSpeaking = participant.isSpeaking === true;
+    const isSpeaking = useSelector((state: GlobalState) => selectIsSpeaking(state, participant.id));
 
     // A muted camera keeps its subscribed track (LiveKit's default camera-off), which renders black.
     const hasRegistryTrack = videoTrackId != null && trackRegistry.get(videoTrackId) != null;

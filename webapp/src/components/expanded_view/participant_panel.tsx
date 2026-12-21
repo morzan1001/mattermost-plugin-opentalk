@@ -1,12 +1,14 @@
 import type React from 'react';
 import {useDispatch, useSelector} from 'react-redux';
 
+import type {GlobalState} from '@mattermost/types/store';
+
 import {initialsOf} from './participant_tile';
 
 import {setRaiseHandsAllowed} from '../../conference/controller';
 import {setPinnedParticipant} from '../../store/slice_session';
 import {useT} from '../../util/i18n';
-import {selectIsHost, selectLocalParticipantId, selectParticipantOrder, selectParticipantsById, selectPinnedParticipantId, selectRaiseHandsEnabled} from '../../util/selectors';
+import {selectIsHost, selectIsSpeaking, selectLocalParticipantId, selectParticipantOrder, selectParticipantsById, selectPinnedParticipantId, selectRaiseHandsEnabled} from '../../util/selectors';
 import {CrownIcon, HandIcon, MicOffIcon} from '../icons';
 import {ParticipantMenu} from '../participant_menu/component';
 
@@ -46,7 +48,7 @@ const ParticipantRow: React.FC<{participantId: string}> = ({participantId}) => {
     const isMuted = participant?.muted === true;
     const handRaised = participant?.handRaised === true;
     const isModerator = participant?.role === 'moderator' || participant?.isHost === true;
-    const isSpeaking = participant?.isSpeaking === true;
+    const isSpeaking = useSelector((state: GlobalState) => selectIsSpeaking(state, participantId));
     const label = isSelf ? `${displayName} (${t({de: 'Du', en: 'You'})})` : displayName;
     const isPinned = pinnedId === participantId;
     const togglePin = () => dispatch(setPinnedParticipant(isPinned ? null : participantId));

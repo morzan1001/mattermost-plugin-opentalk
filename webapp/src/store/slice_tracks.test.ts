@@ -38,6 +38,12 @@ describe('tracksReducer', () => {
         s = tracksReducer(s, trackUnsubscribed({participantId: 'p1', kind: 'audio', trackId: 'a1'}));
         expect(s.perParticipant).toEqual({});
     });
+    it('keeps the state when LiveKit repeats the same speaker list', () => {
+        const s = tracksReducer(undefined, activeSpeakersChanged({speakers: ['p1', 'p2']}));
+        expect(tracksReducer(s, activeSpeakersChanged({speakers: ['p1', 'p2']}))).toBe(s);
+        expect(tracksReducer(s, activeSpeakersChanged({speakers: ['p2', 'p1']})).activeSpeakers).toEqual(['p2', 'p1']);
+    });
+
     it('updates activeSpeakers', () => {
         const s = tracksReducer(undefined, activeSpeakersChanged({speakers: ['p1', 'p2']}));
         expect(s.activeSpeakers).toEqual(['p1', 'p2']);

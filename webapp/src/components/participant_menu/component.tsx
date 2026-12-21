@@ -14,6 +14,7 @@ import {
     revokeScreenShare,
 } from '../../conference/controller';
 import {useEscapeLayer} from '../../hooks/use_escape_layer';
+import {useOverlayRoot} from '../../hooks/use_overlay_root';
 import {useT} from '../../util/i18n';
 import {selectIsHost, selectIsRoomOwner, selectLocalParticipantId, selectParticipantsById} from '../../util/selectors';
 import {MoreVerticalIcon} from '../icons';
@@ -86,6 +87,9 @@ export const ParticipantMenu: React.FC<ParticipantMenuProps> = ({participantId})
     const localParticipantId = useSelector(selectLocalParticipantId);
     const byId = useSelector(selectParticipantsById);
     const [position, setPosition] = useState<MenuPosition | null>(null);
+
+    // In fullscreen the top layer hides the body; the hook follows the change even when the tile does not re-render.
+    const root = useOverlayRoot();
     const triggerRef = useRef<HTMLButtonElement | null>(null);
     const menuRef = useRef<HTMLDivElement | null>(null);
 
@@ -238,11 +242,7 @@ export const ParticipantMenu: React.FC<ParticipantMenuProps> = ({participantId})
                         </button>
                     )}
                 </div>,
-
-                // The fullscreen element is promoted to the top layer, so anything
-                // portaled to the body stays hidden behind its backdrop. Re-read on every
-                // tile render -- memoizing ParticipantTile would freeze it on the body.
-                document.fullscreenElement ?? document.body,
+                root,
             )}
         </>
     );

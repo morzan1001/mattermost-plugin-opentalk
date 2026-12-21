@@ -166,9 +166,10 @@ describe('ParticipantTile', () => {
         expect(screen.getByTestId('participant-tile-video-p4')).toBeInTheDocument();
     });
 
-    it('applies speaking indicator outline when isSpeaking === true', () => {
+    it('applies the speaking outline to an active speaker', () => {
         const store = makeStore({
-            participants: {byId: {p5: {id: 'p5', displayName: 'Eve Frank', isSpeaking: true}}},
+            participants: {byId: {p5: {id: 'p5', displayName: 'Eve Frank'}}},
+            tracks: {activeSpeakers: ['p5']},
         });
         render(
             <Provider store={store}>
@@ -183,9 +184,10 @@ describe('ParticipantTile', () => {
         expect(tile).toHaveAttribute('data-speaking', 'true');
     });
 
-    it('does not apply speaking indicator when isSpeaking is false', () => {
+    it('does not apply the speaking outline to anyone else', () => {
         const store = makeStore({
-            participants: {byId: {p6: {id: 'p6', displayName: 'Frank Grace', isSpeaking: false}}},
+            participants: {byId: {p6: {id: 'p6', displayName: 'Frank Grace'}}},
+            tracks: {activeSpeakers: ['someone-else']},
         });
         render(
             <Provider store={store}>

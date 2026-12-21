@@ -2,11 +2,13 @@ import type React from 'react';
 import {useRef, useState} from 'react';
 import {useDispatch, useSelector} from 'react-redux';
 
+import type {GlobalState} from '@mattermost/types/store';
+
 import * as trackRegistry from '../../conference/livekit/track_registry';
 import {useAttachTrack} from '../../hooks/use_attach_track';
 import {setPinnedParticipant} from '../../store/slice_session';
 import {useT} from '../../util/i18n';
-import {selectParticipantsById, selectPinnedParticipantId, selectTracksPerParticipant} from '../../util/selectors';
+import {selectIsSpeaking, selectParticipantsById, selectPinnedParticipantId, selectTracksPerParticipant} from '../../util/selectors';
 import {CrownIcon, HandIcon, MicOffIcon, PinIcon, PinOffIcon} from '../icons';
 import {ParticipantMenu} from '../participant_menu/component';
 
@@ -63,7 +65,7 @@ export const ParticipantTile: React.FC<ParticipantTileProps> = ({participantId, 
     const showVideo = trackId != null && hasRegistryTrack && !cameraOff;
 
     const displayName: string = participant?.displayName ?? '';
-    const isSpeaking = participant?.isSpeaking === true;
+    const isSpeaking = useSelector((state: GlobalState) => selectIsSpeaking(state, participantId));
     const isMuted = participant?.muted === true;
     const handRaised = participant?.handRaised === true;
     const isModerator = participant?.role === 'moderator' || participant?.isHost === true;

@@ -7,7 +7,6 @@ const ACTION_TYPES = {
     ADDED: 'opentalk/participants/added',
     REMOVED: PARTICIPANT_REMOVED,
     BULK_SET: 'opentalk/participants/bulk_set',
-    SPEAKING_CHANGED: 'opentalk/participants/speaking_changed',
     RESET: 'opentalk/participants/reset',
     HAND_RAISED: 'opentalk/participants/hand_raised',
     HAND_LOWERED: 'opentalk/participants/hand_lowered',
@@ -23,7 +22,6 @@ export interface ParticipantInfo {
     kind?: ParticipantKind;
     isRoomOwner?: boolean;
     isHost?: boolean;
-    isSpeaking?: boolean;
     handRaised?: boolean;
 
     // Derived from LiveKit track mute events; undefined until the first event.
@@ -46,9 +44,6 @@ export function participantRemoved(payload: {id: string}) {
 }
 export function participantsBulkSet(payload: {participants: ParticipantInfo[]}) {
     return {type: ACTION_TYPES.BULK_SET, payload};
-}
-export function speakingChanged(payload: {speakers: string[]}) {
-    return {type: ACTION_TYPES.SPEAKING_CHANGED, payload};
 }
 export function participantsReset() {
     return {type: ACTION_TYPES.RESET};
@@ -103,15 +98,6 @@ export function participantsReducer(state: ParticipantsState = initial, action: 
             order.push(p.id);
         }
         return {byId, order};
-    }
-    case ACTION_TYPES.SPEAKING_CHANGED: {
-        const {speakers} = action.payload as {speakers: string[]};
-        const speakerSet = new Set(speakers);
-        const byId: Record<string, ParticipantInfo> = {};
-        for (const id of state.order) {
-            byId[id] = {...state.byId[id], isSpeaking: speakerSet.has(id)};
-        }
-        return {...state, byId};
     }
     case ACTION_TYPES.RESET:
         return initial;

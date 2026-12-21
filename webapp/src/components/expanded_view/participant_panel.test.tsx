@@ -23,6 +23,7 @@ interface PanelOverrides {
     pinnedParticipantId?: string;
     isHost?: boolean;
     raiseHandsEnabled?: boolean;
+    activeSpeakers?: string[];
 }
 
 function renderPanel(overrides: PanelOverrides) {
@@ -35,6 +36,7 @@ function renderPanel(overrides: PanelOverrides) {
                 raiseHandsEnabled: overrides.raiseHandsEnabled ?? true,
             },
             participants: {byId: overrides.byId ?? {}, order: overrides.order ?? []},
+            tracks: {perParticipant: {}, activeSpeakers: overrides.activeSpeakers ?? []},
         },
         entities: {users: {currentUserId: 'u1', profiles: {u1: {locale: 'de'}}}},
     }));
@@ -115,5 +117,12 @@ describe('ParticipantPanel', () => {
     it('shows the raise-hands switch only to moderators', () => {
         renderPanel({isHost: false});
         expect(screen.queryByTestId('raise-hands-toggle')).not.toBeInTheDocument();
+    });
+
+    it('marks the active speakers', () => {
+        renderPanel({order: ['p1', 'p2'], byId: {p1: {id: 'p1', displayName: 'Anna'}, p2: {id: 'p2', displayName: 'Ben'}}, activeSpeakers: ['p2']});
+
+        expect(screen.queryByTestId('participant-row-speaking-p1')).toBeNull();
+        expect(screen.getByTestId('participant-row-speaking-p2')).toBeInTheDocument();
     });
 });

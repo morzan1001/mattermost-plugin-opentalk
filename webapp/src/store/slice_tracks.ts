@@ -85,8 +85,12 @@ export function tracksReducer(state: TracksState = initial, action: AnyAction): 
         }
         return {...state, perParticipant};
     }
-    case ACTION_TYPES.SPEAKERS:
-        return {...state, activeSpeakers: action.payload.speakers};
+    case ACTION_TYPES.SPEAKERS: {
+        // LiveKit repeats the same speaker list several times a second; an unchanged list must not re-render the tiles.
+        const speakers: string[] = action.payload.speakers;
+        const same = speakers.length === state.activeSpeakers.length && speakers.every((id, i) => id === state.activeSpeakers[i]);
+        return same ? state : {...state, activeSpeakers: speakers};
+    }
     case ACTION_TYPES.RESET:
         return initial;
     default:
