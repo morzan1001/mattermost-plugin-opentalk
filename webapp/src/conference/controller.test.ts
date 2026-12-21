@@ -1745,7 +1745,7 @@ describe('endActiveMeeting', () => {
         expect(dispatched).toContainEqual({type: 'opentalk/oauth/set_connected', connected: false});
         expect(dispatched.find((a) => a.type === 'opentalk/notice/set')?.payload).toEqual({
             kind: 'error',
-            message: 'Failed to end the meeting: The connection to your OpenTalk account has expired',
+            message: 'Failed to end the meeting: Your OpenTalk account is not connected, or its connection has expired',
             action: 'connect',
         });
     });

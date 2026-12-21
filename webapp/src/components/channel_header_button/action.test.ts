@@ -158,7 +158,7 @@ describe('startMeetingAction', () => {
         expect(store.dispatch).toHaveBeenCalledWith({type: 'opentalk/oauth/set_connected', connected: false});
         expect(noticeOf(store)).toEqual({
             kind: 'error',
-            message: 'Failed to create the meeting: The connection to your OpenTalk account has expired',
+            message: 'Failed to create the meeting: Your OpenTalk account is not connected, or its connection has expired',
             action: 'connect',
         });
         expect(mockOpen).not.toHaveBeenCalled();

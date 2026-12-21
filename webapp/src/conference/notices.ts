@@ -66,7 +66,9 @@ const REST_ERRORS: Record<string, Translatable> = {
     },
     internal_error: {de: 'Mattermost konnte die Anfrage nicht bearbeiten. Details stehen im Mattermost-Serverlog.', en: 'Mattermost could not process the request. The Mattermost server log has the details.'},
     meeting_active: {de: 'In diesem Kanal läuft bereits ein Meeting', en: 'A meeting is already running in this channel'},
-    reauth_required: {de: 'Die Verbindung zu deinem OpenTalk-Konto ist abgelaufen', en: 'The connection to your OpenTalk account has expired'},
+
+    // Also what a never-connected user gets while /api/v1/me has not answered yet.
+    reauth_required: {de: 'Dein OpenTalk-Konto ist nicht verbunden, oder die Verbindung ist abgelaufen', en: 'Your OpenTalk account is not connected, or its connection has expired'},
     opentalk_token_rejected: {
         de: 'OpenTalk lehnt die Anmeldung des Plugins ab. Ein Administrator muss die Keycloak-Einstellungen des Plugins prüfen (Audience-Mapper).',
         en: 'OpenTalk rejects the plugin\'s sign-in. An administrator needs to check the plugin\'s Keycloak settings (audience mapper).',
