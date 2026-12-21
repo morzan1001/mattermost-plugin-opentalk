@@ -15,7 +15,7 @@ import {
     startLocalScreenShare,
     stopLocalScreenShare,
 } from './local_media';
-import {commandErrorMessage, endedNotice, reportFailure, reportMediaFailure} from './notices';
+import {commandErrorMessage, endedNotice, reportFailure, reportJoinFailure, reportMediaFailure} from './notices';
 import {cancelRejoin, noteDrop, rejoinTarget, resetDrops, startRejoin, type RejoinTarget} from './rejoin';
 import {JoinCancelledError, SessionEndedError, type LivekitAccess} from './signaling/conference_room';
 import type {Participant} from './signaling/modules/core';
@@ -207,7 +207,7 @@ export async function startConferenceConnection(
         if (e instanceof SessionEndedError) {
             store.dispatch(noticeSet(endedNotice(e.reason)));
         } else {
-            reportFailure(store.dispatch, JOIN_FAILED, e);
+            reportJoinFailure(store.dispatch, JOIN_FAILED, e, {channelID, roomID});
         }
     }
 }
@@ -218,7 +218,7 @@ export async function switchConference(roomID: string, channelID: string, displa
     try {
         signalingURL = (await joinMeeting(roomID, channelID, getOrCreateDeviceSecret(selectCurrentUserId(store.getState())!))).websocket_url;
     } catch (e: unknown) {
-        reportFailure(store.dispatch, {de: 'Wechsel fehlgeschlagen, du bleibst im aktuellen Meeting', en: 'Could not switch, you stay in the current meeting'}, e);
+        reportJoinFailure(store.dispatch, {de: 'Wechsel fehlgeschlagen, du bleibst im aktuellen Meeting', en: 'Could not switch, you stay in the current meeting'}, e, {channelID, roomID});
         return;
     }
     await leaveActiveConference();

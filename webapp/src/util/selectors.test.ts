@@ -11,7 +11,7 @@ import {
     selectChannelDisplayName,
     selectCurrentUserId,
     selectCurrentUserLocale,
-    selectOAuthConnected,
+    selectOAuthConnection,
     selectMicBlockedByConsent,
     selectVideoBlockedByConsent,
     selectWaitingParticipants,
@@ -127,11 +127,11 @@ describe('selectChannelDisplayName', () => {
     });
 });
 
-describe('selectOAuthConnected', () => {
-    it('reads the OpenTalk connection flag', () => {
-        expect(selectOAuthConnected({[PLUGIN_STATE_KEY]: {oauth: {connected: true}}})).toBe(true);
-        expect(selectOAuthConnected({[PLUGIN_STATE_KEY]: {oauth: {connected: false}}})).toBe(false);
-        expect(selectOAuthConnected({})).toBe(false);
+describe('selectOAuthConnection', () => {
+    it('reads the connection and treats a missing slice as unknown', () => {
+        expect(selectOAuthConnection({[PLUGIN_STATE_KEY]: {oauth: {connection: 'connected'}}})).toBe('connected');
+        expect(selectOAuthConnection({[PLUGIN_STATE_KEY]: {oauth: {connection: 'disconnected'}}})).toBe('disconnected');
+        expect(selectOAuthConnection({})).toBe('unknown');
     });
 });
 

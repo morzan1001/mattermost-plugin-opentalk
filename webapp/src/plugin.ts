@@ -32,11 +32,11 @@ import manifest from './manifest';
 import reducer from './store/reducer';
 import {activeMeetingStarted, activeMeetingEnded} from './store/slice_active_meetings';
 import {incomingCallReceived, incomingCallCleared, incomingCallsReset} from './store/slice_incoming_calls';
-import {connectMethodSet, setConnected} from './store/slice_oauth';
+import {connectionSeeded, connectMethodSet, setConnected} from './store/slice_oauth';
 import type {PluginRegistry} from './types/mattermost-webapp';
 import {registerOpenTalkUserSettings, readRingtone, writeRingtone, applyRingtoneLocal} from './user_settings';
 import {setModuleLocale, t} from './util/i18n';
-import {selectCurrentUserId, selectCurrentUserLocale} from './util/selectors';
+import {selectCurrentUserId, selectCurrentUserLocale, selectOAuthChanges} from './util/selectors';
 
 declare global {
     interface Window {
@@ -60,7 +60,6 @@ interface ConnectedStateMessage {
     data: {
         mm_user_id: string;
         connected: boolean;
-        email?: string;
     };
 }
 
@@ -152,7 +151,7 @@ export default class Plugin {
         registry.registerWebSocketEventHandler(
             `custom_${pluginId}_user_connected_state`,
             (msg: ConnectedStateMessage) => {
-                store.dispatch(setConnected(msg.data.connected === true, msg.data.email));
+                store.dispatch(setConnected(msg.data.connected === true));
             },
         );
 
@@ -275,9 +274,10 @@ export default class Plugin {
         // custom WS events deliver deltas, not snapshots, so a network blip or
         // laptop-sleep would otherwise leave a stale connection state.
         const seedConnectionStatus = async () => {
+            const since = selectOAuthChanges(store.getState());
             try {
                 const me = await getConnectionStatus();
-                store.dispatch(setConnected(me.connected, me.email));
+                store.dispatch(connectionSeeded(me.connected, since));
                 if (me.connect_method) {
                     store.dispatch(connectMethodSet(me.connect_method));
                 }
@@ -286,8 +286,10 @@ export default class Plugin {
                 if (me.ringtone_enabled != null) {
                     applyRingtoneLocal(me.ringtone_enabled);
                 }
-            } catch {
-                // Non-fatal: the header button falls back to "please connect first".
+            } catch (err) {
+                // The connection stays as it was; starting a meeting surfaces the server's answer.
+                // eslint-disable-next-line no-console
+                console.warn('[opentalk] loading the OpenTalk connection state failed:', err);
             }
         };
         registry.registerReconnectHandler(() => {

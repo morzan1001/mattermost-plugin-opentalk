@@ -125,11 +125,10 @@ describe('Plugin', () => {
         const {plugin, registry, store, registerWebSocketEventHandler, dispatch} = setup();
         plugin.initialize(registry, store);
         const handler = registerWebSocketEventHandler.mock.calls[0][1];
-        handler({data: {mm_user_id: 'u1', connected: true, email: 'a@b'}});
+        handler({data: {mm_user_id: 'u1', connected: true}});
         expect(dispatch).toHaveBeenCalledWith({
             type: 'opentalk/oauth/set_connected',
             connected: true,
-            email: 'a@b',
         });
     });
 
@@ -400,7 +399,7 @@ describe('Plugin', () => {
         describe('connection seeding', () => {
             it('initialize returns without waiting for the snapshot, which is applied once it arrives', async () => {
                 const s = setup();
-                let resolveMe: (me: {connected: boolean; email: string}) => void = () => {};
+                let resolveMe: (me: {connected: boolean}) => void = () => {};
                 (getConnectionStatus as jest.Mock).mockReturnValue(new Promise((resolve) => {
                     resolveMe = resolve;
                 }));
@@ -409,12 +408,38 @@ describe('Plugin', () => {
 
                 expect(s.registerReducer).toHaveBeenCalledTimes(1);
                 expect(s.registry.registerChannelHeaderButtonAction).toHaveBeenCalledTimes(1);
-                expect(s.dispatch).not.toHaveBeenCalledWith(expect.objectContaining({type: 'opentalk/oauth/set_connected'}));
+                expect(s.dispatch).not.toHaveBeenCalledWith(expect.objectContaining({type: 'opentalk/oauth/connection_seeded'}));
 
-                resolveMe({connected: true, email: 'a@b'});
+                resolveMe({connected: true});
                 await flushPromises();
 
-                expect(s.dispatch).toHaveBeenCalledWith({type: 'opentalk/oauth/set_connected', connected: true, email: 'a@b'});
+                expect(s.dispatch).toHaveBeenCalledWith({type: 'opentalk/oauth/connection_seeded', connected: true, since: 0});
+            });
+
+            it('tags the snapshot with the change count at request time, so a newer pushed change wins', async () => {
+                const s = setup();
+                (s.store.getState as jest.Mock).mockReturnValue(stateWith({[PLUGIN_STATE_KEY]: {session: {status: 'idle'}, oauth: {connection: 'connected', changes: 3}}}));
+                (getConnectionStatus as jest.Mock).mockResolvedValue({connected: false});
+
+                s.plugin.initialize(s.registry, s.store);
+                await flushPromises();
+
+                expect(s.dispatch).toHaveBeenCalledWith({type: 'opentalk/oauth/connection_seeded', connected: false, since: 3});
+            });
+
+            it('leaves the connection as it is when the lookup fails', async () => {
+                const s = setup();
+                const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+                (getConnectionStatus as jest.Mock).mockRejectedValue(new Error('HTTP 503'));
+                try {
+                    s.plugin.initialize(s.registry, s.store);
+                    await flushPromises();
+                } finally {
+                    warn.mockRestore();
+                }
+
+                expect(s.dispatch).not.toHaveBeenCalledWith(expect.objectContaining({type: 'opentalk/oauth/connection_seeded'}));
+                expect(s.dispatch).not.toHaveBeenCalledWith(expect.objectContaining({type: 'opentalk/oauth/set_connected'}));
             });
 
             it('records how the admin lets users connect their OpenTalk account', async () => {

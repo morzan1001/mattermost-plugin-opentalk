@@ -27,19 +27,18 @@ export type ConnectMethod = 'browser' | 'device' | 'both';
 
 export interface MeResponse {
     connected: boolean;
-    email?: string;
-    sub?: string;
     ringtone_enabled?: boolean | null;
     connect_method?: ConnectMethod;
 }
 
+// Only a 200 says whether the user is connected; a 5xx (e.g. the plugin is not configured) says nothing about it.
 export async function getConnectionStatus(): Promise<MeResponse> {
     const r = await fetch(pluginURL('/api/v1/me'), {
         method: 'GET',
         credentials: 'include',
     });
     if (!r.ok) {
-        return {connected: false};
+        throw await restError(r);
     }
     return r.json();
 }

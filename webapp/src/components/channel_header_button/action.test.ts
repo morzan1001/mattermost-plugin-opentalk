@@ -24,10 +24,14 @@ beforeEach(() => {
     window.localStorage.clear();
 });
 
-function makeStore(connected: boolean, connectMethod = 'browser') {
+function makeStore(connected: boolean | 'unknown', connectMethod = 'browser') {
+    let connection = 'unknown';
+    if (connected !== 'unknown') {
+        connection = connected ? 'connected' : 'disconnected';
+    }
     const store = {
         getState: () => ({
-            'plugins-com.github.morzan1001.mattermost-plugin-opentalk': {oauth: {connected, connectMethod}},
+            'plugins-com.github.morzan1001.mattermost-plugin-opentalk': {oauth: {connection, connectMethod}},
             entities: {users: {currentUserId: 'user-1', profiles: {'user-1': {username: 'alice'}}}},
         }),
         dispatch: jest.fn(),
@@ -58,6 +62,17 @@ describe('startMeetingAction', () => {
         expect(mockOpen.mock.calls[0][0]).toContain('/oauth/start');
         expect(store.dispatch).toHaveBeenCalled();
         expect(mockFetch).not.toHaveBeenCalled();
+    });
+
+    it('asks the server instead of opening the connect flow while the connection is still unknown', async () => {
+        mockFetch.mockResolvedValue({
+            ok: true,
+            json: async () => ({room_id: 'r', post_id: 'p', websocket_url: 'wss://x'}),
+        });
+        const store = makeStore('unknown');
+        await startMeetingAction(store)({id: 'ch-1'});
+        expect(mockOpen).not.toHaveBeenCalled();
+        expect(mockFetch).toHaveBeenCalled();
     });
 
     it('POSTs to /api/v1/meetings when connected', async () => {
@@ -140,7 +155,7 @@ describe('startMeetingAction', () => {
         mockFetch.mockResolvedValue({ok: false, status: 401, json: async () => ({error: 'reauth_required'})});
         const store = makeStore(true);
         await startMeetingAction(store)({id: 'ch-1'});
-        expect(store.dispatch).toHaveBeenCalledWith({type: 'opentalk/oauth/set_connected', connected: false, email: undefined});
+        expect(store.dispatch).toHaveBeenCalledWith({type: 'opentalk/oauth/set_connected', connected: false});
         expect(noticeOf(store)).toEqual({
             kind: 'error',
             message: 'Failed to create the meeting: The connection to your OpenTalk account has expired',

@@ -9,7 +9,7 @@ import {reportFailure} from '../../conference/notices';
 import {noticeSet} from '../../store/slice_notice';
 import {selectCurrentDisplayName} from '../../util/display_name';
 import {t} from '../../util/i18n';
-import {selectConnectMethod, selectCurrentUserId, selectOAuthConnected} from '../../util/selectors';
+import {selectConnectMethod, selectCurrentUserId, selectOAuthConnection} from '../../util/selectors';
 
 export function startMeetingAction(store: Store<GlobalState, Action>) {
     let creating = false;
@@ -24,8 +24,9 @@ export function startMeetingAction(store: Store<GlobalState, Action>) {
             return;
         }
 
+        // While the connection is unknown the server decides; it answers reauth_required when there is none.
         const state = store.getState();
-        if (!selectOAuthConnected(state)) {
+        if (selectOAuthConnection(state) === 'disconnected') {
             startConnectFlow(store.dispatch, selectConnectMethod(state));
             return;
         }

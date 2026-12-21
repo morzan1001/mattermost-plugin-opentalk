@@ -201,9 +201,10 @@ import {JoinCancelledError, SessionEndedError, type ConnectedEvent} from './sign
 
 import {endMeeting, getOrCreateDeviceSecret, heartbeat, joinMeeting, RestError} from '../client/rest';
 import pluginReducer from '../store/reducer';
+import {activeMeetingStarted} from '../store/slice_active_meetings';
 import {incomingCallReceived, INCOMING_CALL_FRESHNESS_MS} from '../store/slice_incoming_calls';
 import {sessionReducer, setAudioBlocked, setCamEnabled, setExpanded, setPinnedParticipant} from '../store/slice_session';
-import {selectIncomingCallsByChannelID, selectSession} from '../util/selectors';
+import {selectActiveMeetingsByChannelID, selectIncomingCallsByChannelID, selectSession} from '../util/selectors';
 
 const helpers = require('./controller.test.helpers');
 
@@ -813,7 +814,7 @@ describe('auto rejoin', () => {
         c().trigger('closed', {recoverable: true});
         await flush();
 
-        expect(dispatched).toContainEqual({type: 'opentalk/oauth/set_connected', connected: false, email: undefined});
+        expect(dispatched).toContainEqual({type: 'opentalk/oauth/set_connected', connected: false});
         expect(notices()[0]?.payload?.action).toBe('connect');
     });
 
@@ -1424,7 +1425,7 @@ describe('stale session events after teardown', () => {
         const store = makeTestStore();
         await startConferenceConnection('room-1', 'ch-1', 'Alice', store);
 
-        expect(dispatched).toContainEqual({type: 'opentalk/oauth/set_connected', connected: false, email: undefined});
+        expect(dispatched).toContainEqual({type: 'opentalk/oauth/set_connected', connected: false});
         expect(dispatched.find((a) => a.type === 'opentalk/notice/set')?.payload?.action).toBe('connect');
     });
 });
@@ -1631,7 +1632,7 @@ describe('endActiveMeeting', () => {
 
         await endActiveMeeting();
 
-        expect(dispatched).toContainEqual({type: 'opentalk/oauth/set_connected', connected: false, email: undefined});
+        expect(dispatched).toContainEqual({type: 'opentalk/oauth/set_connected', connected: false});
         expect(dispatched.find((a) => a.type === 'opentalk/notice/set')?.payload).toEqual({
             kind: 'error',
             message: 'Failed to end the meeting: The connection to your OpenTalk account has expired',
@@ -2488,5 +2489,39 @@ describe('resumeRemoteAudio', () => {
 
         expect(lkRoom().startAudio).toHaveBeenCalledTimes(1);
         expect(selectSession(store.getState()).audioBlocked).toBe(false);
+    });
+});
+
+describe('a meeting the server no longer runs', () => {
+    const toast = (channelID: string) => activeMeetingStarted({channelID, roomID: `room-${channelID}`, hostUserID: 'host', hostName: 'Bob', receivedAt: Date.now()});
+
+    it('drops its toast when joining it finds nothing', async () => {
+        helpers.reg.clientConnectFactory = () => Promise.reject(new RestError(404, 'not_found'));
+        const store = makePluginStore();
+        store.dispatch(toast('ch-1'));
+
+        await startConferenceConnection('room-ch-1', 'ch-1', 'Alice', store);
+
+        expect(selectActiveMeetingsByChannelID(store.getState())).toEqual({});
+    });
+
+    it('keeps the toast when the join failed for another reason', async () => {
+        helpers.reg.clientConnectFactory = () => Promise.reject(new RestError(502, 'opentalk_unavailable'));
+        const store = makePluginStore();
+        store.dispatch(toast('ch-1'));
+
+        await startConferenceConnection('room-ch-1', 'ch-1', 'Alice', store);
+
+        expect(Object.keys(selectActiveMeetingsByChannelID(store.getState()))).toEqual(['ch-1']);
+    });
+
+    it('drops its toast when a switch to it finds nothing', async () => {
+        jest.mocked(joinMeeting).mockRejectedValueOnce(new RestError(404, 'not_found'));
+        const store = makePluginStore();
+        store.dispatch(toast('ch-2'));
+
+        await switchConference('room-ch-2', 'ch-2', 'Alice', store);
+
+        expect(selectActiveMeetingsByChannelID(store.getState())).toEqual({});
     });
 });

@@ -150,8 +150,12 @@ export function selectIncomingCallsByChannelID(state: AnyState): Record<string, 
 
 // OAuth slice
 
-export function selectOAuthConnected(state: AnyState): boolean {
-    return state?.[stateKey]?.oauth?.connected === true;
+export function selectOAuthConnection(state: AnyState): import('../store/slice_oauth').OAuthConnection {
+    return state?.[stateKey]?.oauth?.connection ?? 'unknown';
+}
+
+export function selectOAuthChanges(state: AnyState): number {
+    return state?.[stateKey]?.oauth?.changes ?? 0;
 }
 
 export function selectConnectMethod(state: AnyState): import('../client/rest').ConnectMethod {

@@ -3,6 +3,8 @@ import type {Dispatch} from 'redux';
 import type {EndReason} from './signaling/conference_room';
 
 import {RestError} from '../client/rest';
+import {activeMeetingEnded} from '../store/slice_active_meetings';
+import {incomingCallCleared} from '../store/slice_incoming_calls';
 import {noticeSet, type NoticeKind} from '../store/slice_notice';
 import {setConnected} from '../store/slice_oauth';
 import {t, type Translatable} from '../util/i18n';
@@ -91,6 +93,15 @@ export function reportFailure(dispatch: Dispatch, prefix: Translatable, err: unk
         console.warn(`[opentalk] ${prefix.en}:`, err);
     }
     dispatch(noticeSet({kind: 'error', message: `${t(prefix)}: ${failureReason(err)}`, action: reauth ? 'connect' : undefined}));
+}
+
+// Toasts and rings arrive as deltas; one for a meeting the server no longer runs must not offer it again.
+export function reportJoinFailure(dispatch: Dispatch, prefix: Translatable, err: unknown, meeting: {channelID: string; roomID: string}): void {
+    if (err instanceof RestError && err.code === 'not_found') {
+        dispatch(activeMeetingEnded(meeting));
+        dispatch(incomingCallCleared(meeting));
+    }
+    reportFailure(dispatch, prefix, err);
 }
 
 type MediaFailure = 'denied' | 'missing' | 'busy' | 'failed';

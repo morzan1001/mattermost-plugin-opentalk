@@ -1,4 +1,4 @@
-import {apiURL, createMeeting, dismissIncomingCall, endMeeting, getOrCreateDeviceSecret, heartbeat, joinMeeting, MeetingActiveError, pluginURL, RestError, setRingtonePref} from './rest';
+import {apiURL, createMeeting, dismissIncomingCall, endMeeting, getConnectionStatus, getOrCreateDeviceSecret, heartbeat, joinMeeting, MeetingActiveError, pluginURL, RestError, setRingtonePref} from './rest';
 
 describe('URLs under a Mattermost subpath', () => {
     afterEach(() => {
@@ -25,6 +25,18 @@ describe('URLs under a Mattermost subpath', () => {
         await heartbeat('ch-1');
 
         expect(mockFetch.mock.calls[0][0]).toBe('/chat/plugins/com.github.morzan1001.mattermost-plugin-opentalk/api/v1/meetings/heartbeat');
+    });
+});
+
+describe('getConnectionStatus', () => {
+    it('returns the snapshot of a 200', async () => {
+        global.fetch = jest.fn().mockResolvedValue({ok: true, json: async () => ({connected: false, connect_method: 'device'})});
+        await expect(getConnectionStatus()).resolves.toEqual({connected: false, connect_method: 'device'});
+    });
+
+    it('fails instead of reporting a disconnect when the plugin cannot answer', async () => {
+        global.fetch = jest.fn().mockResolvedValue({ok: false, status: 503, json: async () => Promise.reject(new SyntaxError('plain text'))});
+        await expect(getConnectionStatus()).rejects.toEqual(new RestError(503));
     });
 });
 

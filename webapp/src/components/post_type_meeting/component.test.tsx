@@ -35,7 +35,7 @@ function makeStore() {
             },
         },
         'plugins-com.github.morzan1001.mattermost-plugin-opentalk': {
-            oauth: {connected: true},
+            oauth: {connection: 'connected'},
             session: {status: 'idle', participantCount: 0},
         },
     }));
