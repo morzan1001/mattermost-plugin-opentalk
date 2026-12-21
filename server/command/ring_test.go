@@ -140,31 +140,44 @@ func TestRing_Off_DE_ReturnsGerman(t *testing.T) {
 	assert.Contains(t, resp.Text, "ausgeschaltet")
 }
 
-func TestRing_Status_NoBroadcast(t *testing.T) {
-	api := &plugintest.API{}
-	h := newHandler(api)
+func TestRing_StatusReportsTheStoredSetting(t *testing.T) {
+	cases := []struct {
+		name    string
+		command string
+		stored  []byte
+		text    string
+	}{
+		{"never set", "/opentalk ring status", nil, "ringtone for incoming calls is on"},
+		{"on", "/opentalk ring status", []byte("true"), "ringtone for incoming calls is on"},
+		{"off", "/opentalk ring status", []byte("false"), "ringtone for incoming calls is off"},
+		{"no subcommand", "/opentalk ring", []byte("false"), "ringtone for incoming calls is off"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			api := &plugintest.API{}
+			api.On("KVGet", "ring_u1").Return(tc.stored, (*model.AppError)(nil))
+			h := newHandler(api)
+			broadcasted := false
+			h.Broadcaster = func(string, map[string]any, *model.WebsocketBroadcast) { broadcasted = true }
 
-	broadcasted := false
-	h.Broadcaster = func(string, map[string]any, *model.WebsocketBroadcast) { broadcasted = true }
-	h.LocaleOf = func(string) string { return "en" }
+			resp, _ := h.Execute(mkArgs("u1", tc.command))
+
+			assert.False(t, broadcasted, "status should not broadcast")
+			assert.Contains(t, resp.Text, tc.text)
+		})
+	}
+}
+
+func TestRing_StatusLoadFailureIsNotEchoed(t *testing.T) {
+	api := &plugintest.API{}
+	api.On("KVGet", "ring_u1").Return([]byte(nil), &model.AppError{Message: "pq: connection to db-7.corp refused"})
+	api.On("LogWarn", "[opentalk] loading the ringtone setting failed", "user", "u1", "err", mock.Anything).Return()
+	h := newHandler(api)
 
 	resp, _ := h.Execute(mkArgs("u1", "/opentalk ring status"))
 
-	assert.False(t, broadcasted, "status should not broadcast")
-	assert.Contains(t, resp.Text, "Ringtone status")
-}
-
-func TestRing_NoSubcommand_NoBroadcast(t *testing.T) {
-	api := &plugintest.API{}
-	h := newHandler(api)
-
-	broadcasted := false
-	h.Broadcaster = func(string, map[string]any, *model.WebsocketBroadcast) { broadcasted = true }
-
-	resp, _ := h.Execute(mkArgs("u1", "/opentalk ring"))
-
-	assert.False(t, broadcasted)
-	assert.Contains(t, resp.Text, "ring")
+	assert.Contains(t, resp.Text, "try again")
+	assert.NotContains(t, resp.Text, "db-7.corp")
 }
 
 func TestRing_UnknownSubcommand_ReturnsUsageLine(t *testing.T) {

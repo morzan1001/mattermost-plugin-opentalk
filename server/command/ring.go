@@ -64,9 +64,21 @@ func (h *Handler) ring(args *model.CommandArgs) (*model.CommandResponse, *model.
 		})), nil
 
 	case "status", "":
+		enabled, err := h.Store.LoadRingtone(args.UserId)
+		if err != nil {
+			h.API.LogWarn("[opentalk] loading the ringtone setting failed", "user", args.UserId, "err", err.Error())
+			return ephemeral(i18n.T(locale, tryAgainLater)), nil
+		}
+		// Never set means the webapp's default, which rings.
+		if enabled != nil && !*enabled {
+			return ephemeral(i18n.T(locale, i18n.Translatable{
+				DE: "Der Klingelton für eingehende Anrufe ist aus. `/opentalk ring on` schaltet ihn ein.",
+				EN: "The ringtone for incoming calls is off. Use `/opentalk ring on` to turn it on.",
+			})), nil
+		}
 		return ephemeral(i18n.T(locale, i18n.Translatable{
-			DE: "Klingelton-Status: prüfe in den Mattermost-Einstellungen unter \"OpenTalk\", oder rufe `/opentalk ring on|off` auf, um umzuschalten.",
-			EN: "Ringtone status: check Mattermost settings under \"OpenTalk\", or use `/opentalk ring on|off` to toggle.",
+			DE: "Der Klingelton für eingehende Anrufe ist an. `/opentalk ring off` schaltet ihn aus.",
+			EN: "The ringtone for incoming calls is on. Use `/opentalk ring off` to turn it off.",
 		})), nil
 
 	default:
