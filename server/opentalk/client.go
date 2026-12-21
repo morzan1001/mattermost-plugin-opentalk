@@ -118,8 +118,7 @@ func (e *APIError) Kind() ErrorKind {
 
 // KindOf returns the ErrorKind of an APIError anywhere in err's chain, KindOther otherwise.
 func KindOf(err error) ErrorKind {
-	var apiErr *APIError
-	if errors.As(err, &apiErr) {
+	if apiErr, ok := errors.AsType[*APIError](err); ok {
 		return apiErr.Kind()
 	}
 	return KindOther

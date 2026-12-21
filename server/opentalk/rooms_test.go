@@ -61,8 +61,10 @@ func TestStartRoom_ErrorClasses(t *testing.T) {
 	}{
 		{"anonymous, guests not allowed or room gone", http.StatusUnauthorized, "", KindAuthRequired},
 		{"bearer, neither owner nor allowed guest", http.StatusForbidden, "", KindForbidden},
-		{"password room", http.StatusUnauthorized,
-			`{"code":"wrong_room_password","message":"The provided password does not match the room password"}`, KindWrongPassword},
+		{
+			"password room", http.StatusUnauthorized,
+			`{"code":"wrong_room_password","message":"The provided password does not match the room password"}`, KindWrongPassword,
+		},
 		{"banned", http.StatusForbidden, `{"code":"banned","message":"User is banned from this room"}`, KindBanned},
 		{"live guest access off", http.StatusNotFound, `{"code":"not_found","message":"A requested resource could not be found"}`, KindNotFound},
 	} {
