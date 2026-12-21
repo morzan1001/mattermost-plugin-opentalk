@@ -1,0 +1,45 @@
+{
+  "id": "fec5750d-fc5d-4ba9-bc4c-9a6b10828c41",
+  "created_by": {
+    "id": "ac382329-2bea-459a-af36-d9196b758281",
+    "email": "alice@example.test",
+    "title": "",
+    "firstname": "Alice",
+    "lastname": "Tester",
+    "display_name": "Alice Tester",
+    "avatar_url": "https://seccdn.libravatar.org/avatar/2960a687c8031d3d105b67802b5e130e"
+  },
+  "created_at": "2026-12-21T14:23:41.641806Z",
+  "updated_by": {
+    "id": "ac382329-2bea-459a-af36-d9196b758281",
+    "email": "alice@example.test",
+    "title": "",
+    "firstname": "Alice",
+    "lastname": "Tester",
+    "display_name": "Alice Tester",
+    "avatar_url": "https://seccdn.libravatar.org/avatar/2960a687c8031d3d105b67802b5e130e"
+  },
+  "updated_at": "2026-12-21T14:23:41.641806Z",
+  "title": "e2e probe 2026-12-21T14:23:41.534Z",
+  "description": "",
+  "room": {
+    "id": "88b75900-ae55-4f1b-aff6-1a0334ea274a",
+    "waiting_room": false,
+    "guest_access": "direct_access",
+    "e2e_encryption": false,
+    "call_in": {
+      "tel": "493012345678",
+      "id": "6657086587",
+      "password": "3219603563"
+    }
+  },
+  "invitees_truncated": false,
+  "invitees": [],
+  "is_adhoc": true,
+  "invite_status": "accepted",
+  "is_favorite": false,
+  "can_edit": true,
+  "show_meeting_details": true,
+  "type": "single",
+  "is_time_independent": true
+}

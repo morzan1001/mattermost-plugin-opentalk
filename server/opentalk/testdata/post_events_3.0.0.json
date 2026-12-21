@@ -1,0 +1,46 @@
+{
+  "id": "3d1dfb7e-1f8e-4ed6-bcaa-0675831826f6",
+  "created_by": {
+    "id": "0794a4c7-921f-4048-a0c6-f43f52faabe8",
+    "email": "alice@example.test",
+    "title": "",
+    "firstname": "Alice",
+    "lastname": "Tester",
+    "display_name": "Alice Tester",
+    "department": ""
+  },
+  "created_at": "2026-12-21T14:16:34.949492Z",
+  "updated_by": {
+    "id": "0794a4c7-921f-4048-a0c6-f43f52faabe8",
+    "email": "alice@example.test",
+    "title": "",
+    "firstname": "Alice",
+    "lastname": "Tester",
+    "display_name": "Alice Tester",
+    "department": ""
+  },
+  "updated_at": "2026-12-21T14:16:34.949492Z",
+  "title": "e2e probe 2026-12-21T14:16:34.878Z",
+  "description": "",
+  "room": {
+    "id": "37fff1d5-1d0a-4167-bcf6-57173f417234",
+    "waiting_room": false,
+    "guest_access": "direct_access",
+    "e2e_encryption": false,
+    "join_muted_and_camera_off": false,
+    "call_in": {
+      "tel": "493012345678",
+      "id": "4854098870",
+      "password": "5434744812"
+    }
+  },
+  "invitees_truncated": false,
+  "invitees": [],
+  "is_adhoc": true,
+  "invite_status": "accepted",
+  "is_favorite": false,
+  "can_edit": true,
+  "show_meeting_details": true,
+  "type": "single",
+  "is_time_independent": true
+}

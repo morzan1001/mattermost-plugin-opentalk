@@ -1,0 +1,25 @@
+{
+  "id": "0794a4c7-921f-4048-a0c6-f43f52faabe8",
+  "email": "alice@example.test",
+  "title": "",
+  "firstname": "Alice",
+  "lastname": "Tester",
+  "display_name": "Alice Tester",
+  "department": {
+    "name": "",
+    "managed": false
+  },
+  "phone_numbers": [
+    {
+      "number": "+4930111111",
+      "managed": true
+    }
+  ],
+  "dashboard_theme": null,
+  "conference_theme": null,
+  "language": "en-US",
+  "tariff_status": "default",
+  "used_storage": 0,
+  "custom_avatars_enabled": false,
+  "custom_avatar_max_size": 5000000
+}
