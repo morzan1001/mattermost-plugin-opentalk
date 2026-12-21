@@ -88,8 +88,12 @@ export type ModerationOutgoing =
 
 // ---------- Incoming ----------
 
+// 3.0 debriefs via sent_to_lobby instead, so it never sends `debriefed`.
+export type KickReason = 'kicked' | 'debriefed' | 'guest_access_disabled';
+
 export interface ModerationKicked {
     action: 'kicked';
+    reason: KickReason;
 }
 
 export interface ModerationBanned {

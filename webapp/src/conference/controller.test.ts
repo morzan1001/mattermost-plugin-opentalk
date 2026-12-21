@@ -175,7 +175,7 @@ import {
 import {isElectron, getDesktopSources, captureDesktopStream} from './livekit/desktop_capturer';
 import {pickScreenSource} from './livekit/screen_picker';
 import * as trackRegistryMock from './livekit/track_registry';
-import {JoinCancelledError} from './signaling/conference_room';
+import {JoinCancelledError, SessionEndedError, type ConnectedEvent} from './signaling/conference_room';
 
 import {endMeeting} from '../client/rest';
 import {sessionReducer, setCamEnabled} from '../store/slice_session';
@@ -192,6 +192,17 @@ function c(): any {
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 function lkRoom(): any {
     return helpers.reg.lk;
+}
+
+// The client's 'connected' payload for a plain join as a non-owner.
+function joinedEvent(overrides: Partial<ConnectedEvent> = {}): ConnectedEvent {
+    return {
+        self: {id: 'self', displayName: 'Alice'},
+        peers: [],
+        isRoomOwner: false,
+        capabilities: {consent: false},
+        ...overrides,
+    };
 }
 
 // ── store helper ──────────────────────────────────────────────────────────
@@ -341,11 +352,11 @@ describe('"connected" client event', () => {
         startConferenceConnection('room-1', 'ch-1', 'Alice', store);
         await Promise.resolve();
 
-        c().trigger('connected', {
-            participants: [{id: 'p-self', displayName: 'Alice'}, {id: 'p-other', displayName: 'Bob'}],
-            isHost: true,
-            livekit: undefined,
-        });
+        c().trigger('connected', joinedEvent({
+            self: {id: 'p-self', displayName: 'Alice'},
+            peers: [{id: 'p-other', displayName: 'Bob'}],
+            isRoomOwner: true,
+        }));
 
         const connectedAction = dispatched.find((a) => a.type === 'opentalk/session/connected');
         expect(connectedAction?.payload).toMatchObject({
@@ -377,11 +388,10 @@ describe('"connected" client event', () => {
         startConferenceConnection('room-1', 'ch-1', 'Alice', store);
         await Promise.resolve();
 
-        c().trigger('connected', {
-            participants: [{id: 'p-self', displayName: 'Alice'}],
-            isHost: false,
+        c().trigger('connected', joinedEvent({
+            self: {id: 'p-self', displayName: 'Alice'},
             livekit: {url: 'wss://lk.example', token: 'tok-123'},
-        });
+        }));
         await Promise.resolve();
 
         expect(lkRoom().connect).toHaveBeenCalledWith('wss://lk.example', 'tok-123');
@@ -392,10 +402,7 @@ describe('"connected" client event', () => {
         startConferenceConnection('room-1', 'ch-1', 'Alice', store);
         await Promise.resolve();
 
-        c().trigger('connected', {
-            participants: [{id: 'p-self', displayName: 'Alice', role: 'moderator'}],
-            isHost: false,
-        });
+        c().trigger('connected', joinedEvent({self: {id: 'p-self', displayName: 'Alice', role: 'moderator'}}));
 
         const session = (store.getState() as Record<string, Record<string, Record<string, unknown>>>)[PLUGIN_KEY].session;
         expect(session.isHost).toBe(true);
@@ -410,16 +417,13 @@ describe('"closed" client event', () => {
         startConferenceConnection('room-1', 'ch-1', 'Alice', store);
         await Promise.resolve();
 
-        c().trigger('connected', {
-            participants: [{id: 'p-self', displayName: 'Alice'}],
-            isHost: false,
-        });
+        c().trigger('connected', joinedEvent({self: {id: 'p-self', displayName: 'Alice'}}));
 
         dispatched = [];
         mockFetch.mockReset();
         mockFetch.mockResolvedValue({ok: true});
 
-        c().trigger('closed', {code: 1000});
+        c().trigger('closed', {recoverable: false, reason: 'room_deleted'});
 
         const types = dispatched.map((a) => a.type);
         expect(types).toContain('opentalk/session/disconnected');
@@ -445,7 +449,7 @@ describe('"error" client event', () => {
         startConferenceConnection('room-1', 'ch-1', 'Alice', store);
         await Promise.resolve();
 
-        c().trigger('connected', {participants: [{id: 'self', displayName: 'Alice'}], isHost: false});
+        c().trigger('connected', joinedEvent());
         await Promise.resolve();
         dispatched = [];
         mockFetch.mockReset();
@@ -459,7 +463,7 @@ describe('"error" client event', () => {
         expect(dispatched.find((a) => a.type === 'opentalk/session/connect_error')).toBeUndefined();
         expect(dispatched.find((a) => a.type === 'opentalk/notice/set')).toBeUndefined();
 
-        c().trigger('closed', {code: 1006, recoverable: true});
+        c().trigger('closed', {recoverable: true});
         await flush();
 
         // The recoverable close hands over to the auto-rejoin loop.
@@ -477,11 +481,11 @@ describe('"error" client event', () => {
         startConferenceConnection('room-1', 'ch-1', 'Alice', store);
         await Promise.resolve();
 
-        c().trigger('error', new Error('could not reach the signaling server'));
+        c().trigger('error', new Error('could not connect to the signaling server'));
         await flush();
 
         const errAction = dispatched.find((a) => a.type === 'opentalk/session/connect_error');
-        expect(errAction?.payload?.error).toBe('could not reach the signaling server');
+        expect(errAction?.payload?.error).toBe('could not connect to the signaling server');
         expect(dispatched.filter((a) => a.type === 'opentalk/notice/set')).toHaveLength(1);
 
         // The eventual close of the aborted socket must not add a second toast.
@@ -503,11 +507,9 @@ describe('classified drop notices', () => {
         const store = makeTestStore();
         startConferenceConnection('room-1', 'ch-1', 'Alice', store);
         await Promise.resolve();
-        c().trigger('connected', {
-            participants: [{id: 'self', displayName: 'Alice'}],
-            isHost: false,
+        c().trigger('connected', joinedEvent({
             ...(withLiveKit && {livekit: {url: 'wss://lk.example', token: 'tok'}}),
-        });
+        }));
         await Promise.resolve();
     }
 
@@ -515,15 +517,34 @@ describe('classified drop notices', () => {
         return dispatched.filter((a) => a.type === 'opentalk/notice/set');
     }
 
-    it('shows a neutral notice on a terminal remote close', async () => {
+    it.each([
+        ['kicked', 'error', 'A moderator removed you from the meeting'],
+        ['banned', 'error', 'A moderator banned you from the meeting'],
+        ['guest_access_disabled', 'error', 'Guest access to the meeting was turned off'],
+        ['debriefed', 'info', 'A moderator ended the meeting'],
+        ['room_deleted', 'info', 'The meeting has ended'],
+        ['idle_timeout_reached', 'info', 'The meeting has ended'],
+        ['time_limit_reached', 'info', 'The meeting reached its time limit'],
+    ])('names the reason when the server ends the session with %s', async (reason, kind, message) => {
         await connectActive();
         dispatched = [];
 
-        c().trigger('closed', {code: 1000, recoverable: false});
+        c().trigger('closed', {recoverable: false, reason});
         await flush();
 
         expect(notices()).toHaveLength(1);
-        expect(notices()[0].payload?.message).toBe('The meeting connection was closed');
+        expect(notices()[0].payload).toEqual({kind, message});
+        expect(dispatched.map((a) => a.type)).toContain('opentalk/session/disconnected');
+    });
+
+    it('reports a join the server refuses as full without the join-failure prefix', async () => {
+        helpers.reg.clientConnectFactory = () => Promise.reject(new SessionEndedError('room_full'));
+        const store = makeTestStore();
+        await startConferenceConnection('room-1', 'ch-1', 'Alice', store);
+
+        expect(notices()).toHaveLength(1);
+        expect(notices()[0].payload).toEqual({kind: 'error', message: 'The meeting is full'});
+        expect(dispatched.find((a) => a.type === 'opentalk/session/connect_error')).toBeUndefined();
     });
 
     it('defers a close during the join to the connect rejection path', async () => {
@@ -536,7 +557,7 @@ describe('classified drop notices', () => {
         startConferenceConnection('room-1', 'ch-1', 'Alice', store);
         await Promise.resolve();
 
-        c().trigger('closed', {code: 1006, recoverable: true});
+        c().trigger('closed', {recoverable: true});
         await flush();
 
         // The rejection path owns join-phase reporting; reporting here too
@@ -569,11 +590,9 @@ describe('auto rejoin', () => {
         const store = makeTestStore();
         startConferenceConnection('room-1', 'ch-1', 'Alice', store);
         await Promise.resolve();
-        c().trigger('connected', {
-            participants: [{id: 'self', displayName: 'Alice'}],
-            isHost: false,
+        c().trigger('connected', joinedEvent({
             ...(withLiveKit && {livekit: {url: 'wss://lk.example', token: 'tok'}}),
-        });
+        }));
         await Promise.resolve();
         return store;
     }
@@ -591,13 +610,13 @@ describe('auto rejoin', () => {
         const firstClient = c();
         dispatched = [];
 
-        c().trigger('closed', {code: 1006, recoverable: true});
+        c().trigger('closed', {recoverable: true});
         await flush();
 
         expect(reconnectAttempts()).toEqual([1]);
         expect(c()).not.toBe(firstClient);
 
-        c().trigger('connected', {participants: [{id: 'self', displayName: 'Alice'}], isHost: false});
+        c().trigger('connected', joinedEvent());
         await flush();
 
         expect(dispatched.map((a) => a.type)).toContain('opentalk/session/connected');
@@ -615,7 +634,7 @@ describe('auto rejoin', () => {
         };
         dispatched = [];
 
-        c().trigger('closed', {code: 1006, recoverable: true});
+        c().trigger('closed', {recoverable: true});
         await flush();
         for (let i = 2; i <= 5; i++) {
             // eslint-disable-next-line no-await-in-loop
@@ -640,7 +659,7 @@ describe('auto rejoin', () => {
             failures += 1;
             return Promise.reject(new Error('server down'));
         };
-        c().trigger('closed', {code: 1006, recoverable: true});
+        c().trigger('closed', {recoverable: true});
         await flush();
         expect(failures).toBe(1);
 
@@ -666,7 +685,7 @@ describe('auto rejoin', () => {
             failures += 1;
             return Promise.reject(new Error('server down'));
         };
-        c().trigger('closed', {code: 1006, recoverable: true});
+        c().trigger('closed', {recoverable: true});
         await flush();
         expect(failures).toBe(1);
 
@@ -679,7 +698,7 @@ describe('auto rejoin', () => {
         await advanceAndFlush(60 * 1000);
 
         expect(failures).toBe(1);
-        c().trigger('connected', {participants: [{id: 'self', displayName: 'Bob'}], isHost: false});
+        c().trigger('connected', joinedEvent({self: {id: 'self', displayName: 'Bob'}}));
         await flush();
         expect(dispatched.map((a) => a.type)).toContain('opentalk/session/connected');
         expect(reconnectAttempts()).toHaveLength(0);
@@ -695,24 +714,22 @@ describe('auto rejoin', () => {
         };
         dispatched = [];
 
-        c().trigger('closed', {code: 1000, recoverable: false});
+        c().trigger('closed', {recoverable: false, reason: 'kicked'});
         await flush();
         await advanceAndFlush(30 * 1000);
 
         expect(failures).toBe(0);
         expect(reconnectAttempts()).toHaveLength(0);
-        expect(notices()[0]?.payload?.message).toBe('The meeting connection was closed');
+        expect(notices()[0]?.payload?.message).toBe('A moderator removed you from the meeting');
     });
 
     it('a LiveKit-only drop rejoins and restores the pre-drop camera', async () => {
         const store = makeTestStoreWithSession({channelID: 'ch-1', micEnabled: true, camEnabled: true});
         startConferenceConnection('room-1', 'ch-1', 'Alice', store);
         await Promise.resolve();
-        c().trigger('connected', {
-            participants: [{id: 'self', displayName: 'Alice'}],
-            isHost: false,
+        c().trigger('connected', joinedEvent({
             livekit: {url: 'wss://lk.example', token: 'tok'},
-        });
+        }));
         await Promise.resolve();
         lkRoom().trigger('connected');
 
@@ -729,11 +746,9 @@ describe('auto rejoin', () => {
         expect(signalingBeforeDrop.leave).toHaveBeenCalled();
         expect(reconnectAttempts()).toEqual([1]);
 
-        c().trigger('connected', {
-            participants: [{id: 'self', displayName: 'Alice'}],
-            isHost: false,
+        c().trigger('connected', joinedEvent({
             livekit: {url: 'wss://lk.example', token: 'tok'},
-        });
+        }));
         await flush();
         const restoredLk = lkRoom();
         expect(restoredLk).not.toBe(droppedLk);
@@ -763,7 +778,7 @@ describe('auto rejoin', () => {
         };
         dispatched = [];
 
-        c().trigger('closed', {code: 1006, recoverable: true});
+        c().trigger('closed', {recoverable: true});
         droppedLk.trigger('disconnected');
         await flush();
 
@@ -786,7 +801,7 @@ describe('auto rejoin', () => {
             });
         };
 
-        c().trigger('closed', {code: 1006, recoverable: true});
+        c().trigger('closed', {recoverable: true});
         await flush();
         expect(failures).toBe(1);
 
@@ -848,21 +863,21 @@ describe('auto rejoin', () => {
         };
         dispatched = [];
 
-        c().trigger('closed', {code: 1006, recoverable: true});
+        c().trigger('closed', {recoverable: true});
         await flush();
         expect(failures).toBe(1);
 
         await advanceAndFlush(5 * 1000);
         expect(failures).toBe(2);
 
-        // The retry's socket closes terminally before its join settles.
-        c().trigger('closed', {code: 1000, recoverable: false});
-        attemptSink.reject?.(new Error('socket closed before joinSuccess'));
+        // The room was deleted while the retry was still joining.
+        c().trigger('closed', {recoverable: false, reason: 'room_deleted'});
+        attemptSink.reject?.(new SessionEndedError('room_deleted'));
         await flush();
 
         expect(failures).toBe(2);
         expect(notices()).toHaveLength(1);
-        expect(notices()[0].payload?.message).toBe('The meeting connection was closed');
+        expect(notices()[0].payload?.message).toBe('The meeting has ended');
 
         await advanceAndFlush(60 * 1000);
         expect(failures).toBe(2);
@@ -873,7 +888,7 @@ describe('auto rejoin', () => {
         const store = makeTestStoreWithSession({channelID: 'ch-1'});
         startConferenceConnection('room-1', 'ch-1', 'Alice', store);
         await Promise.resolve();
-        c().trigger('connected', {participants: [{id: 'self', displayName: 'Alice'}], isHost: false});
+        c().trigger('connected', joinedEvent());
         await Promise.resolve();
 
         let failures = 0;
@@ -890,7 +905,7 @@ describe('auto rejoin', () => {
         };
         dispatched = [];
 
-        c().trigger('closed', {code: 1006, recoverable: true});
+        c().trigger('closed', {recoverable: true});
         await flush();
         expect(failures).toBe(1);
 
@@ -908,7 +923,7 @@ describe('auto rejoin', () => {
         attemptSink.reject?.(new Error('server down'));
         await flush();
 
-        c().trigger('connected', {participants: [{id: 'self', displayName: 'Bob'}], isHost: false});
+        c().trigger('connected', joinedEvent({self: {id: 'self', displayName: 'Bob'}}));
         await flush();
 
         expect(dispatched.some((a) => a.type === 'opentalk/session/connected' && a.payload?.localParticipantId === 'self')).toBe(true);
@@ -925,11 +940,9 @@ describe('auto rejoin', () => {
         lkRoom().trigger('disconnected');
         await flush();
 
-        c().trigger('connected', {
-            participants: [{id: 'self', displayName: 'Alice'}],
-            isHost: false,
+        c().trigger('connected', joinedEvent({
             livekit: {url: 'wss://lk.example', token: 'tok'},
-        });
+        }));
         await flush();
 
         expect(lkRoom().connect).toHaveBeenCalled();
@@ -949,7 +962,7 @@ describe('stale session events after teardown', () => {
         const store = makeTestStore();
         startConferenceConnection('room-1', 'ch-1', 'Alice', store);
         await Promise.resolve();
-        c().trigger('connected', {participants: [{id: 'self', displayName: 'Alice'}], isHost: false});
+        c().trigger('connected', joinedEvent());
         await leaveActiveConference();
 
         dispatched = [];
@@ -966,17 +979,17 @@ describe('stale session events after teardown', () => {
         startConferenceConnection('room-1', 'ch-1', 'Alice', store1);
         await Promise.resolve();
         const stale = c();
-        stale.trigger('connected', {participants: [{id: 'self', displayName: 'Alice'}], isHost: false});
+        stale.trigger('connected', joinedEvent());
         await leaveActiveConference();
 
         const store2 = makeTestStore();
         startConferenceConnection('room-2', 'ch-2', 'Bob', store2);
         await Promise.resolve();
-        c().trigger('connected', {participants: [{id: 'self', displayName: 'Bob'}], isHost: false});
+        c().trigger('connected', joinedEvent({self: {id: 'self', displayName: 'Bob'}}));
         await Promise.resolve();
 
         dispatched = [];
-        stale.trigger('closed', {code: 1000});
+        stale.trigger('closed', {recoverable: false, reason: 'room_deleted'});
         stale.trigger('error', new Error('ws gone'));
         await flush();
 
@@ -992,11 +1005,9 @@ describe('stale session events after teardown', () => {
         const store1 = makeTestStore();
         startConferenceConnection('room-1', 'ch-1', 'Alice', store1);
         await Promise.resolve();
-        c().trigger('connected', {
-            participants: [{id: 'self', displayName: 'Alice'}],
-            isHost: false,
+        c().trigger('connected', joinedEvent({
             livekit: {url: 'wss://lk.example', token: 'tok'},
-        });
+        }));
         await Promise.resolve();
         const staleLk = lkRoom();
         await leaveActiveConference();
@@ -1004,11 +1015,10 @@ describe('stale session events after teardown', () => {
         const store2 = makeTestStore();
         startConferenceConnection('room-2', 'ch-2', 'Bob', store2);
         await Promise.resolve();
-        c().trigger('connected', {
-            participants: [{id: 'self', displayName: 'Bob'}],
-            isHost: false,
+        c().trigger('connected', joinedEvent({
+            self: {id: 'self', displayName: 'Bob'},
             livekit: {url: 'wss://lk.example', token: 'tok'},
-        });
+        }));
         await Promise.resolve();
 
         dispatched = [];
@@ -1030,7 +1040,7 @@ describe('stale session events after teardown', () => {
         const store1 = makeTestStore();
         startConferenceConnection('room-1', 'ch-1', 'Alice', store1);
         await Promise.resolve();
-        c().trigger('connected', {participants: [{id: 'self', displayName: 'Alice'}], isHost: false});
+        c().trigger('connected', joinedEvent());
         c().trigger('livekit_credentials', {url: 'wss://lk.example', token: 'tok'});
         await Promise.resolve();
         await leaveActiveConference();
@@ -1039,7 +1049,7 @@ describe('stale session events after teardown', () => {
         const store2 = makeTestStore();
         startConferenceConnection('room-2', 'ch-2', 'Bob', store2);
         await Promise.resolve();
-        c().trigger('connected', {participants: [{id: 'self', displayName: 'Bob'}], isHost: false});
+        c().trigger('connected', joinedEvent({self: {id: 'self', displayName: 'Bob'}}));
         c().trigger('livekit_credentials', {url: 'wss://lk.example', token: 'tok'});
         await Promise.resolve();
 
@@ -1089,7 +1099,7 @@ describe('activeConferenceChannelID', () => {
         const store = makeTestStoreWithSession({});
         startConferenceConnection('room-1', 'ch-1', 'Alice', store);
         await Promise.resolve();
-        c().trigger('connected', {participants: [{id: 'self', displayName: 'Alice'}], isHost: false});
+        c().trigger('connected', joinedEvent());
         await Promise.resolve();
         return store;
     }
@@ -1104,7 +1114,7 @@ describe('activeConferenceChannelID', () => {
         const store = await connectActive();
         helpers.reg.clientConnectFactory = (): Promise<void> => Promise.reject(new Error('server down'));
 
-        c().trigger('closed', {code: 1006, recoverable: true});
+        c().trigger('closed', {recoverable: true});
         await flush();
 
         const session = selectSession(store.getState());
@@ -1116,7 +1126,7 @@ describe('activeConferenceChannelID', () => {
     it('reports no channel once the conference is left', async () => {
         await connectActive();
         helpers.reg.clientConnectFactory = (): Promise<void> => Promise.reject(new Error('server down'));
-        c().trigger('closed', {code: 1006, recoverable: true});
+        c().trigger('closed', {recoverable: true});
         await flush();
 
         await leaveActiveConference();
@@ -1130,7 +1140,7 @@ describe('"participant_joined" / "participant_left" client events', () => {
         const store = makeTestStore();
         startConferenceConnection('room-1', 'ch-1', 'Alice', store);
         await Promise.resolve();
-        c().trigger('connected', {participants: [{id: 'self', displayName: 'Alice'}], isHost: false});
+        c().trigger('connected', joinedEvent());
 
         dispatched = [];
         c().getParticipants.mockReturnValue([{id: 'self'}, {id: 'other'}]);
@@ -1145,10 +1155,7 @@ describe('"participant_joined" / "participant_left" client events', () => {
         const store = makeTestStore();
         startConferenceConnection('room-1', 'ch-1', 'Alice', store);
         await Promise.resolve();
-        c().trigger('connected', {
-            participants: [{id: 'self', displayName: 'Alice'}, {id: 'other', displayName: 'Bob'}],
-            isHost: false,
-        });
+        c().trigger('connected', joinedEvent({peers: [{id: 'other', displayName: 'Bob'}]}));
 
         dispatched = [];
         c().getParticipants.mockReturnValue([{id: 'self'}]);
@@ -1165,7 +1172,7 @@ describe('leaveActiveConference', () => {
         const store = makeTestStore();
         startConferenceConnection('room-1', 'ch-1', 'Alice', store);
         await Promise.resolve();
-        c().trigger('connected', {participants: [{id: 'self', displayName: 'Alice'}], isHost: false});
+        c().trigger('connected', joinedEvent());
 
         const clientRef = c();
         await leaveActiveConference();
@@ -1182,7 +1189,7 @@ describe('endActiveMeeting', () => {
 
         startConferenceConnection('room-1', 'ch-end', 'Alice', store);
         await Promise.resolve();
-        c().trigger('connected', {participants: [{id: 'self', displayName: 'Alice'}], isHost: false});
+        c().trigger('connected', joinedEvent());
         const clientRef = c();
 
         await endActiveMeeting();
@@ -1198,7 +1205,7 @@ describe('endActiveMeeting', () => {
 
         startConferenceConnection('room-1', 'ch-end', 'Alice', store);
         await Promise.resolve();
-        c().trigger('connected', {participants: [{id: 'self', displayName: 'Alice'}], isHost: true});
+        c().trigger('connected', joinedEvent({isRoomOwner: true}));
 
         const clientRef = c();
         jest.mocked(endMeeting).mockRejectedValueOnce(new Error('endMeeting failed: 403'));
@@ -1230,11 +1237,9 @@ describe('toggleMic', () => {
         const store = makeTestStore();
         startConferenceConnection('room-1', 'ch-1', 'Alice', store);
         await Promise.resolve();
-        c().trigger('connected', {
-            participants: [{id: 'self', displayName: 'Alice'}],
-            isHost: false,
+        c().trigger('connected', joinedEvent({
             livekit: {url: 'wss://lk.example', token: 'tok'},
-        });
+        }));
         await Promise.resolve();
 
         setActiveStore(store);
@@ -1251,11 +1256,9 @@ describe('toggleMic', () => {
         const store = makeTestStore();
         startConferenceConnection('room-1', 'ch-1', 'Alice', store);
         await Promise.resolve();
-        c().trigger('connected', {
-            participants: [{id: 'self', displayName: 'Alice'}],
-            isHost: false,
+        c().trigger('connected', joinedEvent({
             livekit: {url: 'wss://lk.example', token: 'tok'},
-        });
+        }));
         await Promise.resolve();
 
         setActiveStore(store);
@@ -1282,11 +1285,9 @@ describe('toggleCam', () => {
         const store = makeTestStore();
         startConferenceConnection('room-1', 'ch-1', 'Alice', store);
         await Promise.resolve();
-        c().trigger('connected', {
-            participants: [{id: 'self', displayName: 'Alice'}],
-            isHost: false,
+        c().trigger('connected', joinedEvent({
             livekit: {url: 'wss://lk.example', token: 'tok'},
-        });
+        }));
         await Promise.resolve();
 
         setActiveStore(store);
@@ -1321,11 +1322,9 @@ describe('toggleScreenShare', () => {
         const store = makeTestStore();
         startConferenceConnection('room-1', 'ch-1', 'Alice', store);
         await Promise.resolve();
-        c().trigger('connected', {
-            participants: [{id: 'self', displayName: 'Alice'}],
-            isHost: false,
+        c().trigger('connected', joinedEvent({
             livekit: {url: 'wss://lk.example', token: 'tok'},
-        });
+        }));
         await Promise.resolve();
 
         setActiveStore(store);
@@ -1353,11 +1352,9 @@ describe('toggleScreenShare', () => {
         const store = makeTestStore();
         startConferenceConnection('room-1', 'ch-1', 'Alice', store);
         await Promise.resolve();
-        c().trigger('connected', {
-            participants: [{id: 'self', displayName: 'Alice'}],
-            isHost: false,
+        c().trigger('connected', joinedEvent({
             livekit: {url: 'wss://lk.example', token: 'tok'},
-        });
+        }));
         await Promise.resolve();
 
         setActiveStore(store);
@@ -1403,11 +1400,9 @@ describe('LiveKit "disconnected" event (recently-fixed: activeLiveKit nulled)', 
         const store = makeTestStore();
         startConferenceConnection('room-1', 'ch-1', 'Alice', store);
         await Promise.resolve();
-        c().trigger('connected', {
-            participants: [{id: 'self', displayName: 'Alice'}],
-            isHost: false,
+        c().trigger('connected', joinedEvent({
             livekit: {url: 'wss://lk.example', token: 'tok'},
-        });
+        }));
         await Promise.resolve();
 
         dispatched = [];
@@ -1430,7 +1425,7 @@ describe('hand_raised / hand_lowered / raise_hands_toggled events', () => {
         const store = makeTestStore();
         startConferenceConnection('room-1', 'ch-1', 'Alice', store);
         await Promise.resolve();
-        c().trigger('connected', {participants: [{id: 'self', displayName: 'Alice'}], isHost: false});
+        c().trigger('connected', joinedEvent());
 
         dispatched = [];
         c().trigger('hand_raised', {participantId: 'p42'});
@@ -1443,7 +1438,7 @@ describe('hand_raised / hand_lowered / raise_hands_toggled events', () => {
         const store = makeTestStore();
         startConferenceConnection('room-1', 'ch-1', 'Alice', store);
         await Promise.resolve();
-        c().trigger('connected', {participants: [{id: 'self', displayName: 'Alice'}], isHost: false});
+        c().trigger('connected', joinedEvent());
 
         dispatched = [];
         c().trigger('hand_lowered', {participantId: 'p42'});
@@ -1456,7 +1451,7 @@ describe('hand_raised / hand_lowered / raise_hands_toggled events', () => {
         const store = makeTestStore();
         startConferenceConnection('room-1', 'ch-1', 'Alice', store);
         await Promise.resolve();
-        c().trigger('connected', {participants: [{id: 'self', displayName: 'Alice'}], isHost: false});
+        c().trigger('connected', joinedEvent());
 
         dispatched = [];
         c().trigger('raise_hands_toggled', {enabled: false});
@@ -1471,7 +1466,7 @@ describe('host moderation actions', () => {
         const store = makeTestStoreWithSession({localParticipantId: 'p-self'});
         startConferenceConnection('room-1', 'ch-1', 'Alice', store);
         await Promise.resolve();
-        c().trigger('connected', {participants: [{id: 'p-self', displayName: 'Alice'}], isHost: true});
+        c().trigger('connected', joinedEvent({self: {id: 'p-self', displayName: 'Alice'}, isRoomOwner: true}));
         return store;
     }
 
@@ -1518,11 +1513,9 @@ describe('force_muted / role_updated client events', () => {
         const store = makeTestStore();
         startConferenceConnection('room-1', 'ch-1', 'Alice', store);
         await Promise.resolve();
-        c().trigger('connected', {
-            participants: [{id: 'self', displayName: 'Alice'}],
-            isHost: false,
+        c().trigger('connected', joinedEvent({
             livekit: {url: 'wss://lk.example', token: 'tok'},
-        });
+        }));
         await Promise.resolve();
 
         dispatched = [];
@@ -1536,7 +1529,7 @@ describe('force_muted / role_updated client events', () => {
         const store = makeTestStoreWithSession({localParticipantId: 'p-self'});
         startConferenceConnection('room-1', 'ch-1', 'Alice', store);
         await Promise.resolve();
-        c().trigger('connected', {participants: [{id: 'p-self', displayName: 'Alice'}], isHost: false});
+        c().trigger('connected', joinedEvent({self: {id: 'p-self', displayName: 'Alice'}}));
 
         dispatched = [];
         c().trigger('role_updated', {participantId: 'p-self', newRole: 'moderator'});
@@ -1549,7 +1542,7 @@ describe('force_muted / role_updated client events', () => {
         const store = makeTestStoreWithSession({localParticipantId: 'p-self'});
         startConferenceConnection('room-1', 'ch-1', 'Alice', store);
         await Promise.resolve();
-        c().trigger('connected', {participants: [{id: 'p-self', displayName: 'Alice'}], isHost: true});
+        c().trigger('connected', joinedEvent({self: {id: 'p-self', displayName: 'Alice'}, isRoomOwner: true}));
 
         dispatched = [];
         c().trigger('role_updated', {participantId: 'p-other', newRole: 'moderator'});
@@ -1564,11 +1557,9 @@ describe('LiveKit track events', () => {
         const store = makeTestStore();
         startConferenceConnection('room-1', 'ch-1', 'Alice', store);
         await Promise.resolve();
-        c().trigger('connected', {
-            participants: [{id: 'self', displayName: 'Alice'}],
-            isHost: false,
+        c().trigger('connected', joinedEvent({
             livekit: {url: 'wss://lk.example', token: 'tok'},
-        });
+        }));
         await Promise.resolve();
         return store;
     }

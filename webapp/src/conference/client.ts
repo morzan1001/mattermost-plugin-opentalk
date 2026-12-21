@@ -1,14 +1,8 @@
 
-import {ConferenceRoom, type AuthProvider, type RoomState} from './signaling/conference_room';
+import {ConferenceRoom, type AuthProvider, type ClosedEvent, type ConnectedEvent, type RoomState} from './signaling/conference_room';
 import type {Participant} from './signaling/modules/core';
 
 import {joinMeeting} from '../client/rest';
-
-export interface ConnectedEvent {
-    participants: Participant[];
-    livekit?: {url: string; token: string};
-    isHost: boolean;
-}
 
 interface LiveKitCredentialsEvent {
     url: string;
@@ -54,7 +48,7 @@ export class OpenTalkConferenceClient {
     public on(event: 'raise_hands_toggled', cb: (data: {enabled: boolean}) => void): () => void;
     public on(event: 'force_muted', cb: (data: {moderator: string}) => void): () => void;
     public on(event: 'role_updated', cb: (data: {participantId: string; newRole: 'user' | 'moderator'}) => void): () => void;
-    public on(event: 'closed', cb: (data: {code: number; recoverable: boolean}) => void): () => void;
+    public on(event: 'closed', cb: (data: ClosedEvent) => void): () => void;
     public on(event: 'error', cb: (err: Error) => void): () => void;
 
     // eslint-disable-next-line @typescript-eslint/no-explicit-any

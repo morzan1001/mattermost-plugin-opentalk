@@ -6,12 +6,12 @@ import {getMuteOnJoin} from './livekit/devices';
 import {LiveKitRoom, participantIdFromIdentity} from './livekit/room';
 import {pickScreenSource} from './livekit/screen_picker';
 import * as trackRegistry from './livekit/track_registry';
-import {JoinCancelledError} from './signaling/conference_room';
+import {JoinCancelledError, SessionEndedError, type EndReason} from './signaling/conference_room';
 import type {Participant} from './signaling/modules/core';
 import {clearOpenTalkStatus, setOpenTalkStatus} from './status';
 
 import {endMeeting, getOrCreateDeviceSecret, heartbeat} from '../client/rest';
-import {noticeSet} from '../store/slice_notice';
+import {noticeSet, type NoticeKind} from '../store/slice_notice';
 import {
     participantAdded,
     participantRemoved,
@@ -45,7 +45,7 @@ import {
     tracksReset,
     type TrackKind,
 } from '../store/slice_tracks';
-import {t} from '../util/i18n';
+import {t, type Translatable} from '../util/i18n';
 import {PLUGIN_STATE_KEY, selectCamEnabled, selectChannelID, selectLocalParticipantId, selectMicEnabled, selectReconnectAttempt} from '../util/selectors';
 
 const ALLOWED_ROLES = new Set<string>(['moderator', 'user', 'guest']);
@@ -196,13 +196,13 @@ function runRejoinAttempt(rejoin: PendingRejoin): void {
                 runRejoinAttempt(rejoin);
             }, REJOIN_DELAY_MS);
         }).catch((e: unknown) => {
-            // A terminal close ends the meeting for good; stop retrying and say so.
-            if (pendingRejoin !== rejoin || !(e instanceof TerminalCloseError)) {
+            // The server ended the session for good; stop retrying and say why.
+            if (pendingRejoin !== rejoin || !(e instanceof SessionEndedError)) {
                 return;
             }
             pendingRejoin = null;
             rejoin.store.dispatch(setReconnectAttempt(0));
-            rejoin.store.dispatch(noticeSet({kind: 'error', message: e.message}));
+            rejoin.store.dispatch(noticeSet(endedNotice(e.reason)));
         });
     };
     if (rejoin.after) {
@@ -242,16 +242,32 @@ export async function startConferenceConnection(
     try {
         await establishConference(roomID, channelID, displayName, store, {notifyOnFailure: true});
     } catch (e: unknown) {
-        if (e instanceof TerminalCloseError) {
-            store.dispatch(noticeSet({kind: 'error', message: e.message}));
+        if (e instanceof SessionEndedError) {
+            store.dispatch(noticeSet(endedNotice(e.reason)));
         }
     }
 }
 
-// Thrown when a non-recoverable close ends the join: stops the loop, reports terminally.
-class TerminalCloseError extends Error {}
+const MEETING_ENDED: Translatable = {de: 'Das Meeting wurde beendet', en: 'The meeting has ended'};
 
-// Resolves true on 'connected', false on failure or cancellation; rejoin attempts report through their loop.
+const ENDED_NOTICES: Record<EndReason, {kind: NoticeKind; text: Translatable}> = {
+    kicked: {kind: 'error', text: {de: 'Ein Moderator hat dich aus dem Meeting entfernt', en: 'A moderator removed you from the meeting'}},
+    banned: {kind: 'error', text: {de: 'Ein Moderator hat dich aus dem Meeting ausgeschlossen', en: 'A moderator banned you from the meeting'}},
+    guest_access_disabled: {kind: 'error', text: {de: 'Der Gastzugang zum Meeting wurde abgeschaltet', en: 'Guest access to the meeting was turned off'}},
+    room_full: {kind: 'error', text: {de: 'Das Meeting ist voll', en: 'The meeting is full'}},
+    debriefed: {kind: 'info', text: {de: 'Ein Moderator hat das Meeting beendet', en: 'A moderator ended the meeting'}},
+    time_limit_reached: {kind: 'info', text: {de: 'Das Meeting hat sein Zeitlimit erreicht', en: 'The meeting reached its time limit'}},
+    room_deleted: {kind: 'info', text: MEETING_ENDED},
+    idle_timeout_reached: {kind: 'info', text: MEETING_ENDED},
+};
+
+function endedNotice(reason: EndReason): {kind: NoticeKind; message: string} {
+    const {kind, text} = ENDED_NOTICES[reason];
+    return {kind, message: t(text)};
+}
+
+// Resolves true on 'connected', false on failure or cancellation; rejoin attempts
+// report through their loop. Rejects with SessionEndedError when the server ends the session.
 async function establishConference(
     roomID: string,
     channelID: string,
@@ -276,23 +292,21 @@ async function establishConference(
 
     client.on('connected', (data) => {
         // Moderation rights: ownership or moderator role at join; promotions arrive via role_updated.
-        const localUser = data.participants[0];
-        const isModerator = data.isHost === true || localUser?.role === 'moderator';
-        const localParticipantId = localUser?.id;
+        const isModerator = data.isRoomOwner || data.self.role === 'moderator';
+        const participants = [data.self, ...data.peers];
 
         store.dispatch(connected({
-            participantCount: data.participants.length,
+            participantCount: participants.length,
             isHost: isModerator,
-            isRoomOwner: data.isHost === true,
-            localParticipantId,
+            isRoomOwner: data.isRoomOwner,
+            localParticipantId: data.self.id,
         }));
 
         store.dispatch(participantsBulkSet({
-            participants: data.participants.map(toParticipantInfo),
+            participants: participants.map(toParticipantInfo),
         }));
 
-        // Some OpenTalk builds inline livekit credentials in joinSuccess; most send a separate frame.
-        if (data.livekit?.url && data.livekit?.token) {
+        if (data.livekit) {
             bringUpLiveKit(data.livekit.url, data.livekit.token, store, rejoinAfterDrop, opts.notifyOnFailure);
         }
 
@@ -306,7 +320,7 @@ async function establishConference(
     });
     client.on('livekit_credentials', ({url, token}) => {
         if (activeLiveKit) {
-            // Already up via the joinSuccess fallback; re-credentialing would drop publications.
+            // Already up from the join's inline credentials; re-credentialing would drop publications.
             return;
         }
         bringUpLiveKit(url, token, store, rejoinAfterDrop, opts.notifyOnFailure);
@@ -359,29 +373,20 @@ async function establishConference(
         }
     };
     let joinSettled = false;
-    let terminalCloseDuringJoin = false;
 
     client.on('closed', (data) => {
-        // Stale events must not touch state that may belong to a newer call.
-        if (activeClient !== client) {
+        // Stale events must not touch state that may belong to a newer call,
+        // and a join-phase close rejects connect(), whose catch owns reporting.
+        if (activeClient !== client || !joinSettled) {
             return;
         }
-        if (!joinSettled) {
-            // The join-phase close rejects connect(); its catch owns reporting
-            // and needs the final-vs-transient classification.
-            terminalCloseDuringJoin = !data.recoverable;
-            return;
-        }
-
         if (data.recoverable) {
             rejoinAfterDrop();
             return;
         }
+        const notice = endedNotice(data.reason);
         tearDownActiveConference().finally(() => {
-            store.dispatch(noticeSet({
-                kind: 'error',
-                message: t({de: 'Die Meetingverbindung wurde beendet', en: 'The meeting connection was closed'}),
-            }));
+            store.dispatch(noticeSet(notice));
         });
     });
     client.on('error', (err) => {
@@ -412,8 +417,8 @@ async function establishConference(
         if (e instanceof JoinCancelledError) {
             return false;
         }
-        if (terminalCloseDuringJoin) {
-            throw new TerminalCloseError(t({de: 'Die Meetingverbindung wurde beendet', en: 'The meeting connection was closed'}));
+        if (e instanceof SessionEndedError) {
+            throw e;
         }
         dispatchConnectError(e?.message ?? String(e));
         return false;
