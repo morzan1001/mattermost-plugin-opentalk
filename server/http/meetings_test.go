@@ -28,7 +28,7 @@ type stubMeetings struct {
 	join      func(channelID, roomID, userID, deviceSecret string) (string, error)
 	endByHost func(channelID, roomID, userID string) (*model.Post, error)
 	dismiss   func(channelID, roomID, userID string) (meeting.Dismissal, *model.Post, error)
-	heartbeat func(channelID, userID string) error
+	heartbeat func(channelID, roomID, userID string) error
 	card      func(channelID, postID, userID string) *model.Post
 }
 
@@ -52,9 +52,9 @@ func (s *stubMeetings) Dismiss(_ context.Context, channelID, roomID, userID stri
 	return s.dismiss(channelID, roomID, userID)
 }
 
-func (s *stubMeetings) Heartbeat(channelID, userID string) error {
+func (s *stubMeetings) Heartbeat(channelID, roomID, userID string) error {
 	require.NotNil(s.t, s.heartbeat, "unexpected Heartbeat")
-	return s.heartbeat(channelID, userID)
+	return s.heartbeat(channelID, roomID, userID)
 }
 
 func (s *stubMeetings) Card(channelID, postID, userID string) *model.Post {
@@ -123,7 +123,7 @@ func TestMeetingRoutes_AnswerBadRequestsWithACode(t *testing.T) {
 		"/api/v1/meetings/room-1/join":         map[string]string{"device_secret": "dev-secret-0123456789"},
 		"/api/v1/meetings/end":                 map[string]string{},
 		"/api/v1/meetings/dismiss":             map[string]string{"channel_id": "ch-1"},
-		"/api/v1/meetings/heartbeat":           map[string]string{},
+		"/api/v1/meetings/heartbeat":           map[string]string{"channel_id": "ch-1"},
 		"/api/v1/meetings/post-action/end":     model.PostActionIntegrationRequest{Context: map[string]any{"channel_id": "ch-1"}},
 		"/api/v1/meetings/post-action/dismiss": "not an object",
 	} {
@@ -481,23 +481,23 @@ func TestMeetingsDismiss(t *testing.T) {
 	}
 }
 
-var heartbeatBody = map[string]string{"channel_id": "ch-1"}
+var heartbeatBody = map[string]string{"channel_id": "ch-1", "room_id": "room-1"}
 
 func TestMeetingsHeartbeat(t *testing.T) {
 	var got []string
-	h, _ := meetingHandlers(&stubMeetings{t: t, heartbeat: func(channelID, userID string) error {
-		got = []string{channelID, userID}
+	h, _ := meetingHandlers(&stubMeetings{t: t, heartbeat: func(channelID, roomID, userID string) error {
+		got = []string{channelID, roomID, userID}
 		return nil
 	}})
 
 	rr := serve(h, "/api/v1/meetings/heartbeat", "u1", heartbeatBody)
 
 	assert.Equal(t, nethttp.StatusNoContent, rr.Code)
-	assert.Equal(t, []string{"ch-1", "u1"}, got)
+	assert.Equal(t, []string{"ch-1", "room-1", "u1"}, got)
 }
 
 func TestMeetingsHeartbeat_StoreFailureIsNotEchoed(t *testing.T) {
-	h, logged := meetingHandlers(&stubMeetings{t: t, heartbeat: func(string, string) error {
+	h, logged := meetingHandlers(&stubMeetings{t: t, heartbeat: func(string, string, string) error {
 		return errors.New("pq: connection to db-7.corp refused")
 	}})
 

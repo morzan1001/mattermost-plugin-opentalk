@@ -437,13 +437,13 @@ func (s *Service) stopRinging(am *store.ActiveMeeting, userID string) {
 	}, &model.WebsocketBroadcast{UserId: userID})
 }
 
-// Heartbeat keeps the meeting alive while its host or someone who joined it reports in, so a
-// client left over from an earlier meeting in the channel cannot keep a newer one alive.
-func (s *Service) Heartbeat(channelID, userID string) error {
+// Heartbeat keeps the meeting roomID alive while its host or someone who joined it reports in. A
+// client left over from an earlier meeting in the channel names another room and is ignored.
+func (s *Service) Heartbeat(channelID, roomID, userID string) error {
 	if !s.isMember(channelID, userID) {
 		return nil
 	}
-	am, raw, err := s.load(channelID, "")
+	am, raw, err := s.load(channelID, roomID)
 	if errors.Is(err, ErrNoMeeting) {
 		return nil
 	}

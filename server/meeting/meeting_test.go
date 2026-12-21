@@ -407,7 +407,7 @@ func TestEndByHost_EndsEvenWhenOpenTalkCannotBeTold(t *testing.T) {
 func TestEndByHost_RetriesAfterAConcurrentWrite(t *testing.T) {
 	e := newEnv(t)
 	e.seed(t, "dm", nil)
-	e.api.interfere = func() { require.NoError(t, e.svc.Heartbeat("dm", "host")) }
+	e.api.interfere = func() { require.NoError(t, e.svc.Heartbeat("dm", roomID, "host")) }
 
 	_, err := e.svc.EndByHost(ctx, "dm", roomID, "host")
 	require.NoError(t, err)
@@ -460,7 +460,7 @@ func TestEndIfStale_KeepsAMeetingThatCameBackToLife(t *testing.T) {
 	require.NoError(t, err)
 	assert.Nil(t, ended)
 
-	e.api.interfere = func() { require.NoError(t, e.svc.Heartbeat("dm", "host")) }
+	e.api.interfere = func() { require.NoError(t, e.svc.Heartbeat("dm", roomID, "host")) }
 	ended, err = e.svc.EndIfStale(ctx, "dm", stale)
 	require.NoError(t, err)
 	assert.Nil(t, ended, "a heartbeat between the check and the delete keeps the meeting")
@@ -562,7 +562,7 @@ func TestHeartbeat_HostAndJoinersKeepTheMeetingAlive(t *testing.T) {
 			e := newEnv(t)
 			before := e.seed(t, "dm", func(am *store.ActiveMeeting) { am.Joiners = []string{"bob"} })
 
-			require.NoError(t, e.svc.Heartbeat("dm", user))
+			require.NoError(t, e.svc.Heartbeat("dm", roomID, user))
 
 			after := e.stored(t, "dm")
 			assert.True(t, after.HostHeartbeatReceived)
@@ -572,14 +572,15 @@ func TestHeartbeat_HostAndJoinersKeepTheMeetingAlive(t *testing.T) {
 }
 
 // A client that missed the end of an earlier meeting in the channel keeps heartbeating; it must
-// not keep the current meeting alive.
+// not keep the current meeting alive, not even when its user hosts that one too.
 func TestHeartbeat_OthersCannotKeepTheMeetingAlive(t *testing.T) {
 	e := newEnv(t)
 	e.seed(t, "gm", nil)
 	raw := e.api.kv["meeting_gm"]
 
-	require.NoError(t, e.svc.Heartbeat("gm", "bob"))
-	require.NoError(t, e.svc.Heartbeat("gm", "an-outsider"))
+	require.NoError(t, e.svc.Heartbeat("gm", roomID, "bob"))
+	require.NoError(t, e.svc.Heartbeat("gm", roomID, "an-outsider"))
+	require.NoError(t, e.svc.Heartbeat("gm", "an-earlier-room", "host"))
 
 	assert.Equal(t, raw, e.api.kv["meeting_gm"])
 }
@@ -589,7 +590,7 @@ func TestHeartbeat_StoreFailureIsReported(t *testing.T) {
 	e.seed(t, "dm", nil)
 	e.api.interfere = func() { e.api.failKey = "meeting_dm" }
 
-	require.Error(t, e.svc.Heartbeat("dm", "host"))
+	require.Error(t, e.svc.Heartbeat("dm", roomID, "host"))
 }
 
 func TestCard_OnlyMeetingCardsTheUserCanRead(t *testing.T) {

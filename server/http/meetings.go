@@ -20,7 +20,7 @@ type Meetings interface {
 	Join(ctx context.Context, channelID, roomID, userID, deviceSecret string) (string, error)
 	EndByHost(ctx context.Context, channelID, roomID, userID string) (*model.Post, error)
 	Dismiss(ctx context.Context, channelID, roomID, userID string) (meeting.Dismissal, *model.Post, error)
-	Heartbeat(channelID, userID string) error
+	Heartbeat(channelID, roomID, userID string) error
 	Card(channelID, postID, userID string) *model.Post
 }
 
@@ -284,6 +284,7 @@ func (h *Handlers) MeetingsDismiss(w nethttp.ResponseWriter, r *nethttp.Request)
 
 type heartbeatRequest struct {
 	ChannelID string `json:"channel_id"`
+	RoomID    string `json:"room_id"`
 }
 
 // MeetingsHeartbeat handles POST /api/v1/meetings/heartbeat, which the webapp sends while it is in a meeting.
@@ -294,12 +295,12 @@ func (h *Handlers) MeetingsHeartbeat(w nethttp.ResponseWriter, r *nethttp.Reques
 		return
 	}
 	var body heartbeatRequest
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body.ChannelID == "" {
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body.ChannelID == "" || body.RoomID == "" {
 		writeError(w, nethttp.StatusBadRequest, codeBadRequest)
 		return
 	}
 
-	if err := h.Meetings.Heartbeat(body.ChannelID, mmUserID); err != nil {
+	if err := h.Meetings.Heartbeat(body.ChannelID, body.RoomID, mmUserID); err != nil {
 		h.internalError(w, "MeetingsHeartbeat", err)
 		return
 	}
