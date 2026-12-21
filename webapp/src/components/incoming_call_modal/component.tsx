@@ -5,6 +5,7 @@ import {useDispatch, useSelector, useStore} from 'react-redux';
 import {apiURL, dismissIncomingCall} from '../../client/rest';
 import {startConferenceConnection} from '../../conference/controller';
 import {useEscapeLayer} from '../../hooks/use_escape_layer';
+import {useRingDeadline} from '../../hooks/use_ring_deadline';
 import {useRingtone} from '../../hooks/use_ringtone';
 import {
     incomingCallDismissed,
@@ -45,8 +46,14 @@ const IncomingCallModal: React.FC = () => {
     // 'connected', 'leaving') so the two modals never overlap.
     const isShowingCall = call !== null && sessionStatus === 'idle';
 
+    // After a failed accept the call shows again for a retry, but it must not
+    // ring again or let its timeout count as a decline.
+    const callKey = call ? `${call.channelID}:${call.roomID}:${call.receivedAt}` : null;
+    const [answeredKey, setAnsweredKey] = useState<string | null>(null);
+    const answered = callKey !== null && callKey === answeredKey;
+
     useEffect(() => {
-        if (!isShowingCall) {
+        if (!isShowingCall || answered) {
             return undefined;
         }
         if (!readRingtone()) {
@@ -75,7 +82,7 @@ const IncomingCallModal: React.FC = () => {
         };
 
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [isShowingCall]);
+    }, [isShowingCall, answered]);
 
     // Persistent root component: reset per-call state when a different call
     // shows or the modal hides, or the next ring inherits disabled buttons.
@@ -113,6 +120,7 @@ const IncomingCallModal: React.FC = () => {
             return;
         }
         setBusy(true);
+        setAnsweredKey(callKey);
         ringtone.stop();
         await startConferenceConnection(call.roomID, call.channelID, currentDisplayName, store);
 
@@ -126,42 +134,29 @@ const IncomingCallModal: React.FC = () => {
         dispatch(incomingCallCleared({channelID: call.channelID, roomID: call.roomID}));
     };
 
-    // The scheduled auto-decline captures whichever onDecline closure was live
-    // when the timer was armed; route through a ref so it always declines the
-    // *current* call.
-    const onDeclineRef = useRef(onDecline);
-    useEffect(() => {
-        onDeclineRef.current = onDecline;
-    });
-
-    // Countdown bar and auto-decline share one clock (time left until
-    // receivedAt + freshness), so a re-ring resets both; the bar reset keeps
-    // this persistent root component from showing a leftover empty bar.
-    // remaining <= 0: entry aged out unseen -- clear locally, no MISSED mark.
+    // The bar shows the time left, also when the call shows again after a failed accept.
     useEffect(() => {
         if (!isShowingCall || call === null) {
             return undefined;
         }
-        const remaining = INCOMING_CALL_FRESHNESS_MS - (Date.now() - call.receivedAt);
+        const remaining = Math.max(0, (call.receivedAt + INCOMING_CALL_FRESHNESS_MS) - Date.now());
         // eslint-disable-next-line react-hooks/set-state-in-effect
         setBarTransition('none');
-        setBarWidth(100);
-        if (remaining <= 0) {
-            dispatch(incomingCallCleared({channelID: call.channelID, roomID: call.roomID}));
-            return undefined;
-        }
+        setBarWidth((remaining / INCOMING_CALL_FRESHNESS_MS) * 100);
         const rafId = requestAnimationFrame(() => {
             setBarTransition(`width ${remaining}ms linear`);
             setBarWidth(0);
         });
-        const timeoutId = window.setTimeout(() => onDeclineRef.current(), remaining);
-        return () => {
-            cancelAnimationFrame(rafId);
-            window.clearTimeout(timeoutId);
-        };
+        return () => cancelAnimationFrame(rafId);
+    }, [isShowingCall, call]);
 
-        // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [isShowingCall, call?.channelID, call?.receivedAt]);
+    useRingDeadline(call, isShowingCall, () => {
+        if (answered && call) {
+            dispatch(incomingCallCleared({channelID: call.channelID, roomID: call.roomID}));
+        } else {
+            onDecline();
+        }
+    });
 
     // Enter is left to the focused button: a window-wide Enter also caught the
     // composer, where Mattermost's type-to-focus puts the user's typing.
@@ -171,7 +166,7 @@ const IncomingCallModal: React.FC = () => {
             acceptBtnRef.current?.focus();
         }
     }, [isShowingCall, call?.channelID]);
-    useEscapeLayer(isShowingCall, () => onDeclineRef.current());
+    useEscapeLayer(isShowingCall, onDecline);
 
     if (!isShowingCall || call === null) {
         return null;
@@ -215,8 +210,8 @@ const IncomingCallModal: React.FC = () => {
                     position: 'relative',
                 }}
             >
-                {/* Countdown bar */}
                 <div
+                    data-testid='incoming-call-countdown'
                     style={{
                         position: 'absolute',
                         top: 0,

@@ -2,11 +2,12 @@ const ACTION_TYPES = {
     RECEIVED: 'opentalk/incoming_calls/received',
     DISMISSED: 'opentalk/incoming_calls/dismissed',
     CLEARED: 'opentalk/incoming_calls/cleared',
+    EXPIRED: 'opentalk/incoming_calls/expired',
     RESET: 'opentalk/incoming_calls/reset',
 } as const;
 
-// Rings older than this are expired at display time by IncomingCallModal,
-// so client clock skew cannot kill fresh rings at WS-receive time.
+// Rings older than this are expired by the prompts and when a call ends, never
+// at WS-receive time, so client clock skew cannot kill fresh rings.
 export const INCOMING_CALL_FRESHNESS_MS = 30000;
 
 export interface IncomingCall {
@@ -34,6 +35,9 @@ export function incomingCallDismissed(payload: {channelID: string}) {
 // Removes the ring only while it is still for roomID, so a late clear cannot drop a newer call in the channel.
 export function incomingCallCleared(payload: {channelID: string; roomID: string}) {
     return {type: ACTION_TYPES.CLEARED, payload};
+}
+export function incomingCallsExpired(payload: {now: number}) {
+    return {type: ACTION_TYPES.EXPIRED, payload};
 }
 export function incomingCallsReset() {
     return {type: ACTION_TYPES.RESET};
@@ -76,6 +80,14 @@ export function incomingCallsReducer(state: IncomingCallsState = initial, action
         const byChannelID = {...state.byChannelID};
         delete byChannelID[channelID];
         return {...state, byChannelID};
+    }
+    case ACTION_TYPES.EXPIRED: {
+        const {now} = action.payload as {now: number};
+        const live = Object.values(state.byChannelID).filter((c) => c.receivedAt + INCOMING_CALL_FRESHNESS_MS > now);
+        if (live.length === Object.keys(state.byChannelID).length) {
+            return state;
+        }
+        return {...state, byChannelID: Object.fromEntries(live.map((c) => [c.channelID, c]))};
     }
     case ACTION_TYPES.RESET:
         return initial;

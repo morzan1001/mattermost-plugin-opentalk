@@ -227,6 +227,50 @@ describe('IncomingCallModal', () => {
         );
     });
 
+    describe('after a failed accept', () => {
+        afterEach(() => {
+            jest.useRealTimers();
+        });
+
+        it('shows the call again without restarting the ringtone or declining it on timeout', async () => {
+            jest.useFakeTimers();
+            const store = makeStore(
+                {status: 'idle'},
+                {byChannelID: {'ch-1': makeCall()}},
+            );
+            (startConferenceConnection as jest.Mock).mockResolvedValue(undefined);
+            renderModal(store);
+            const {start} = useRingtone();
+            expect(start).toHaveBeenCalledTimes(1);
+
+            await act(async () => {
+                fireEvent.click(screen.getByText('Accept'));
+            });
+            expect(screen.getByTestId('incoming-call-modal')).toBeInTheDocument();
+            expect(start).toHaveBeenCalledTimes(1);
+
+            await act(async () => {
+                jest.advanceTimersByTime(30000);
+            });
+
+            expect(dismissIncomingCall).not.toHaveBeenCalled();
+            // eslint-disable-next-line @typescript-eslint/no-explicit-any
+            expect((store as any).dispatchedActions).toContainEqual(incomingCallCleared({channelID: 'ch-1', roomID: 'room-1'}));
+        });
+    });
+
+    it('starts the countdown bar at the time left, not full', () => {
+        const store = makeStore(
+            {status: 'idle'},
+            {byChannelID: {'ch-1': makeCall({receivedAt: Date.now() - 15000})}},
+        );
+        renderModal(store);
+
+        const width = parseFloat(screen.getByTestId('incoming-call-countdown').style.width);
+        expect(width).toBeLessThanOrEqual(50);
+        expect(width).toBeGreaterThan(45);
+    });
+
     it('shows the newest non-dismissed call when several channels ring at once', () => {
         const store = makeStore(
             {status: 'idle'},

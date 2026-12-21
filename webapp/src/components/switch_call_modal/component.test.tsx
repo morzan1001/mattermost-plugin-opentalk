@@ -14,14 +14,16 @@ import {PLUGIN_STATE_KEY} from '../../util/selectors';
 
 const stateKey = PLUGIN_STATE_KEY;
 
-const mockCall = {
-    channelID: 'ch-1',
-    roomID: 'room-1',
-    hostUserID: 'host-user-1',
-    hostName: 'Bob Caller',
-    receivedAt: 1715000000000,
-    dismissed: false,
-};
+function mockCall() {
+    return {
+        channelID: 'ch-1',
+        roomID: 'room-1',
+        hostUserID: 'host-user-1',
+        hostName: 'Bob Caller',
+        receivedAt: Date.now(),
+        dismissed: false,
+    };
+}
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 function makeStore(sessionOverrides: any = {}, incomingCalls: any = {byChannelID: {}}) {
@@ -87,7 +89,7 @@ describe('SwitchCallModal', () => {
     it('returns null when user is idle (IncomingCallModal handles that case)', () => {
         const store = makeStore(
             {status: 'idle'},
-            {byChannelID: {'ch-1': mockCall}},
+            {byChannelID: {'ch-1': mockCall()}},
         );
         const {container} = renderModal(store);
         expect(screen.queryByTestId('switch-call-modal')).not.toBeInTheDocument();
@@ -97,7 +99,7 @@ describe('SwitchCallModal', () => {
     it('renders modal when user is in another call AND there is an incoming call', () => {
         const store = makeStore(
             {status: 'connected', channelID: 'ch-live'},
-            {byChannelID: {'ch-1': mockCall}},
+            {byChannelID: {'ch-1': mockCall()}},
         );
         renderModal(store);
         expect(screen.getByTestId('switch-call-modal')).toBeInTheDocument();
@@ -110,7 +112,7 @@ describe('SwitchCallModal', () => {
     it('renders modal while the session is leaving the current meeting', () => {
         const store = makeStore(
             {status: 'leaving', channelID: 'ch-live'},
-            {byChannelID: {'ch-1': mockCall}},
+            {byChannelID: {'ch-1': mockCall()}},
         );
         renderModal(store);
         expect(screen.getByTestId('switch-call-modal')).toBeInTheDocument();
@@ -119,7 +121,7 @@ describe('SwitchCallModal', () => {
     it('returns null when every ringing entry is dismissed', () => {
         const store = makeStore(
             {status: 'connected', channelID: 'ch-live'},
-            {byChannelID: {'ch-1': {...mockCall, dismissed: true}}},
+            {byChannelID: {'ch-1': {...mockCall(), dismissed: true}}},
         );
         const {container} = renderModal(store);
         expect(screen.queryByTestId('switch-call-modal')).not.toBeInTheDocument();
@@ -129,7 +131,7 @@ describe('SwitchCallModal', () => {
     it('hidden when the ringing call is the channel the session is connecting to', () => {
         const store = makeStore(
             {status: 'connecting', channelID: 'ch-1'},
-            {byChannelID: {'ch-1': mockCall}},
+            {byChannelID: {'ch-1': mockCall()}},
         );
         const {container} = renderModal(store);
         expect(screen.queryByTestId('switch-call-modal')).not.toBeInTheDocument();
@@ -139,7 +141,7 @@ describe('SwitchCallModal', () => {
     it('visible when the session is connecting to a different channel than the ringing call', () => {
         const store = makeStore(
             {status: 'connecting', channelID: 'ch-other'},
-            {byChannelID: {'ch-1': mockCall}},
+            {byChannelID: {'ch-1': mockCall()}},
         );
         renderModal(store);
         expect(screen.getByTestId('switch-call-modal')).toBeInTheDocument();
@@ -148,7 +150,7 @@ describe('SwitchCallModal', () => {
     it('hidden when the ringing call is the channel the session is connected to', () => {
         const store = makeStore(
             {status: 'connected', channelID: 'ch-1'},
-            {byChannelID: {'ch-1': mockCall}},
+            {byChannelID: {'ch-1': mockCall()}},
         );
         const {container} = renderModal(store);
         expect(screen.queryByTestId('switch-call-modal')).not.toBeInTheDocument();
@@ -159,7 +161,7 @@ describe('SwitchCallModal', () => {
         jest.useFakeTimers();
         const store = makeStore(
             {status: 'connected'},
-            {byChannelID: {'ch-1': mockCall}},
+            {byChannelID: {'ch-1': mockCall()}},
         );
         renderModal(store);
 
@@ -194,7 +196,7 @@ describe('SwitchCallModal', () => {
     });
 
     it('switches through the controller and clears the ring once the session moved to the caller', async () => {
-        const store = makeStore({status: 'connected', channelID: 'ch-0'}, {byChannelID: {'ch-1': mockCall}});
+        const store = makeStore({status: 'connected', channelID: 'ch-0'}, {byChannelID: {'ch-1': mockCall()}});
         (switchConference as jest.Mock).mockImplementation(async () => {
             store.dispatch({type: 'test/session', session: {status: 'connecting', channelID: 'ch-1'}});
         });
@@ -210,7 +212,7 @@ describe('SwitchCallModal', () => {
     });
 
     it('keeps the ring and re-enables the buttons when the switch was refused', async () => {
-        const store = makeStore({status: 'connected', channelID: 'ch-0'}, {byChannelID: {'ch-1': mockCall}});
+        const store = makeStore({status: 'connected', channelID: 'ch-0'}, {byChannelID: {'ch-1': mockCall()}});
         renderModal(store);
 
         await act(async () => {
@@ -220,5 +222,44 @@ describe('SwitchCallModal', () => {
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
         expect((store as any).dispatchedActions).not.toContainEqual(incomingCallCleared({channelID: 'ch-1', roomID: 'room-1'}));
         expect(screen.getByText('Switch')).not.toBeDisabled();
+    });
+
+    describe('ring timeout', () => {
+        afterEach(() => {
+            jest.useRealTimers();
+        });
+
+        it('declines a ring the user ignored once it times out', async () => {
+            jest.useFakeTimers();
+            const store = makeStore({status: 'connected', channelID: 'ch-0'}, {byChannelID: {'ch-1': mockCall()}});
+            renderModal(store);
+
+            await act(async () => {
+                jest.advanceTimersByTime(29999);
+            });
+            expect(dismissIncomingCall).not.toHaveBeenCalled();
+
+            await act(async () => {
+                jest.advanceTimersByTime(1);
+            });
+            expect(dismissIncomingCall).toHaveBeenCalledWith('ch-1', 'room-1');
+        });
+
+        it('lets a ring time out without a decline after the user tried to switch', async () => {
+            jest.useFakeTimers();
+            const store = makeStore({status: 'connected', channelID: 'ch-0'}, {byChannelID: {'ch-1': mockCall()}});
+            renderModal(store);
+
+            await act(async () => {
+                fireEvent.click(screen.getByText('Switch'));
+            });
+            await act(async () => {
+                jest.advanceTimersByTime(30000);
+            });
+
+            expect(dismissIncomingCall).not.toHaveBeenCalled();
+            // eslint-disable-next-line @typescript-eslint/no-explicit-any
+            expect((store as any).dispatchedActions).toContainEqual(incomingCallCleared({channelID: 'ch-1', roomID: 'room-1'}));
+        });
     });
 });

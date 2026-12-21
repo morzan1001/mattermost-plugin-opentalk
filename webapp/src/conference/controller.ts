@@ -31,6 +31,7 @@ import {
     consentReset,
     consentStateSet,
 } from '../store/slice_consent';
+import {incomingCallCleared, incomingCallsExpired} from '../store/slice_incoming_calls';
 import {noticeSet} from '../store/slice_notice';
 import {
     participantAdded,
@@ -135,6 +136,9 @@ async function tearDownActiveConference(): Promise<void> {
         activeStore.dispatch(participantsReset());
         activeStore.dispatch(waitingRoomSet([]));
         activeStore.dispatch(consentReset());
+
+        // A ring ignored during the call must not surface in the idle ring prompt once it ends.
+        activeStore.dispatch(incomingCallsExpired({now: Date.now()}));
         activeStore.dispatch(disconnected());
     }
 
@@ -288,6 +292,9 @@ async function establishConference(
             participants: participants.map(toParticipantInfo),
         }));
         store.dispatch(waitingRoomSet(data.waitingRoom));
+
+        // Joining through the post or the toast answers a ring for this call too.
+        store.dispatch(incomingCallCleared({channelID, roomID}));
         if (data.consent) {
             store.dispatch(consentStateSet(data.consent));
         }

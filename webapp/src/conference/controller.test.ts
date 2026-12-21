@@ -199,8 +199,9 @@ import {JoinCancelledError, SessionEndedError, type ConnectedEvent} from './sign
 
 import {endMeeting, getOrCreateDeviceSecret, heartbeat, joinMeeting, RestError} from '../client/rest';
 import pluginReducer from '../store/reducer';
+import {incomingCallReceived, INCOMING_CALL_FRESHNESS_MS} from '../store/slice_incoming_calls';
 import {sessionReducer, setCamEnabled} from '../store/slice_session';
-import {selectSession} from '../util/selectors';
+import {selectIncomingCallsByChannelID, selectSession} from '../util/selectors';
 
 const helpers = require('./controller.test.helpers');
 
@@ -2382,5 +2383,33 @@ describe('consent (controller 3.0)', () => {
 
         expect(lkRoom().enableMic).toHaveBeenCalled();
         expect(store.getState()[PLUGIN_KEY].consent.features).toEqual([]);
+    });
+});
+
+describe('rings around a call', () => {
+    const ring = (channelID: string, receivedAt: number) => incomingCallReceived({channelID, roomID: `room-${channelID}`, hostUserID: 'host', hostName: 'Bob', receivedAt});
+
+    it('answers a ring for the call once it is joined another way', async () => {
+        const store = makePluginStore();
+        store.dispatch(ring('ch-1', Date.now()));
+        startConferenceConnection('room-ch-1', 'ch-1', 'Alice', store);
+        await Promise.resolve();
+
+        c().trigger('connected', joinedEvent());
+
+        expect(selectIncomingCallsByChannelID(store.getState())).toEqual({});
+    });
+
+    it('drops rings that aged out during the call when it ends, keeping fresh ones', async () => {
+        const store = makePluginStore();
+        startConferenceConnection('room-1', 'ch-1', 'Alice', store);
+        await Promise.resolve();
+        c().trigger('connected', joinedEvent());
+        store.dispatch(ring('ch-old', Date.now() - INCOMING_CALL_FRESHNESS_MS));
+        store.dispatch(ring('ch-new', Date.now()));
+
+        await leaveActiveConference();
+
+        expect(Object.keys(selectIncomingCallsByChannelID(store.getState()))).toEqual(['ch-new']);
     });
 });
