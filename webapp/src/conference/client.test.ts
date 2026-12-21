@@ -93,8 +93,8 @@ describe('OpenTalkConferenceClient', () => {
         expect(onConnected).toHaveBeenCalled();
         expect(client.getState()).toBe('connected');
         expect(client.getParticipants()).toEqual([
-            {id: 'self-id', displayName: 'self-name', role: 'moderator'},
-            {id: 'u', displayName: 'alice', role: 'user', kind: 'guest'},
+            {id: 'self-id', displayName: 'self-name', role: 'moderator', kind: undefined, isRoomOwner: true, handRaised: false},
+            {id: 'u', displayName: 'alice', role: 'user', kind: 'guest', isRoomOwner: false, handRaised: false},
         ]);
     });
 
@@ -148,7 +148,7 @@ describe('OpenTalkConferenceClient', () => {
         emit(ws, {namespace: 'core', payload: {message: 'participant_connected', participant_id: 'u2', connection_id: 'c-2', peer_data: {core: {display_name: 'bob', role: 'user', participation_kind: 'guest'}}}});
         emit(ws, {namespace: 'core', payload: {message: 'participant_disconnected', participant_id: 'u2', connection_id: 'c-2', reason: 'leave'}});
 
-        expect(onJoined).toHaveBeenCalledWith({id: 'u2', displayName: 'bob', role: 'user', kind: 'guest'});
+        expect(onJoined).toHaveBeenCalledWith({id: 'u2', displayName: 'bob', role: 'user', kind: 'guest', isRoomOwner: false, handRaised: false});
         expect(onLeft).toHaveBeenCalledWith({id: 'u2'});
     });
 });

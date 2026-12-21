@@ -3,6 +3,11 @@
  * SPDX-FileCopyrightText: OpenTalk GmbH <mail@opentalk.eu>
  */
 
+import type {ConsentState} from './consent';
+import type {LivekitCredentials} from './livekit';
+import type {ModeratorData} from './moderation';
+import type {RaiseHandsPeerState, RaiseHandsState} from './raise_hands';
+
 // Incoming shapes are as delivered by SignalingSocket: keys camelCased,
 // values (enums included) left in their snake_case wire form.
 
@@ -33,12 +38,8 @@ export interface Participant {
     displayName: string;
     role?: ParticipantRole;
     kind?: ParticipantKind;
-}
-
-export interface Capabilities {
-    consent: boolean;
-    mediaEncryptionKey?: string;
-    participationKind?: ParticipantKind;
+    isRoomOwner?: boolean;
+    handRaised?: boolean;
 }
 
 // The roomserver rejects names over 255 UTF-8 bytes; 100 characters is its rename limit.
@@ -60,16 +61,32 @@ export type CoreEnterAction = 'enterRoom' | 'enterWaitingRoom';
 export interface CoreJoinedLobby {
     action: 'joinedLobby';
     participantId: string;
+    connectionId: string;
     canEnter: boolean;
 
     // Set when the server already holds a name for us; sending another one is an error.
     displayName?: string;
+
+    // 3.0 only: a client-side hint the server does not enforce.
+    joinMutedAndCameraOff?: boolean;
+}
+
+// 3.0 only, sent to lobby and waiting-room connections.
+export interface CoreLobbyRoomParametersChanged {
+    action: 'lobbyRoomParametersChanged';
+    change: {joinMutedAndCameraOff?: boolean};
 }
 
 export interface CorePeerState {
     displayName: string;
     role: ParticipantRole;
     participationKind: string;
+    isRoomOwner: boolean;
+}
+
+export interface CorePeerData {
+    core?: CorePeerState;
+    raiseHands?: RaiseHandsPeerState;
 }
 
 export interface CoreJoinSuccess {
@@ -82,22 +99,27 @@ export interface CoreJoinSuccess {
 
     // Module ids are map keys, so they arrive camelCased (media_encryption -> mediaEncryption).
     moduleData: {
-        livekit?: {publicUrl: string; token: string};
-        consent?: object;
+        livekit?: LivekitCredentials;
+        raiseHands?: RaiseHandsState;
+        moderation?: ModeratorData;
+        consent?: ConsentState;
         mediaEncryption?: {key: string};
     };
     participants: Array<{
         id: string;
         connections: Array<{connectionId: string}>;
-        moduleData: {core?: CorePeerState};
+        moduleData: CorePeerData;
     }>;
+
+    // Null for rooms without an event.
+    eventInfo: {e2eEncryption: boolean} | null;
 }
 
 export interface CoreParticipantConnected {
     action: 'participantConnected';
     participantId: string;
     connectionId: string;
-    peerData?: {core?: CorePeerState};
+    peerData?: CorePeerData;
 }
 
 export interface CoreParticipantDisconnected {
@@ -113,6 +135,23 @@ export type RoomCloseReason =
     | 'time_limit_reached'
     | 'idle_timeout_reached'
     | 'room_deleted';
+
+// Sent to moderators only.
+export interface CoreJoinedWaitingRoom {
+    action: 'joinedWaitingRoom';
+    participantId: string;
+    connectionIds: string[];
+    joinedAt: string;
+    displayName: string;
+}
+
+export interface CoreLeftWaitingRoom {
+    action: 'leftWaitingRoom';
+
+    // Really `id`, unlike every other participant reference.
+    id: string;
+    connectionIds: string[];
+}
 
 export interface CoreClosing {
     action: 'closing';
@@ -131,12 +170,4 @@ export type CoreError =
 export interface CoreErrorMessage {
     action: 'error';
     error: CoreError;
-}
-
-export function capabilitiesOf(join: CoreJoinSuccess): Capabilities {
-    return {
-        consent: 'consent' in join.enabledModules || join.moduleData.consent !== undefined,
-        mediaEncryptionKey: join.moduleData.mediaEncryption?.key,
-        participationKind: participantKind(join.participationKind),
-    };
 }

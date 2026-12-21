@@ -178,36 +178,73 @@ describe('ConferenceRoom join', () => {
 
         expect(room.getState()).toBe('connected');
         expect(onConnected).toHaveBeenCalledWith({
-            self: {id: 'self-id', displayName: 'Alice Adams', role: 'moderator'},
+            self: {id: 'self-id', displayName: 'Alice Adams', role: 'moderator', kind: undefined, isRoomOwner: true, handRaised: false},
             peers: [
-                {id: 'bob', displayName: 'Bob', role: 'user', kind: 'guest'},
-                {id: 'carol', displayName: 'Carol', role: 'moderator', kind: 'registered'},
+                {id: 'bob', displayName: 'Bob', role: 'user', kind: 'guest', isRoomOwner: false, handRaised: false},
+                {id: 'carol', displayName: 'Carol', role: 'moderator', kind: 'registered', isRoomOwner: false, handRaised: false},
             ],
             isRoomOwner: true,
             livekit: {url: 'https://lk.example', token: 'lk-jwt'},
-            capabilities: {consent: false, mediaEncryptionKey: undefined, participationKind: undefined},
+            raiseHandsEnabled: true,
+            joinMutedAndCameraOff: false,
+            waitingRoom: [],
+            consent: undefined,
         });
         expect(room.getParticipants().map((p) => p.id)).toEqual(['self-id', 'bob', 'carol']);
     });
 
-    it('reads the 3.0 join_success extras into the capabilities', async () => {
+    it('reads the 3.0 join_success extras: own kind, guest role, consent state, join muted', async () => {
         const {room, ws, joined} = await startRoom();
         const onConnected = jest.fn();
         room.on('connected', onConnected);
-        emitCore(ws, joinedLobby({join_muted_and_camera_off: false}));
+        emitCore(ws, joinedLobby({join_muted_and_camera_off: true}));
         emitCore(ws, joinSuccess({
             role: 'guest',
             participation_kind: 'unregistered',
             is_room_owner: false,
             enabled_modules: {consent: [], core: [], livekit: []},
-            participants: [peer('owner', {display_name: 'Owner', role: 'moderator', participation_kind: 'registered'})],
+            module_data: {consent: {features: [{feature: 'recording'}], consent_given: false}},
+            participants: [peer('owner', {display_name: 'Owner', role: 'moderator', participation_kind: 'registered', is_room_owner: true})],
         }));
         await joined;
 
         const event = onConnected.mock.calls[0][0];
-        expect(event.self).toEqual({id: 'self-id', displayName: 'Alice Adams', role: 'guest'});
+        expect(event.self).toEqual({id: 'self-id', displayName: 'Alice Adams', role: 'guest', kind: 'guest', isRoomOwner: false, handRaised: false});
+        expect(event.peers[0]).toMatchObject({id: 'owner', role: 'moderator', kind: 'registered', isRoomOwner: true});
         expect(event.isRoomOwner).toBe(false);
-        expect(event.capabilities).toEqual({consent: true, mediaEncryptionKey: undefined, participationKind: 'guest'});
+        expect(event.consent).toEqual({features: [{feature: 'recording'}], given: false});
+        expect(event.joinMutedAndCameraOff).toBe(true);
+        expect(event.livekit).toBeUndefined();
+        expect(event.raiseHandsEnabled).toBe(false);
+    });
+
+    it('takes a lobby parameter change of join_muted_and_camera_off into the join', async () => {
+        const {room, ws, joined} = await startRoom();
+        const onConnected = jest.fn();
+        room.on('connected', onConnected);
+        emitCore(ws, joinedLobby({can_enter: false, join_muted_and_camera_off: false}));
+        emitCore(ws, {message: 'in_waiting_room'});
+        emitCore(ws, {message: 'lobby_room_parameters_changed', change: {join_muted_and_camera_off: true}});
+        emitModeration(ws, {message: 'accepted'});
+        emitCore(ws, joinSuccess({role: 'guest', is_room_owner: false}));
+        await joined;
+
+        expect(onConnected.mock.calls[0][0].joinMutedAndCameraOff).toBe(true);
+    });
+
+    it.each([
+        ['a media_encryption key (3.0)', {module_data: {media_encryption: {key: 'a2V5'}, livekit: {token: 'jwt', public_url: 'u'}}}],
+        ['an e2e-encrypted event (0.35)', {event_info: {id: 'e', e2e_encryption: true}}],
+    ])('refuses a room with %s before connecting media', async (_name, overrides) => {
+        const {room, ws, joined} = await startRoom();
+        const onConnected = jest.fn();
+        room.on('connected', onConnected);
+        emitCore(ws, joinedLobby());
+        emitCore(ws, joinSuccess(overrides));
+
+        await expect(joined).rejects.toEqual(new SessionEndedError('encrypted'));
+        expect(onConnected).not.toHaveBeenCalled();
+        expect(ws.readyState).toBe(3);
     });
 
     it('waits for admission without a deadline, then re-enters without a name', async () => {
@@ -359,7 +396,7 @@ describe('ConferenceRoom participant tracking', () => {
         emitCore(ws, connected('c-2'));
 
         expect(onJoined).toHaveBeenCalledTimes(1);
-        expect(onJoined).toHaveBeenCalledWith({id: 'dave', displayName: 'Dave', role: 'user', kind: 'guest'});
+        expect(onJoined).toHaveBeenCalledWith({id: 'dave', displayName: 'Dave', role: 'user', kind: 'guest', isRoomOwner: false, handRaised: false});
         expect(room.getParticipants().map((p) => p.id)).toEqual(['self-id', 'dave']);
     });
 
@@ -503,70 +540,366 @@ describe('ConferenceRoom close classification', () => {
     });
 });
 
-describe('ConferenceRoom host moderation senders', () => {
-    it('forceMute() sends a livekit force_mute frame', async () => {
+// Commands carry a transaction id; the payload is what the roomserver acts on.
+function lastCommand(ws: FakeWebSocket): {namespace: string; payload: object} {
+    const {namespace, payload, transaction_id: transactionId} = lastSent(ws) as {namespace: string; payload: object; transaction_id?: number};
+    expect(typeof transactionId).toBe('number');
+    return {namespace, payload};
+}
+
+function lastTransactionId(ws: FakeWebSocket): number {
+    return (lastSent(ws) as {transaction_id: number}).transaction_id;
+}
+
+function lkToken(sub: string): string {
+    const b64url = (o: object) => btoa(JSON.stringify(o)).replace(/\+/g, '-').replace(/\//g, '_').replace(/[=]+$/, '');
+    return `${b64url({alg: 'HS256'})}.${b64url({sub, name: sub})}.sig`;
+}
+
+describe('ConferenceRoom raise hands', () => {
+    it.each([
+        ['raiseHand', {action: 'raise_hand'}],
+        ['lowerHand', {action: 'lower_hand'}],
+        ['enableRaiseHands', {action: 'enable_raise_hands'}],
+        ['disableRaiseHands', {action: 'disable_raise_hands'}],
+    ] as const)('%s() sends a raise_hands command', async (method, payload) => {
         const {room, ws} = await makeConnectedRoom();
-        room.forceMute(['u1', 'u2']);
-        expect(lastSent(ws)).toEqual({namespace: 'livekit', payload: {action: 'force_mute', participants: ['u1', 'u2']}});
+        room[method]();
+        expect(lastCommand(ws)).toEqual({namespace: 'raise_hands', payload});
     });
 
-    it('kick() sends a moderation kick frame', async () => {
+    it('resets one hand or every hand', async () => {
         const {room, ws} = await makeConnectedRoom();
-        room.kick('u1');
-        expect(lastSent(ws)).toEqual({namespace: 'moderation', payload: {action: 'kick', target: 'u1'}});
-    });
-
-    it('ban() sends a moderation ban frame', async () => {
-        const {room, ws} = await makeConnectedRoom();
-        room.ban('u1');
-        expect(lastSent(ws)).toEqual({namespace: 'moderation', payload: {action: 'ban', target: 'u1'}});
-    });
-
-    it('resetRaisedHands(target) sends a moderation reset_raised_hands frame with target', async () => {
-        const {room, ws} = await makeConnectedRoom();
-        room.resetRaisedHands('u1');
-        expect(lastSent(ws)).toEqual({namespace: 'moderation', payload: {action: 'reset_raised_hands', target: 'u1'}});
-    });
-
-    it('resetRaisedHands() with no arg omits the target key', async () => {
-        const {room, ws} = await makeConnectedRoom();
+        room.resetRaisedHands('bob');
+        expect(lastCommand(ws)).toEqual({namespace: 'raise_hands', payload: {action: 'reset_raised_hands', target: 'bob'}});
         room.resetRaisedHands();
-        expect(lastSent(ws)).toEqual({namespace: 'moderation', payload: {action: 'reset_raised_hands'}});
+        expect(lastCommand(ws)).toEqual({namespace: 'raise_hands', payload: {action: 'reset_raised_hands'}});
     });
 
-    it('grantScreenShare() sends a livekit grant_screen_share_permission frame', async () => {
+    it('seeds own and peer hands and the room toggle from join_success', async () => {
+        const {room, ws, joined} = await startRoom();
+        const onConnected = jest.fn();
+        room.on('connected', onConnected);
+        emitCore(ws, joinedLobby());
+        const bob = peer('bob', {display_name: 'Bob'});
+        bob.module_data.raise_hands = {raised_at: 't'};
+        emitCore(ws, joinSuccess({
+            module_data: {raise_hands: {raise_hands_enabled: false, state: {raised_at: 't'}}},
+            participants: [bob, peer('carol', {display_name: 'Carol'})],
+        }));
+        await joined;
+
+        const event = onConnected.mock.calls[0][0];
+        expect(event.raiseHandsEnabled).toBe(false);
+        expect(event.self.handRaised).toBe(true);
+        expect(event.peers.map((p: {id: string; handRaised: boolean}) => [p.id, p.handRaised])).toEqual([['bob', true], ['carol', false]]);
+    });
+
+    it('marks a joining peer whose hand is already up', async () => {
         const {room, ws} = await makeConnectedRoom();
-        room.grantScreenShare(['u1']);
-        expect(lastSent(ws)).toEqual({namespace: 'livekit', payload: {action: 'grant_screen_share_permission', participants: ['u1']}});
+        const onJoined = jest.fn();
+        room.on('participant_joined', onJoined);
+        emitCore(ws, {
+            message: 'participant_connected',
+            participant_id: 'dave',
+            connection_id: 'c-d',
+            peer_data: {core: {display_name: 'Dave', role: 'user', participation_kind: 'guest'}, raise_hands: {raised_at: 't'}},
+        });
+        expect(onJoined.mock.calls[0][0].handRaised).toBe(true);
     });
 
-    it('revokeScreenShare() sends a livekit revoke_screen_share_permission frame', async () => {
+    it('maps hand events, keyed by `participant`', async () => {
         const {room, ws} = await makeConnectedRoom();
-        room.revokeScreenShare(['u1']);
-        expect(lastSent(ws)).toEqual({namespace: 'livekit', payload: {action: 'revoke_screen_share_permission', participants: ['u1']}});
+        const onRaised = jest.fn();
+        const onLowered = jest.fn();
+        room.on('hand_raised', onRaised);
+        room.on('hand_lowered', onLowered);
+
+        emit(ws, {namespace: 'raise_hands', payload: {message: 'hand_raised', participant: 'bob'}});
+        emit(ws, {namespace: 'raise_hands', payload: {message: 'hand_lowered', participant: 'bob'}});
+        emit(ws, {namespace: 'raise_hands', payload: {message: 'raised_hand_reset_by_moderator', issued_by: 'mod', participants: ['carol', 'self-id']}});
+
+        expect(onRaised.mock.calls).toEqual([[{participantId: 'bob'}]]);
+        expect(onLowered.mock.calls).toEqual([[{participantId: 'bob'}], [{participantId: 'carol'}], [{participantId: 'self-id'}]]);
     });
 
-    it('senders are no-ops before the room is connected', () => {
-        const room = new ConferenceRoom(makeFakeAuth());
-        expect(() => room.kick('u1')).not.toThrow();
+    it('reports the room toggle', async () => {
+        const {room, ws} = await makeConnectedRoom();
+        const onToggled = jest.fn();
+        room.on('raise_hands_toggled', onToggled);
+
+        emit(ws, {namespace: 'raise_hands', payload: {message: 'raise_hands_disabled', issued_by: 'mod'}});
+        emit(ws, {namespace: 'raise_hands', payload: {message: 'raise_hands_enabled', issued_by: 'mod'}});
+
+        expect(onToggled.mock.calls).toEqual([[{enabled: false}], [{enabled: true}]]);
     });
 });
 
-describe('ConferenceRoom host moderation inbound', () => {
-    it('emits force_muted on a livekit forceMuted frame', async () => {
+describe('ConferenceRoom moderation', () => {
+    it.each([
+        ['mute', ['bob'], {action: 'mute', participants: ['bob']}],
+        ['kick', 'bob', {action: 'kick', target: 'bob'}],
+        ['ban', 'bob', {action: 'ban', target: 'bob'}],
+        ['accept', 'bob', {action: 'accept', target: 'bob'}],
+    ] as const)('%s() sends a moderation command', async (method, arg, payload) => {
         const {room, ws} = await makeConnectedRoom();
-        const onForceMuted = jest.fn();
-        room.on('force_muted', onForceMuted);
-        emit(ws, {namespace: 'livekit', payload: {message: 'force_muted', moderator: 'mod-1'}});
-        expect(onForceMuted).toHaveBeenCalledWith({moderator: 'mod-1'});
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        (room as any)[method](arg);
+        expect(lastCommand(ws)).toEqual({namespace: 'moderation', payload});
     });
 
-    it('emits hand_lowered with the local id on moderation raisedHandResetByModerator', async () => {
+    it('changes roles with update_role, never a guest role', async () => {
         const {room, ws} = await makeConnectedRoom();
-        const onHandLowered = jest.fn();
-        room.on('hand_lowered', onHandLowered);
-        emitModeration(ws, {message: 'raised_hand_reset_by_moderator', issued_by: 'mod-1'});
-        expect(onHandLowered).toHaveBeenCalledWith({participantId: 'self-id'});
+        room.updateRole('bob', 'moderator');
+        expect(lastCommand(ws)).toEqual({namespace: 'moderation', payload: {action: 'update_role', participant_id: 'bob', new_role: 'moderator'}});
+        room.updateRole('bob', 'user');
+        expect(lastCommand(ws)).toEqual({namespace: 'moderation', payload: {action: 'update_role', participant_id: 'bob', new_role: 'user'}});
+    });
+
+    it('admits everyone by switching the waiting room off', async () => {
+        const {room, ws} = await makeConnectedRoom();
+        room.admitAll();
+        expect(lastCommand(ws)).toEqual({namespace: 'moderation', payload: {action: 'change_waiting_room_state', new_state: 'disabled'}});
+    });
+
+    it('debriefs everyone including the issuer', async () => {
+        const {room, ws} = await makeConnectedRoom();
+        room.debrief();
+        expect(lastCommand(ws)).toEqual({namespace: 'moderation', payload: {action: 'debrief', kick_scope: 'all'}});
+    });
+
+    it('sends nothing before the room is connected', async () => {
+        const {room, ws} = await startRoom();
+        emitCore(ws, joinedLobby());
+        const sentBefore = ws.sent.length;
+        room.kick('bob');
+        room.raiseHand();
+        expect(ws.sent).toHaveLength(sentBefore);
+    });
+
+    it('reports a moderator mute of our microphone', async () => {
+        const {room, ws} = await makeConnectedRoom();
+        const onMuted = jest.fn();
+        room.on('muted', onMuted);
+        emitModeration(ws, {message: 'muted', moderator: 'mod-1'});
+        expect(onMuted).toHaveBeenCalledWith({moderator: 'mod-1'});
+    });
+
+    it('reports role updates', async () => {
+        const {room, ws} = await makeConnectedRoom();
+        const onRole = jest.fn();
+        room.on('role_updated', onRole);
+        emitModeration(ws, {message: 'role_updated', participant_id: 'bob', new_role: 'moderator', issued_by: 'self-id'});
+        expect(onRole).toHaveBeenCalledWith({participantId: 'bob', newRole: 'moderator'});
+    });
+
+    it('ends the session on a 3.0 debrief (sent_to_lobby) and ignores the lobby that follows', async () => {
+        const {room, ws} = await makeConnectedRoom();
+        const onClosed = jest.fn();
+        room.on('closed', onClosed);
+        const sentBefore = ws.sent.length;
+
+        emitModeration(ws, {message: 'sent_to_lobby'});
+        emitCore(ws, joinedLobby({can_enter: false, join_muted_and_camera_off: false}));
+
+        expect(onClosed).toHaveBeenCalledTimes(1);
+        expect(onClosed).toHaveBeenCalledWith({recoverable: false, reason: 'debriefed'});
+        expect(ws.readyState).toBe(3);
+        expect(ws.sent).toHaveLength(sentBefore);
+    });
+
+    it('goes back to waiting when sent to the waiting room and re-enters without a name once admitted', async () => {
+        const {room, ws} = await makeConnectedRoom([peer('bob', {display_name: 'Bob'})]);
+        const onWaiting = jest.fn();
+        const onConnected = jest.fn();
+        room.on('waiting', onWaiting);
+        room.on('connected', onConnected);
+
+        emitModeration(ws, {message: 'waiting_room_updated', new_state: 'for_guests'});
+        emitModeration(ws, {message: 'sent_to_waiting_room'});
+        expect(room.getState()).toBe('waiting');
+        expect(onWaiting).toHaveBeenCalledTimes(1);
+        expect(room.getParticipants().map((p) => p.id)).toEqual(['self-id']);
+
+        emitModeration(ws, {message: 'accepted'});
+        expect(lastSent(ws)).toEqual({namespace: 'core', payload: {action: 'enter_room'}});
+
+        emitCore(ws, joinSuccess({participants: [peer('carol', {display_name: 'Carol'})]}));
+        expect(room.getState()).toBe('connected');
+        expect(onConnected.mock.calls[0][0].peers.map((p: {id: string}) => p.id)).toEqual(['carol']);
+    });
+
+    it('drops the session as recoverable when re-entry after the waiting room stalls', async () => {
+        jest.useFakeTimers();
+        try {
+            const {room, ws} = await makeConnectedRoom();
+            const onClosed = jest.fn();
+            const onError = jest.fn();
+            room.on('closed', onClosed);
+            room.on('error', onError);
+            emitModeration(ws, {message: 'sent_to_waiting_room'});
+            emitModeration(ws, {message: 'accepted'});
+
+            advanceWithEchoes(ws, 20 * 1000);
+
+            expect(onClosed).toHaveBeenCalledWith({recoverable: true});
+            expect(onError).not.toHaveBeenCalled();
+            expect(room.getState()).toBe('closed');
+        } finally {
+            jest.useRealTimers();
+        }
+    });
+});
+
+describe('ConferenceRoom waiting room for moderators', () => {
+    function waitingEntry(id: string, accepted = false): object {
+        return {participant_id: id, connections: [`c-${id}`], accepted, joined_at: 't', display_name: id.toUpperCase(), avatar_url: null};
+    }
+
+    it('seeds the not yet accepted entries from join_success', async () => {
+        const {room, ws, joined} = await startRoom();
+        const onConnected = jest.fn();
+        room.on('connected', onConnected);
+        emitCore(ws, joinedLobby());
+        emitCore(ws, joinSuccess({module_data: {moderation: {waiting_room: 'for_guests', guest_access: true, waiting_room_participants: [waitingEntry('g1'), waitingEntry('g2', true)]}}}));
+        await joined;
+
+        expect(onConnected.mock.calls[0][0].waitingRoom).toEqual([{id: 'g1', displayName: 'G1', joinedAt: 't'}]);
+    });
+
+    it('tracks arrivals and departures per connection and drops admitted participants', async () => {
+        const {room, ws} = await makeConnectedRoom();
+        const onChanged = jest.fn();
+        room.on('waiting_room_changed', onChanged);
+
+        emitCore(ws, {message: 'joined_waiting_room', participant_id: 'g1', connection_ids: ['c1', 'c2'], joined_at: 't', display_name: 'Guest One', avatar_url: null});
+        emitCore(ws, {message: 'joined_waiting_room', participant_id: 'g2', connection_ids: ['c3'], joined_at: 't', display_name: 'Guest Two', avatar_url: null});
+        emitCore(ws, {message: 'left_waiting_room', id: 'g1', connection_ids: ['c1']});
+        expect(onChanged).toHaveBeenCalledTimes(2);
+
+        emitCore(ws, {message: 'left_waiting_room', id: 'g1', connection_ids: ['c2']});
+        emitModeration(ws, {message: 'participant_accepted', participant_id: 'g2'});
+
+        expect(onChanged.mock.calls.map((c) => c[0].map((w: {id: string}) => w.id))).toEqual([['g1'], ['g1', 'g2'], ['g2'], []]);
+    });
+
+    it('takes the waiting list from a promotion and clears it on demotion', async () => {
+        const {room, ws} = await makeConnectedRoom();
+        const onChanged = jest.fn();
+        room.on('waiting_room_changed', onChanged);
+
+        emitModeration(ws, {message: 'role_updated', participant_id: 'self-id', new_role: 'moderator', issued_by: 'owner', moderator_data: {waiting_room: 'for_guests', guest_access: true, waiting_room_participants: [waitingEntry('g1')]}});
+        emitModeration(ws, {message: 'role_updated', participant_id: 'self-id', new_role: 'user', issued_by: 'owner'});
+
+        expect(onChanged.mock.calls.map((c) => c[0].map((w: {id: string}) => w.id))).toEqual([['g1'], []]);
+    });
+});
+
+describe('ConferenceRoom livekit access', () => {
+    it('requests a token and resolves with the answer addressed to this connection', async () => {
+        const {room, ws} = await makeConnectedRoom();
+        const access = room.requestLivekitAccess();
+        expect(lastCommand(ws)).toEqual({namespace: 'livekit', payload: {action: 'create_new_access_token'}});
+        const tid = lastTransactionId(ws);
+
+        // Our other tab sees the same reply; its token names its own connection.
+        emit(ws, {namespace: 'livekit', transaction_id: tid, payload: {message: 'credentials', room: 'r:main', token: lkToken('self-id:c-other-tab'), public_url: 'https://lk.example'}});
+        emit(ws, {namespace: 'livekit', transaction_id: tid + 1, payload: {message: 'credentials', room: 'r:main', token: lkToken('self-id:c-self'), public_url: 'https://unrelated.example'}});
+        emit(ws, {namespace: 'livekit', transaction_id: tid, payload: {message: 'credentials', room: 'r:main', token: lkToken('self-id:c-self'), public_url: 'https://lk.example'}});
+
+        await expect(access).resolves.toEqual({url: 'https://lk.example', token: lkToken('self-id:c-self')});
+    });
+
+    it('rejects when the livekit module answers with an error', async () => {
+        const {room, ws} = await makeConnectedRoom();
+        const onCommandError = jest.fn();
+        room.on('command_error', onCommandError);
+        const access = room.requestLivekitAccess();
+        emit(ws, {namespace: 'livekit', transaction_id: lastTransactionId(ws), payload: {message: 'error', error: 'livekit_unavailable'}});
+
+        await expect(access).rejects.toThrow('livekit: livekit_unavailable');
+        expect(onCommandError).not.toHaveBeenCalled();
+    });
+
+    it('rejects after ten seconds without an answer', async () => {
+        jest.useFakeTimers();
+        try {
+            const {room, ws} = await makeConnectedRoom();
+            const access = room.requestLivekitAccess();
+            advanceWithEchoes(ws, 10 * 1000);
+            await expect(access).rejects.toThrow('no livekit credentials from the signaling server');
+        } finally {
+            jest.useRealTimers();
+        }
+    });
+
+    it('rejects pending and new requests once signaling is gone', async () => {
+        const {room} = await makeConnectedRoom();
+        const access = room.requestLivekitAccess();
+        await room.leave();
+
+        await expect(access).rejects.toThrow('signaling closed');
+        await expect(room.requestLivekitAccess()).rejects.toThrow('signaling is not connected');
+    });
+});
+
+describe('ConferenceRoom consent', () => {
+    it('never sends consent frames to a 0.35 room', async () => {
+        const {room, ws} = await makeConnectedRoom();
+        const sentBefore = ws.sent.length;
+        room.giveConsent([{feature: 'recording'}]);
+        expect(ws.sent).toHaveLength(sentBefore);
+    });
+
+    it('sends exactly the given set to a 3.0 room', async () => {
+        const {room, ws, joined} = await startRoom();
+        emitCore(ws, joinedLobby());
+        emitCore(ws, joinSuccess({enabled_modules: {consent: [], core: []}}));
+        await joined;
+
+        room.giveConsent([{feature: 'recording'}, {feature: 'automatic_meeting_protocol', pseudonymous: true}]);
+        expect(lastCommand(ws)).toEqual({
+            namespace: 'consent',
+            payload: {action: 'consent', features: [{feature: 'recording'}, {feature: 'automatic_meeting_protocol', pseudonymous: true}]},
+        });
+    });
+
+    it('reports required features and only our own consent', async () => {
+        const {room, ws} = await makeConnectedRoom();
+        const onRequired = jest.fn();
+        const onGiven = jest.fn();
+        room.on('consent_required', onRequired);
+        room.on('consent_given', onGiven);
+
+        emit(ws, {namespace: 'consent', payload: {message: 'consent_required', features: [{feature: 'streaming'}], consents_reset: true}});
+        emit(ws, {namespace: 'consent', payload: {message: 'consent_given', participant_id: 'bob'}});
+        emit(ws, {namespace: 'consent', payload: {message: 'consent_given', participant_id: 'self-id'}});
+
+        expect(onRequired).toHaveBeenCalledWith({features: [{feature: 'streaming'}], consentsReset: true});
+        expect(onGiven).toHaveBeenCalledTimes(1);
+    });
+});
+
+describe('ConferenceRoom command errors', () => {
+    it('reports a module error answering one of our commands', async () => {
+        const {room, ws} = await makeConnectedRoom();
+        const onCommandError = jest.fn();
+        room.on('command_error', onCommandError);
+        room.updateRole('bob', 'moderator');
+        emitModeration(ws, {message: 'error', error: 'user_cannot_be_moderator'});
+        emit(ws, {namespace: 'moderation', transaction_id: lastTransactionId(ws), payload: {message: 'error', error: 'user_cannot_be_moderator'}});
+
+        expect(onCommandError.mock.calls).toEqual([[{namespace: 'moderation', error: 'user_cannot_be_moderator'}]]);
+    });
+
+    it("ignores errors answering another tab's command", async () => {
+        const {room, ws} = await makeConnectedRoom();
+        const onCommandError = jest.fn();
+        room.on('command_error', onCommandError);
+        room.raiseHand();
+        emit(ws, {namespace: 'raise_hands', transaction_id: lastTransactionId(ws) + 1000, payload: {message: 'error', error: 'raise_hands_disabled'}});
+
+        expect(onCommandError).not.toHaveBeenCalled();
     });
 });
 

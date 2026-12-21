@@ -3,7 +3,7 @@ import {Provider} from 'react-redux';
 import {createStore} from 'redux';
 
 jest.mock('../../conference/controller', () => ({
-    forceMute: jest.fn(),
+    mute: jest.fn(),
     kick: jest.fn(),
     ban: jest.fn(),
     grantModerator: jest.fn(),
@@ -16,7 +16,7 @@ jest.mock('../../conference/controller', () => ({
 import {ParticipantMenu} from './component';
 
 import {
-    forceMute,
+    mute,
     kick,
     ban,
     grantModerator,
@@ -96,7 +96,7 @@ describe('ParticipantMenu', () => {
         expect(screen.queryByTestId('participant-menu-mute-p1')).not.toBeInTheDocument();
     });
 
-    it('mute item calls forceMute with the participant id and closes the menu', () => {
+    it('mute item calls mute with the participant id and closes the menu', () => {
         const store = makeStore({isHost: true}, {p1: {id: 'p1', displayName: 'Alice'}});
         render(
             <Provider store={store}>
@@ -105,7 +105,7 @@ describe('ParticipantMenu', () => {
         );
         openMenu();
         fireEvent.click(screen.getByTestId('participant-menu-mute-p1'));
-        expect(forceMute).toHaveBeenCalledWith('p1');
+        expect(mute).toHaveBeenCalledWith('p1');
         expect(screen.queryByTestId('participant-menu-mute-p1')).not.toBeInTheDocument();
     });
 
@@ -221,7 +221,7 @@ describe('ParticipantMenu', () => {
         fireEvent.mouseDown(item);
         expect(screen.getByTestId('participant-menu-mute-p1')).toBeInTheDocument();
         fireEvent.click(item);
-        expect(forceMute).toHaveBeenCalledWith('p1');
+        expect(mute).toHaveBeenCalledWith('p1');
     });
 
     it('closes the menu on outside click', () => {

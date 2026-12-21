@@ -1,3 +1,5 @@
+import type {ParticipantKind} from '../conference/signaling/modules/core';
+
 // The session slice reacts to this to drop a pin on a participant who left.
 export const PARTICIPANT_REMOVED = 'opentalk/participants/removed';
 
@@ -9,6 +11,7 @@ const ACTION_TYPES = {
     RESET: 'opentalk/participants/reset',
     HAND_RAISED: 'opentalk/participants/hand_raised',
     HAND_LOWERED: 'opentalk/participants/hand_lowered',
+    ALL_HANDS_LOWERED: 'opentalk/participants/all_hands_lowered',
     MEDIA_CHANGED: 'opentalk/participants/media_changed',
     ROLE_CHANGED: 'opentalk/participants/role_changed',
 } as const;
@@ -17,6 +20,8 @@ export interface ParticipantInfo {
     id: string;
     displayName: string;
     role?: 'moderator' | 'user' | 'guest';
+    kind?: ParticipantKind;
+    isRoomOwner?: boolean;
     isHost?: boolean;
     isSpeaking?: boolean;
     handRaised?: boolean;
@@ -53,6 +58,9 @@ export function handRaised(payload: {participantID: string}) {
 }
 export function handLowered(payload: {participantID: string}) {
     return {type: ACTION_TYPES.HAND_LOWERED, payload};
+}
+export function allHandsLowered() {
+    return {type: ACTION_TYPES.ALL_HANDS_LOWERED};
 }
 export function participantMediaChanged(payload: {id: string; muted?: boolean; cameraOff?: boolean}) {
     return {type: ACTION_TYPES.MEDIA_CHANGED, payload};
@@ -128,6 +136,14 @@ export function participantsReducer(state: ParticipantsState = initial, action: 
             ...state,
             byId: {...state.byId, [participantID]: {...existing, handRaised: false}},
         };
+    }
+    case ACTION_TYPES.ALL_HANDS_LOWERED: {
+        const byId: Record<string, ParticipantInfo> = {};
+        for (const id of state.order) {
+            const p = state.byId[id];
+            byId[id] = p.handRaised ? {...p, handRaised: false} : p;
+        }
+        return {...state, byId};
     }
     case ACTION_TYPES.MEDIA_CHANGED: {
         const {id, muted, cameraOff} = action.payload as {id: string; muted?: boolean; cameraOff?: boolean};

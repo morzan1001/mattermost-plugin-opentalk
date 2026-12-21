@@ -1,3 +1,6 @@
+import {capturesVideo} from '../conference/signaling/modules/consent';
+import {isConsentPending, type ConsentSliceState} from '../store/slice_consent';
+
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type AnyState = any;
 
@@ -42,7 +45,7 @@ export function selectJoinedAt(state: AnyState): number | undefined {
 }
 
 export function selectSession(state: AnyState): import('../store/slice_session').SessionState {
-    return state?.[stateKey]?.session ?? {status: 'idle', participantCount: 0, micEnabled: false, camEnabled: false, screenShareEnabled: false, livekitConnected: false, isHost: false, isRoomOwner: false, expanded: false, minimized: false, raiseHandsEnabled: false, reconnectAttempt: 0};
+    return state?.[stateKey]?.session ?? {status: 'idle', participantCount: 0, micEnabled: false, camEnabled: false, screenShareEnabled: false, livekitConnected: false, screenSharePermitted: false, isHost: false, isRoomOwner: false, expanded: false, minimized: false, raiseHandsEnabled: false, reconnectAttempt: 0};
 }
 
 export function selectMicEnabled(state: AnyState): boolean {
@@ -55,6 +58,18 @@ export function selectCamEnabled(state: AnyState): boolean {
 
 export function selectScreenShareEnabled(state: AnyState): boolean {
     return state?.[stateKey]?.session?.screenShareEnabled === true;
+}
+
+export function selectLivekitConnected(state: AnyState): boolean {
+    return state?.[stateKey]?.session?.livekitConnected === true;
+}
+
+export function selectScreenSharePermitted(state: AnyState): boolean {
+    return state?.[stateKey]?.session?.screenSharePermitted === true;
+}
+
+export function selectRaiseHandsEnabled(state: AnyState): boolean {
+    return state?.[stateKey]?.session?.raiseHandsEnabled === true;
 }
 
 export function selectChannelID(state: AnyState): string | undefined {
@@ -88,6 +103,30 @@ export function selectActiveSpeakers(state: AnyState): string[] {
 export function selectScreenSharerId(state: AnyState): string | undefined {
     const perParticipant = selectTracksPerParticipant(state);
     return selectParticipantOrder(state).find((id) => Boolean(perParticipant[id]?.screenTrackId));
+}
+
+// Waiting room slice
+
+export function selectWaitingParticipants(state: AnyState): Array<import('../conference/signaling/conference_room').WaitingParticipant> {
+    return state?.[stateKey]?.waitingRoom?.participants ?? [];
+}
+
+// Consent slice
+
+const NO_CONSENT: ConsentSliceState = {features: [], given: false, promptOpen: false, shown: [], agreed: []};
+
+export function selectConsent(state: AnyState): ConsentSliceState {
+    return state?.[stateKey]?.consent ?? NO_CONSENT;
+}
+
+// While consent is pending the mic stays off; recording and streaming also hold back video.
+export function selectMicBlockedByConsent(state: AnyState): boolean {
+    return isConsentPending(selectConsent(state));
+}
+
+export function selectVideoBlockedByConsent(state: AnyState): boolean {
+    const consent = selectConsent(state);
+    return isConsentPending(consent) && capturesVideo(consent.features);
 }
 
 // Incoming calls slice

@@ -5,7 +5,7 @@ import {createStore} from 'redux';
 // mock factories can use it to hand instances back to tests.
 jest.mock('./controller.test.helpers', () => {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const reg: {client: any; lk: any; livekitConnectError: Error | null; livekitConnectFactory: (() => Promise<void>) | null; clientConnectFactory: (() => Promise<void>) | null} = {client: null, lk: null, livekitConnectError: null, livekitConnectFactory: null, clientConnectFactory: null};
+    const reg: {client: any; lk: any; lks: any[]; livekitConnectError: Error | null; livekitConnectFactory: (() => Promise<void>) | null; clientConnectFactory: (() => Promise<void>) | null; livekitAccessFactory: (() => Promise<unknown>) | null} = {client: null, lk: null, lks: [], livekitConnectError: null, livekitConnectFactory: null, clientConnectFactory: null, livekitAccessFactory: null};
     return {
         reg,
         setClient(c: unknown) {
@@ -13,6 +13,7 @@ jest.mock('./controller.test.helpers', () => {
         },
         setLiveKit(l: unknown) {
             reg.lk = l;
+            reg.lks.push(l);
         },
     };
 }, {virtual: true});
@@ -52,15 +53,24 @@ jest.mock('./client', () => {
         raiseHand = jest.fn();
         lowerHand = jest.fn();
         enableRaiseHands = jest.fn();
-        sendDebrief = jest.fn();
-        forceMute = jest.fn();
+        disableRaiseHands = jest.fn();
+        resetRaisedHands = jest.fn();
+        debrief = jest.fn();
+        mute = jest.fn();
         kick = jest.fn();
         ban = jest.fn();
-        grantModerator = jest.fn();
-        revokeModerator = jest.fn();
-        resetRaisedHands = jest.fn();
+        updateRole = jest.fn();
+        accept = jest.fn();
+        admitAll = jest.fn();
         grantScreenShare = jest.fn();
         revokeScreenShare = jest.fn();
+        giveConsent = jest.fn();
+        requestLivekitAccess = jest.fn().mockImplementation(() => {
+            if (helpers.reg.livekitAccessFactory) {
+                return helpers.reg.livekitAccessFactory();
+            }
+            return Promise.resolve({url: 'wss://lk.example', token: 'fresh-tok'});
+        });
         getParticipants = jest.fn().mockReturnValue([]);
         getState = jest.fn().mockReturnValue('connected');
     }
@@ -109,6 +119,7 @@ jest.mock('./livekit/room', () => {
         isScreenShareEnabled = jest.fn().mockReturnValue(false);
         getLocalIdentity = jest.fn().mockReturnValue('local-id');
         getLocalScreenTrack = jest.fn().mockReturnValue(undefined);
+        canShareScreen = jest.fn().mockReturnValue(false);
         camTrack: unknown = undefined;
     }
 
@@ -161,23 +172,31 @@ import {
     toggleScreenShare,
     raiseLocalHand,
     lowerLocalHand,
-    forceMute,
+    mute,
     muteAll,
     kick,
     ban,
     grantModerator,
     revokeModerator,
     resetHand,
+    lowerAllHands,
+    setRaiseHandsAllowed,
+    admitParticipant,
+    admitAllWaiting,
+    agreeToConsent,
+    declineConsent,
     grantScreenShare,
     revokeScreenShare,
     _reset,
 } from './controller';
 import {isElectron, getDesktopSources, captureDesktopStream} from './livekit/desktop_capturer';
+import {getMuteOnJoin} from './livekit/devices';
 import {pickScreenSource} from './livekit/screen_picker';
 import * as trackRegistryMock from './livekit/track_registry';
 import {JoinCancelledError, SessionEndedError, type ConnectedEvent} from './signaling/conference_room';
 
 import {endMeeting} from '../client/rest';
+import pluginReducer from '../store/reducer';
 import {sessionReducer, setCamEnabled} from '../store/slice_session';
 import {selectSession} from '../util/selectors';
 
@@ -200,7 +219,9 @@ function joinedEvent(overrides: Partial<ConnectedEvent> = {}): ConnectedEvent {
         self: {id: 'self', displayName: 'Alice'},
         peers: [],
         isRoomOwner: false,
-        capabilities: {consent: false},
+        raiseHandsEnabled: true,
+        joinMutedAndCameraOff: false,
+        waitingRoom: [],
         ...overrides,
     };
 }
@@ -247,6 +268,18 @@ function makeTestStoreWithSession(session: Record<string, unknown>) {
     return store;
 }
 
+// Runs the real plugin reducer, for flows that read slices besides the session.
+function makePluginStore() {
+    dispatched = [];
+    return createStore(
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        (state: any = {[PLUGIN_KEY]: pluginReducer(undefined, {type: '@@INIT'})}, action: AnyAction) => {
+            dispatched.push(action);
+            return {...state, [PLUGIN_KEY]: pluginReducer(state[PLUGIN_KEY], action)};
+        },
+    );
+}
+
 function reconnectAttemptsIn(actions: AnyAction[]): number[] {
     return actions.
         filter((a) => a.type === 'opentalk/session/set_reconnect_attempt').
@@ -266,9 +299,11 @@ beforeEach(() => {
     _reset();
     helpers.reg.client = null;
     helpers.reg.lk = null;
+    helpers.reg.lks = [];
     helpers.reg.livekitConnectError = null;
     helpers.reg.livekitConnectFactory = null;
     helpers.reg.clientConnectFactory = null;
+    helpers.reg.livekitAccessFactory = null;
     dispatched = [];
     mockFetch.mockReset();
     mockFetch.mockResolvedValue({ok: true, json: async () => ({})});
@@ -316,14 +351,14 @@ describe('startConferenceConnection', () => {
     });
 });
 
-describe('"livekit_credentials" client event', () => {
+describe('media connection from the inline join credentials', () => {
     it('surfaces a notice when the media connection cannot be established', async () => {
         const store = makeTestStore();
         startConferenceConnection('room-1', 'ch-1', 'Alice', store);
         await Promise.resolve();
 
         helpers.reg.livekitConnectError = new Error('could not establish pc connection');
-        c().trigger('livekit_credentials', {url: 'wss://livekit.example', token: 'tok'});
+        c().trigger('connected', joinedEvent({livekit: {url: 'wss://livekit.example', token: 'tok'}}));
         await Promise.resolve();
         await Promise.resolve();
 
@@ -338,7 +373,7 @@ describe('"livekit_credentials" client event', () => {
         startConferenceConnection('room-1', 'ch-1', 'Alice', store);
         await Promise.resolve();
 
-        c().trigger('livekit_credentials', {url: 'wss://livekit.example', token: 'tok'});
+        c().trigger('connected', joinedEvent({livekit: {url: 'wss://livekit.example', token: 'tok'}}));
         await Promise.resolve();
         await Promise.resolve();
 
@@ -407,7 +442,37 @@ describe('"connected" client event', () => {
         const session = (store.getState() as Record<string, Record<string, Record<string, unknown>>>)[PLUGIN_KEY].session;
         expect(session.isHost).toBe(true);
         expect(session.isRoomOwner).toBe(false);
-        expect(c().enableRaiseHands).toHaveBeenCalled();
+    });
+
+    it('takes raise hands as the room reports it and never toggles it on join', async () => {
+        const store = makeTestStoreWithSession({});
+        startConferenceConnection('room-1', 'ch-1', 'Alice', store);
+        await Promise.resolve();
+
+        c().trigger('connected', joinedEvent({self: {id: 'p-self', displayName: 'Alice', role: 'moderator'}, isRoomOwner: true, raiseHandsEnabled: false}));
+
+        const session = (store.getState() as Record<string, Record<string, Record<string, unknown>>>)[PLUGIN_KEY].session;
+        expect(session.raiseHandsEnabled).toBe(false);
+        expect(c().enableRaiseHands).not.toHaveBeenCalled();
+    });
+
+    it('carries kind, ownership and raised hands of every participant into the store', async () => {
+        const store = makeTestStore();
+        startConferenceConnection('room-1', 'ch-1', 'Alice', store);
+        await Promise.resolve();
+
+        c().trigger('connected', joinedEvent({
+            self: {id: 'p-self', displayName: 'Alice', role: 'guest', kind: 'guest', isRoomOwner: false, handRaised: true},
+            peers: [{id: 'owner', displayName: 'Olga', role: 'moderator', kind: 'registered', isRoomOwner: true, handRaised: false}],
+            waitingRoom: [{id: 'g1', displayName: 'Guest', joinedAt: 't'}],
+        }));
+
+        const bulkSet = dispatched.find((a) => a.type === 'opentalk/participants/bulk_set');
+        expect(bulkSet?.payload?.participants).toEqual([
+            {id: 'p-self', displayName: 'Alice', role: 'guest', kind: 'guest', isRoomOwner: false, handRaised: true},
+            {id: 'owner', displayName: 'Olga', role: 'moderator', kind: 'registered', isRoomOwner: true, handRaised: false},
+        ]);
+        expect(dispatched.find((a) => a.type === 'opentalk/waiting_room/set')?.payload).toEqual({participants: [{id: 'g1', displayName: 'Guest', joinedAt: 't'}]});
     });
 });
 
@@ -535,6 +600,16 @@ describe('classified drop notices', () => {
         expect(notices()).toHaveLength(1);
         expect(notices()[0].payload).toEqual({kind, message});
         expect(dispatched.map((a) => a.type)).toContain('opentalk/session/disconnected');
+    });
+
+    it('explains that an end-to-end encrypted room cannot be joined from Mattermost', async () => {
+        helpers.reg.clientConnectFactory = () => Promise.reject(new SessionEndedError('encrypted'));
+        const store = makeTestStore();
+        await startConferenceConnection('room-1', 'ch-1', 'Alice', store);
+
+        expect(notices()).toHaveLength(1);
+        expect(notices()[0].payload.message).toContain('end-to-end encrypted');
+        expect(lkRoom()).toBeNull();
     });
 
     it('reports a join the server refuses as full without the join-failure prefix', async () => {
@@ -723,7 +798,7 @@ describe('auto rejoin', () => {
         expect(notices()[0]?.payload?.message).toBe('A moderator removed you from the meeting');
     });
 
-    it('a LiveKit-only drop rejoins and restores the pre-drop camera', async () => {
+    async function connectWithLiveCamera() {
         const store = makeTestStoreWithSession({channelID: 'ch-1', micEnabled: true, camEnabled: true});
         startConferenceConnection('room-1', 'ch-1', 'Alice', store);
         await Promise.resolve();
@@ -735,9 +810,51 @@ describe('auto rejoin', () => {
 
         // The camera went live during the call, as the slice would reflect.
         store.dispatch(setCamEnabled(true));
+        return store;
+    }
 
+    function expectCameraRestored(restoredLk: {enableCam: jest.Mock}) {
+        expect(restoredLk.enableCam).toHaveBeenCalled();
+        expect(trackRegistryMock.register).toHaveBeenCalled();
+        expect(dispatched.some((a) => a.type === 'opentalk/tracks/subscribed' && a.payload?.kind === 'video' && a.payload?.participantId === 'local-id')).toBe(true);
+        expect(dispatched.some((a) => a.type === 'opentalk/session/set_cam_enabled' && a.payload?.value === true)).toBe(true);
+
+        // Mute-on-join stays authoritative for the mic even when it was live before the drop.
+        expect(dispatched.find((a) => a.type === 'opentalk/session/set_mic_enabled' && a.payload?.value === true)).toBeUndefined();
+    }
+
+    it('a LiveKit-only drop reconnects media with fresh credentials and keeps the signaling session', async () => {
+        await connectWithLiveCamera();
+        const droppedLk = lkRoom();
+        const signaling = c();
+
+        dispatched = [];
+        droppedLk.trigger('disconnected', {recoverable: true});
+        await flush();
+
+        expect(signaling.requestLivekitAccess).toHaveBeenCalledTimes(1);
+        expect(signaling.leave).not.toHaveBeenCalled();
+        expect(c()).toBe(signaling);
+        expect(reconnectAttempts()).toEqual([]);
+        expect(dispatched.some((a) => a.type === 'opentalk/session/set_livekit_connected' && a.payload?.value === false)).toBe(true);
+
+        const restoredLk = lkRoom();
+        expect(restoredLk).not.toBe(droppedLk);
+        expect(restoredLk.connect).toHaveBeenCalledWith('wss://lk.example', 'fresh-tok');
+
+        restoredLk.camTrack = {kind: 'video'};
+        jest.mocked(trackRegistryMock.register).mockClear();
+        restoredLk.trigger('connected');
+        await flush();
+
+        expectCameraRestored(restoredLk);
+    });
+
+    it('falls back to a full rejoin when no fresh media credentials arrive', async () => {
+        await connectWithLiveCamera();
         const droppedLk = lkRoom();
         const signalingBeforeDrop = c();
+        helpers.reg.livekitAccessFactory = () => Promise.reject(new Error('no livekit credentials from the signaling server'));
 
         dispatched = [];
         droppedLk.trigger('disconnected', {recoverable: true});
@@ -751,20 +868,26 @@ describe('auto rejoin', () => {
         }));
         await flush();
         const restoredLk = lkRoom();
-        expect(restoredLk).not.toBe(droppedLk);
-
         restoredLk.camTrack = {kind: 'video'};
         jest.mocked(trackRegistryMock.register).mockClear();
         restoredLk.trigger('connected');
         await flush();
 
-        expect(restoredLk.enableCam).toHaveBeenCalled();
-        expect(trackRegistryMock.register).toHaveBeenCalled();
-        expect(dispatched.some((a) => a.type === 'opentalk/tracks/subscribed' && a.payload?.kind === 'video' && a.payload?.participantId === 'local-id')).toBe(true);
-        expect(dispatched.some((a) => a.type === 'opentalk/session/set_cam_enabled' && a.payload?.value === true)).toBe(true);
+        expectCameraRestored(restoredLk);
+    });
 
-        // Mute-on-join stays authoritative for the mic even when it was live before the drop.
-        expect(dispatched.find((a) => a.type === 'opentalk/session/set_mic_enabled' && a.payload?.value === true)).toBeUndefined();
+    it('falls back to a full rejoin when media cannot reconnect with the fresh credentials', async () => {
+        await connectWithLiveCamera();
+        const signalingBeforeDrop = c();
+        dispatched = [];
+
+        helpers.reg.livekitConnectError = new Error('lk down');
+        lkRoom().trigger('disconnected', {recoverable: true});
+        await flush();
+
+        expect(signalingBeforeDrop.requestLivekitAccess).toHaveBeenCalled();
+        expect(signalingBeforeDrop.leave).toHaveBeenCalled();
+        expect(reconnectAttempts()).toEqual([1]);
     });
 
     it('starts exactly one rejoin when signaling and media both drop', async () => {
@@ -1040,8 +1163,7 @@ describe('stale session events after teardown', () => {
         const store1 = makeTestStore();
         startConferenceConnection('room-1', 'ch-1', 'Alice', store1);
         await Promise.resolve();
-        c().trigger('connected', joinedEvent());
-        c().trigger('livekit_credentials', {url: 'wss://lk.example', token: 'tok'});
+        c().trigger('connected', joinedEvent({livekit: {url: 'wss://lk.example', token: 'tok'}}));
         await Promise.resolve();
         await leaveActiveConference();
 
@@ -1049,8 +1171,7 @@ describe('stale session events after teardown', () => {
         const store2 = makeTestStore();
         startConferenceConnection('room-2', 'ch-2', 'Bob', store2);
         await Promise.resolve();
-        c().trigger('connected', joinedEvent({self: {id: 'self', displayName: 'Bob'}}));
-        c().trigger('livekit_credentials', {url: 'wss://lk.example', token: 'tok'});
+        c().trigger('connected', joinedEvent({self: {id: 'self', displayName: 'Bob'}, livekit: {url: 'wss://lk.example', token: 'tok'}}));
         await Promise.resolve();
 
         dispatched = [];
@@ -1183,7 +1304,7 @@ describe('leaveActiveConference', () => {
 });
 
 describe('endActiveMeeting', () => {
-    it('leaves, then ends the meeting of the session channel', async () => {
+    it('ends the meeting through the server while still connected, then leaves, without a debrief', async () => {
         const store = makeTestStore('ch-end');
         setActiveStore(store);
 
@@ -1196,7 +1317,23 @@ describe('endActiveMeeting', () => {
 
         expect(endMeeting).toHaveBeenCalledTimes(1);
         expect(endMeeting).toHaveBeenCalledWith('ch-end');
-        expect(clientRef.leave.mock.invocationCallOrder[0]).toBeLessThan(jest.mocked(endMeeting).mock.invocationCallOrder[0]);
+        expect(jest.mocked(endMeeting).mock.invocationCallOrder[0]).toBeLessThan(clientRef.leave.mock.invocationCallOrder[0]);
+        expect(clientRef.debrief).not.toHaveBeenCalled();
+    });
+
+    it('debriefs everyone in-band before leaving when the server cannot end the meeting', async () => {
+        const store = makeTestStore('ch-end');
+        setActiveStore(store);
+        startConferenceConnection('room-1', 'ch-end', 'Alice', store);
+        await Promise.resolve();
+        c().trigger('connected', joinedEvent({isRoomOwner: true}));
+        const clientRef = c();
+        jest.mocked(endMeeting).mockRejectedValueOnce(new Error('endMeeting failed: 502'));
+
+        await endActiveMeeting();
+
+        expect(clientRef.debrief).toHaveBeenCalledTimes(1);
+        expect(clientRef.debrief.mock.invocationCallOrder[0]).toBeLessThan(clientRef.leave.mock.invocationCallOrder[0]);
     });
 
     it('surfaces a notice and still leaves when the end REST call fails', async () => {
@@ -1372,12 +1509,23 @@ describe('toggleScreenShare', () => {
 
 describe('raiseLocalHand / lowerLocalHand', () => {
     it('proxies raiseLocalHand() to client.raiseHand()', async () => {
-        const store = makeTestStore();
+        const store = makeTestStoreWithSession({});
         startConferenceConnection('room-1', 'ch-1', 'Alice', store);
         await Promise.resolve();
+        c().trigger('connected', joinedEvent({raiseHandsEnabled: true}));
 
         raiseLocalHand();
         expect(c().raiseHand).toHaveBeenCalled();
+    });
+
+    it('raiseLocalHand sends nothing while the room has raising hands turned off', async () => {
+        const store = makeTestStoreWithSession({});
+        startConferenceConnection('room-1', 'ch-1', 'Alice', store);
+        await Promise.resolve();
+        c().trigger('connected', joinedEvent({raiseHandsEnabled: false}));
+
+        raiseLocalHand();
+        expect(c().raiseHand).not.toHaveBeenCalled();
     });
 
     it('proxies lowerLocalHand() to client.lowerHand()', async () => {
@@ -1502,33 +1650,59 @@ describe('host moderation actions', () => {
 
     it('forwards each moderation action to the client', async () => {
         await connectHost();
-        forceMute('p2');
+        mute('p2');
         kick('p2');
         ban('p2');
         grantModerator('p2');
         revokeModerator('p2');
         resetHand('p2');
+        lowerAllHands();
         grantScreenShare('p2');
         revokeScreenShare('p2');
+        admitParticipant('g1');
+        admitAllWaiting();
 
-        expect(c().forceMute).toHaveBeenCalledWith(['p2']);
+        expect(c().mute).toHaveBeenCalledWith(['p2']);
         expect(c().kick).toHaveBeenCalledWith('p2');
         expect(c().ban).toHaveBeenCalledWith('p2');
-        expect(c().grantModerator).toHaveBeenCalledWith('p2');
-        expect(c().revokeModerator).toHaveBeenCalledWith('p2');
-        expect(c().resetRaisedHands).toHaveBeenCalledWith('p2');
+        expect(c().updateRole.mock.calls).toEqual([['p2', 'moderator'], ['p2', 'user']]);
+        expect(c().resetRaisedHands.mock.calls).toEqual([['p2'], []]);
         expect(c().grantScreenShare).toHaveBeenCalledWith(['p2']);
         expect(c().revokeScreenShare).toHaveBeenCalledWith(['p2']);
+        expect(c().accept).toHaveBeenCalledWith('g1');
+        expect(c().admitAll).toHaveBeenCalledTimes(1);
     });
 
-    it('muteAll sends one forceMute with all non-self ids', async () => {
+    it('turns raising hands on and off for the room', async () => {
+        await connectHost();
+        setRaiseHandsAllowed(false);
+        setRaiseHandsAllowed(true);
+
+        expect(c().disableRaiseHands).toHaveBeenCalledTimes(1);
+        expect(c().enableRaiseHands).toHaveBeenCalledTimes(1);
+    });
+
+    it('muteAll sends one mute with all non-self ids', async () => {
         await connectHost();
         c().getParticipants.mockReturnValue([{id: 'p-self'}, {id: 'p2'}, {id: 'p3'}]);
 
         muteAll();
 
-        expect(c().forceMute).toHaveBeenCalledTimes(1);
-        expect(c().forceMute).toHaveBeenCalledWith(['p2', 'p3']);
+        expect(c().mute).toHaveBeenCalledTimes(1);
+        expect(c().mute).toHaveBeenCalledWith(['p2', 'p3']);
+    });
+
+    it('surfaces a rejected command as a translated notice', async () => {
+        await connectHost();
+        dispatched = [];
+
+        c().trigger('command_error', {namespace: 'moderation', error: 'user_cannot_be_moderator'});
+        c().trigger('command_error', {namespace: 'moderation', error: 'some_future_error'});
+
+        expect(dispatched.filter((a) => a.type === 'opentalk/notice/set').map((a) => a.payload)).toEqual([
+            {kind: 'error', message: 'Only signed-in, invited participants can become moderators'},
+            {kind: 'error', message: 'The server rejected the action'},
+        ]);
     });
 
     it('is a no-op when there is no active client', () => {
@@ -1538,8 +1712,8 @@ describe('host moderation actions', () => {
     });
 });
 
-describe('force_muted / role_updated client events', () => {
-    it('force_muted disables the local mic and dispatches setMicEnabled(false)', async () => {
+describe('muted / role_updated client events', () => {
+    it('muted releases the local mic, syncs the button and tells the user', async () => {
         const store = makeTestStore();
         startConferenceConnection('room-1', 'ch-1', 'Alice', store);
         await Promise.resolve();
@@ -1547,12 +1721,16 @@ describe('force_muted / role_updated client events', () => {
             livekit: {url: 'wss://lk.example', token: 'tok'},
         }));
         await Promise.resolve();
+        lkRoom().isMicEnabled.mockReturnValue(true);
 
         dispatched = [];
-        c().trigger('force_muted', {moderator: 'mod-1'});
+        c().trigger('muted', {moderator: 'mod-1'});
+        await Promise.resolve();
+        await Promise.resolve();
 
         expect(lkRoom().disableMic).toHaveBeenCalled();
         expect(dispatched.find((a) => a.type === 'opentalk/session/set_mic_enabled')?.payload?.value).toBe(false);
+        expect(dispatched.find((a) => a.type === 'opentalk/notice/set')?.payload).toEqual({kind: 'info', message: 'A moderator muted your microphone'});
     });
 
     it('role_updated for self dispatches participantRoleChanged and setIsHost', async () => {
@@ -1632,5 +1810,252 @@ describe('LiveKit track events', () => {
         dispatched = [];
         lkRoom().trigger('track_muted', {participantId: 'remote-id', source: 'microphone', muted: true});
         expect(dispatched.find((a) => a.type === 'opentalk/session/set_mic_enabled')).toBeUndefined();
+    });
+});
+
+describe('waiting room for the joiner', () => {
+    const flush = async () => {
+        for (let i = 0; i < 5; i++) {
+            // eslint-disable-next-line no-await-in-loop
+            await Promise.resolve();
+        }
+    };
+
+    it('shows the waiting state while the join waits for admission', async () => {
+        // connect() settles only with join_success, after admission.
+        helpers.reg.clientConnectFactory = () => new Promise<void>(() => { /* admission pending */ });
+        const store = makePluginStore();
+        startConferenceConnection('room-1', 'ch-1', 'Alice', store);
+        await Promise.resolve();
+
+        c().trigger('waiting');
+
+        expect(selectSession(store.getState()).status).toBe('waiting');
+        expect(dispatched.find((a) => a.type === 'opentalk/notice/set')).toBeUndefined();
+    });
+
+    it('releases media when a moderator moves the joined user back, and rejoins media once readmitted', async () => {
+        jest.mocked(getMuteOnJoin).mockReturnValue(false);
+        try {
+            let resolveJoin!: () => void;
+            helpers.reg.clientConnectFactory = () => new Promise<void>((resolve) => {
+                resolveJoin = resolve;
+            });
+            const store = makePluginStore();
+            startConferenceConnection('room-1', 'ch-1', 'Alice', store);
+            await Promise.resolve();
+            c().trigger('connected', joinedEvent({livekit: {url: 'wss://lk.example', token: 'tok'}, peers: [{id: 'bob', displayName: 'Bob'}]}));
+            resolveJoin();
+            await flush();
+            const firstLk = lkRoom();
+            firstLk.trigger('connected');
+            await flush();
+            expect(selectSession(store.getState()).micEnabled).toBe(true);
+
+            dispatched = [];
+            c().trigger('waiting');
+
+            const session = selectSession(store.getState());
+            expect(session).toMatchObject({status: 'waiting', micEnabled: false, livekitConnected: false});
+            expect(firstLk.disconnect).toHaveBeenCalled();
+            expect(c().leave).not.toHaveBeenCalled();
+            expect(store.getState()[PLUGIN_KEY].participants.order).toEqual([]);
+            expect(dispatched.find((a) => a.type === 'opentalk/notice/set')?.payload).toEqual({kind: 'info', message: 'A moderator moved you to the waiting room'});
+
+            c().trigger('connected', joinedEvent({livekit: {url: 'wss://lk.example', token: 'tok-2'}}));
+            expect(selectSession(store.getState()).status).toBe('connected');
+            expect(lkRoom()).not.toBe(firstLk);
+            expect(lkRoom().connect).toHaveBeenCalledWith('wss://lk.example', 'tok-2');
+        } finally {
+            jest.mocked(getMuteOnJoin).mockReturnValue(true);
+        }
+    });
+});
+
+describe('media at join', () => {
+    beforeEach(() => {
+        jest.mocked(getMuteOnJoin).mockReturnValue(false);
+    });
+
+    afterEach(() => {
+        jest.mocked(getMuteOnJoin).mockReturnValue(true);
+    });
+
+    async function joinWith(overrides: Partial<ConnectedEvent>) {
+        const store = makePluginStore();
+        startConferenceConnection('room-1', 'ch-1', 'Alice', store);
+        await Promise.resolve();
+        c().trigger('connected', joinedEvent({livekit: {url: 'wss://lk.example', token: 'tok'}, ...overrides}));
+        lkRoom().trigger('connected');
+        await Promise.resolve();
+        await Promise.resolve();
+        return store;
+    }
+
+    it('publishes the mic when neither mute-on-join nor the room asks otherwise', async () => {
+        await joinWith({});
+        expect(lkRoom().enableMic).toHaveBeenCalled();
+    });
+
+    it('honours join_muted_and_camera_off of the room', async () => {
+        const store = await joinWith({joinMutedAndCameraOff: true});
+        expect(lkRoom().enableMic).not.toHaveBeenCalled();
+        expect(selectSession(store.getState()).livekitConnected).toBe(true);
+    });
+
+    it('reports whether LiveKit lets this participant share the screen, and follows grants', async () => {
+        const store = makePluginStore();
+        startConferenceConnection('room-1', 'ch-1', 'Alice', store);
+        await Promise.resolve();
+        c().trigger('connected', joinedEvent({livekit: {url: 'wss://lk.example', token: 'tok'}}));
+        lkRoom().trigger('connected');
+        expect(selectSession(store.getState()).screenSharePermitted).toBe(false);
+
+        lkRoom().canShareScreen.mockReturnValue(true);
+        lkRoom().trigger('permissions_changed');
+        expect(selectSession(store.getState()).screenSharePermitted).toBe(true);
+    });
+});
+
+describe('room-wide raise hands and the moderator waiting list', () => {
+    it('lowers every hand when a moderator turns raising hands off', async () => {
+        const store = makePluginStore();
+        startConferenceConnection('room-1', 'ch-1', 'Alice', store);
+        await Promise.resolve();
+        c().trigger('connected', joinedEvent({peers: [{id: 'bob', displayName: 'Bob', handRaised: true}]}));
+
+        c().trigger('raise_hands_toggled', {enabled: false});
+
+        expect(selectSession(store.getState()).raiseHandsEnabled).toBe(false);
+        expect(store.getState()[PLUGIN_KEY].participants.byId.bob.handRaised).toBe(false);
+    });
+
+    it('mirrors the waiting list into the store', async () => {
+        const store = makePluginStore();
+        startConferenceConnection('room-1', 'ch-1', 'Alice', store);
+        await Promise.resolve();
+        c().trigger('connected', joinedEvent({isRoomOwner: true}));
+
+        c().trigger('waiting_room_changed', [{id: 'g1', displayName: 'Guest', joinedAt: 't'}]);
+
+        expect(store.getState()[PLUGIN_KEY].waitingRoom.participants).toEqual([{id: 'g1', displayName: 'Guest', joinedAt: 't'}]);
+    });
+});
+
+describe('consent (controller 3.0)', () => {
+    const flush = async () => {
+        for (let i = 0; i < 6; i++) {
+            // eslint-disable-next-line no-await-in-loop
+            await Promise.resolve();
+        }
+    };
+
+    beforeEach(() => {
+        jest.mocked(getMuteOnJoin).mockReturnValue(false);
+    });
+
+    afterEach(() => {
+        jest.mocked(getMuteOnJoin).mockReturnValue(true);
+    });
+
+    async function joinWithConsent(consent: ConnectedEvent['consent']) {
+        const store = makePluginStore();
+        startConferenceConnection('room-1', 'ch-1', 'Alice', store);
+        await Promise.resolve();
+        c().trigger('connected', joinedEvent({livekit: {url: 'wss://lk.example', token: 'tok'}, consent}));
+        lkRoom().trigger('connected');
+        await flush();
+        return store;
+    }
+
+    function mediaFlags(store: ReturnType<typeof makePluginStore>) {
+        const session = selectSession(store.getState());
+        return {mic: session.micEnabled, cam: session.camEnabled, screen: session.screenShareEnabled};
+    }
+
+    it('holds the mic back at join until consent is given, then publishes it', async () => {
+        const store = await joinWithConsent({features: [{feature: 'live_subtitles'}], given: false});
+        expect(lkRoom().enableMic).not.toHaveBeenCalled();
+        expect(store.getState()[PLUGIN_KEY].consent.promptOpen).toBe(true);
+
+        c().trigger('consent_given');
+        await flush();
+
+        expect(lkRoom().enableMic).toHaveBeenCalledTimes(1);
+        expect(mediaFlags(store).mic).toBe(true);
+        expect(store.getState()[PLUGIN_KEY].consent.promptOpen).toBe(false);
+    });
+
+    it('switches mic, camera and screen share off when a recording starts and restores mic and camera after consent', async () => {
+        const store = await joinWithConsent({features: [], given: false});
+        const lk = lkRoom();
+        lk.isMicEnabled.mockReturnValue(true);
+        lk.isCamEnabled.mockReturnValue(true);
+        lk.isScreenShareEnabled.mockReturnValue(true);
+        lk.enableMic.mockClear();
+
+        c().trigger('consent_required', {features: [{feature: 'recording'}], consentsReset: true});
+        await flush();
+
+        expect(lk.disableMic).toHaveBeenCalled();
+        expect(lk.disableCam).toHaveBeenCalled();
+        expect(lk.disableScreenShare).toHaveBeenCalled();
+        expect(mediaFlags(store)).toEqual({mic: false, cam: false, screen: false});
+
+        c().trigger('consent_given');
+        await flush();
+
+        expect(lk.enableMic).toHaveBeenCalledTimes(1);
+        expect(lk.enableCam).toHaveBeenCalledTimes(1);
+        expect(mediaFlags(store)).toEqual({mic: true, cam: true, screen: false});
+    });
+
+    it('keeps the camera for audio-only features', async () => {
+        await joinWithConsent({features: [], given: false});
+        const lk = lkRoom();
+        lk.isMicEnabled.mockReturnValue(true);
+        lk.isCamEnabled.mockReturnValue(true);
+
+        c().trigger('consent_required', {features: [{feature: 'automatic_meeting_protocol', pseudonymous: true}], consentsReset: true});
+        await flush();
+
+        expect(lk.disableMic).toHaveBeenCalled();
+        expect(lk.disableCam).not.toHaveBeenCalled();
+    });
+
+    it('reopens the prompt instead of unmuting while consent is pending', async () => {
+        const store = await joinWithConsent({features: [{feature: 'recording'}], given: false});
+        declineConsent();
+        expect(store.getState()[PLUGIN_KEY].consent.promptOpen).toBe(false);
+        expect(c().giveConsent).not.toHaveBeenCalled();
+
+        await toggleMic();
+        await toggleCam();
+
+        expect(lkRoom().enableMic).not.toHaveBeenCalled();
+        expect(lkRoom().enableCam).not.toHaveBeenCalled();
+        expect(store.getState()[PLUGIN_KEY].consent.promptOpen).toBe(true);
+    });
+
+    it('agrees to exactly the set the prompt shows', async () => {
+        const store = await joinWithConsent({features: [{feature: 'recording'}], given: false});
+
+        agreeToConsent();
+
+        expect(c().giveConsent).toHaveBeenCalledWith([{feature: 'recording'}]);
+        expect(store.getState()[PLUGIN_KEY].consent).toMatchObject({promptOpen: false, agreed: [{feature: 'recording'}]});
+    });
+
+    it('carries consent-held media through a full rejoin', async () => {
+        const store = await joinWithConsent({features: [{feature: 'live_subtitles'}], given: false});
+
+        c().trigger('closed', {recoverable: true});
+        await flush();
+        c().trigger('connected', joinedEvent({livekit: {url: 'wss://lk.example', token: 'tok'}}));
+        lkRoom().trigger('connected');
+        await flush();
+
+        expect(lkRoom().enableMic).toHaveBeenCalled();
+        expect(store.getState()[PLUGIN_KEY].consent.features).toEqual([]);
     });
 });

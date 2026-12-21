@@ -9,6 +9,7 @@ import {
     setMicEnabled,
     setCamEnabled,
     setScreenShareEnabled,
+    setScreenSharePermitted,
     setLivekitConnected,
     setExpanded,
     setMinimized,
@@ -16,6 +17,7 @@ import {
     setIsHost,
     setPinnedParticipant,
     setReconnectAttempt,
+    waitingForAdmission,
 } from './slice_session';
 
 describe('sessionReducer', () => {
@@ -29,6 +31,7 @@ describe('sessionReducer', () => {
             camEnabled: false,
             screenShareEnabled: false,
             livekitConnected: false,
+            screenSharePermitted: false,
             expanded: false,
             minimized: false,
             joinedAt: undefined,
@@ -51,6 +54,7 @@ describe('sessionReducer', () => {
             camEnabled: false,
             screenShareEnabled: false,
             livekitConnected: false,
+            screenSharePermitted: false,
             expanded: false,
             minimized: false,
             joinedAt: undefined,
@@ -75,6 +79,7 @@ describe('sessionReducer', () => {
                 camEnabled: false,
                 screenShareEnabled: false,
                 livekitConnected: false,
+                screenSharePermitted: false,
                 expanded: false,
                 minimized: false,
                 raiseHandsEnabled: true,
@@ -104,6 +109,7 @@ describe('sessionReducer', () => {
                 camEnabled: false,
                 screenShareEnabled: false,
                 livekitConnected: false,
+                screenSharePermitted: false,
                 expanded: false,
                 minimized: false,
                 raiseHandsEnabled: true,
@@ -127,6 +133,7 @@ describe('sessionReducer', () => {
                 camEnabled: true,
                 screenShareEnabled: true,
                 livekitConnected: true,
+                screenSharePermitted: true,
                 expanded: true,
                 minimized: true,
                 joinedAt: 12345,
@@ -144,6 +151,7 @@ describe('sessionReducer', () => {
             camEnabled: false,
             screenShareEnabled: false,
             livekitConnected: false,
+            screenSharePermitted: false,
             expanded: false,
             minimized: false,
             joinedAt: undefined,
@@ -168,6 +176,7 @@ describe('sessionReducer', () => {
                 camEnabled: false,
                 screenShareEnabled: false,
                 livekitConnected: false,
+                screenSharePermitted: false,
                 expanded: true,
                 minimized: false,
                 joinedAt: 99999,
@@ -210,6 +219,24 @@ describe('sessionReducer', () => {
         expect(s.livekitConnected).toBe(true);
         s = sessionReducer(s, setLivekitConnected(false));
         expect(s.livekitConnected).toBe(false);
+    });
+
+    it('toggles screenSharePermitted', () => {
+        let s = sessionReducer(undefined, setScreenSharePermitted(true));
+        expect(s.screenSharePermitted).toBe(true);
+        s = sessionReducer(s, setScreenSharePermitted(false));
+        expect(s.screenSharePermitted).toBe(false);
+    });
+
+    it('connected takes the room raise-hands state from the payload', () => {
+        expect(sessionReducer(undefined, connected({participantCount: 1, raiseHandsEnabled: true})).raiseHandsEnabled).toBe(true);
+        expect(sessionReducer(undefined, connected({participantCount: 1})).raiseHandsEnabled).toBe(false);
+    });
+
+    it('waitingForAdmission keeps the session and collapses the expanded view', () => {
+        const joined = sessionReducer(sessionReducer(undefined, connectStarted({channelID: 'ch', roomID: 'r'})), connected({participantCount: 2}));
+        const next = sessionReducer({...joined, expanded: true}, waitingForAdmission());
+        expect(next).toMatchObject({status: 'waiting', channelID: 'ch', roomID: 'r', expanded: false});
     });
 
     it('setExpanded sets expanded field', () => {

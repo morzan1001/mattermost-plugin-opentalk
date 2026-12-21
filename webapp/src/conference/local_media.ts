@@ -189,9 +189,9 @@ export function bindTrackEvents(lk: LiveKitRoom, store: AnyStore): void {
         if (source === 'microphone') {
             store.dispatch(participantMediaChanged({id: data.participantId, muted: data.muted}));
 
-            // Server-side force-mute of our own track drives the mic button even
-            // when the force_muted signaling frame never arrives. Idempotent
-            // with the user's own mute.
+            // A moderator mute of our own track drives the mic button even when
+            // the moderation:muted frame never arrives. Idempotent with the
+            // user's own mute.
             if (data.muted && data.participantId === lk.getLocalIdentity()) {
                 store.dispatch(setMicEnabled(false));
             }

@@ -10,6 +10,8 @@ const ACTION_TYPES = {
     SET_CAM_ENABLED: 'opentalk/session/set_cam_enabled',
     SET_SCREEN_SHARE_ENABLED: 'opentalk/session/set_screen_share_enabled',
     SET_LIVEKIT_CONNECTED: 'opentalk/session/set_livekit_connected',
+    SET_SCREEN_SHARE_PERMITTED: 'opentalk/session/set_screen_share_permitted',
+    WAITING_FOR_ADMISSION: 'opentalk/session/waiting_for_admission',
     SET_EXPANDED: 'opentalk/session/set_expanded',
     SET_MINIMIZED: 'opentalk/session/set_minimized',
     SET_RAISE_HANDS_ENABLED: 'opentalk/session/set_raise_hands_enabled',
@@ -18,7 +20,7 @@ const ACTION_TYPES = {
     SET_RECONNECT_ATTEMPT: 'opentalk/session/set_reconnect_attempt',
 } as const;
 
-export type SessionStatus = 'idle' | 'connecting' | 'connected' | 'leaving';
+export type SessionStatus = 'idle' | 'connecting' | 'waiting' | 'connected' | 'leaving';
 
 export interface SessionState {
     status: SessionStatus;
@@ -30,6 +32,9 @@ export interface SessionState {
     camEnabled: boolean;
     screenShareEnabled: boolean;
     livekitConnected: boolean;
+
+    // LiveKit grants screen share per participant; without a grant a publish fails with 403.
+    screenSharePermitted: boolean;
     isHost: boolean;
 
     // Room ownership is fixed at connect (OpenTalk is_room_owner = the MM meeting
@@ -60,6 +65,7 @@ const initial: SessionState = {
     camEnabled: false,
     screenShareEnabled: false,
     livekitConnected: false,
+    screenSharePermitted: false,
     isHost: false,
     isRoomOwner: false,
     expanded: false,
@@ -74,8 +80,11 @@ const initial: SessionState = {
 export function connectStarted(payload: {channelID: string; roomID: string}) {
     return {type: ACTION_TYPES.CONNECT_STARTED, payload};
 }
-export function connected(payload: {participantCount: number; isHost?: boolean; isRoomOwner?: boolean; localParticipantId?: string}) {
+export function connected(payload: {participantCount: number; isHost?: boolean; isRoomOwner?: boolean; localParticipantId?: string; raiseHandsEnabled?: boolean}) {
     return {type: ACTION_TYPES.CONNECTED, payload};
+}
+export function waitingForAdmission() {
+    return {type: ACTION_TYPES.WAITING_FOR_ADMISSION};
 }
 export function participantsChanged(payload: {participantCount: number}) {
     return {type: ACTION_TYPES.PARTICIPANTS_CHANGED, payload};
@@ -97,6 +106,9 @@ export function setScreenShareEnabled(value: boolean) {
 }
 export function setLivekitConnected(value: boolean) {
     return {type: ACTION_TYPES.SET_LIVEKIT_CONNECTED, payload: {value}};
+}
+export function setScreenSharePermitted(value: boolean) {
+    return {type: ACTION_TYPES.SET_SCREEN_SHARE_PERMITTED, payload: {value}};
 }
 export function setExpanded(value: boolean) {
     return {type: ACTION_TYPES.SET_EXPANDED, payload: {value}};
@@ -140,10 +152,14 @@ export function sessionReducer(state: SessionState = initial, action: AnyAction)
             isHost: action.payload.isHost === true,
             isRoomOwner: action.payload.isRoomOwner === true,
             localParticipantId: action.payload.localParticipantId,
+            raiseHandsEnabled: action.payload.raiseHandsEnabled === true,
             error: undefined,
             joinedAt: Date.now(),
             reconnectAttempt: 0,
         };
+    case ACTION_TYPES.WAITING_FOR_ADMISSION:
+        // The expanded view only renders a joined call; the mini bar carries the waiting state.
+        return {...state, status: 'waiting', expanded: false};
     case ACTION_TYPES.PARTICIPANTS_CHANGED:
         return {...state, participantCount: action.payload.participantCount};
     case ACTION_TYPES.DISCONNECTED:
@@ -159,6 +175,8 @@ export function sessionReducer(state: SessionState = initial, action: AnyAction)
         return {...state, screenShareEnabled: action.payload.value};
     case ACTION_TYPES.SET_LIVEKIT_CONNECTED:
         return {...state, livekitConnected: action.payload.value};
+    case ACTION_TYPES.SET_SCREEN_SHARE_PERMITTED:
+        return {...state, screenSharePermitted: action.payload.value};
     case ACTION_TYPES.SET_EXPANDED:
         return {...state, expanded: action.payload.value};
     case ACTION_TYPES.SET_MINIMIZED:

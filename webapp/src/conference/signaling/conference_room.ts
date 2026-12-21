@@ -5,29 +5,45 @@
 
 import {EventListener} from './event_listener';
 import {buildFrame} from './frame';
+import {ConsentNamespace, type ConsentFeature, type ConsentGiven, type ConsentRequired} from './modules/consent';
 import {
     CoreNamespace,
-    capabilitiesOf,
     participantKind,
     wireDisplayName,
-    type Capabilities,
     type CoreClosing,
     type CoreEnterAction,
     type CoreErrorMessage,
     type CoreJoinedLobby,
+    type CoreJoinedWaitingRoom,
     type CoreJoinSuccess,
+    type CoreLeftWaitingRoom,
+    type CoreLobbyRoomParametersChanged,
     type CoreParticipantConnected,
     type CoreParticipantDisconnected,
-    type CorePeerState,
+    type CorePeerData,
     type Participant,
     type RoomCloseReason,
 } from './modules/core';
-import {LivekitNamespace} from './modules/livekit';
-import {ModerationNamespace, type KickReason, type KickScope, type ModerationKicked} from './modules/moderation';
+import {LivekitNamespace, tokenSubject, type LivekitCommand, type LivekitCredentials} from './modules/livekit';
+import {
+    ModerationNamespace,
+    type KickReason,
+    type ModerationCommand,
+    type ModerationKicked,
+    type ModerationMuted,
+    type ModerationParticipantAccepted,
+    type ModerationRoleUpdated,
+    type ModerationWaitingParticipant,
+    type ModeratorRole,
+} from './modules/moderation';
+import {RaiseHandsNamespace, type RaiseHandsCommand, type RaiseHandsHandEvent, type RaiseHandsReset} from './modules/raise_hands';
 import {SignalingSocket} from './socket';
 
 // Bounds the signaling handshake; waiting for admission does not count.
 const JOIN_DEADLINE_MS = 20 * 1000;
+
+// LiveKit tokens live 32 s, so a slower answer is useless anyway.
+const LIVEKIT_ACCESS_TIMEOUT_MS = 10 * 1000;
 
 // WebSocket ErrorEvents carry no message, and a rejected upgrade looks like
 // an unreachable server; describe from the room state.
@@ -50,18 +66,47 @@ function isFinalClose(reason: RoomCloseReason): reason is FinalCloseReason {
     return reason === 'room_deleted' || reason === 'time_limit_reached' || reason === 'idle_timeout_reached';
 }
 
-export type EndReason = KickReason | 'banned' | FinalCloseReason | 'room_full';
+// `encrypted`: the room uses end-to-end media encryption, which this client cannot do.
+export type EndReason = KickReason | 'banned' | FinalCloseReason | 'room_full' | 'encrypted';
 
 // The server announces every deliberate end in-band before closing; a close
 // without one is a drop (congestion, restart, network) and worth a reconnect.
 export type ClosedEvent = {recoverable: true} | {recoverable: false; reason: EndReason};
 
+export interface LivekitAccess {
+    url: string;
+    token: string;
+}
+
+export interface WaitingParticipant {
+    id: string;
+    displayName: string;
+    joinedAt: string;
+}
+
+export interface ConsentStatus {
+    features: ConsentFeature[];
+    given: boolean;
+}
+
 export interface ConnectedEvent {
     self: Participant;
     peers: Participant[];
     isRoomOwner: boolean;
-    livekit?: {url: string; token: string};
-    capabilities: Capabilities;
+    livekit?: LivekitAccess;
+    raiseHandsEnabled: boolean;
+    joinMutedAndCameraOff: boolean;
+
+    // Filled for moderators only.
+    waitingRoom: WaitingParticipant[];
+
+    // Set only when the room runs the consent module (controller 3.0).
+    consent?: ConsentStatus;
+}
+
+export interface CommandErrorEvent {
+    namespace: string;
+    error: string;
 }
 
 // Marks a connect() aborted by our own leave(); must not surface as a failed join.
@@ -85,14 +130,18 @@ export class SessionEndedError extends Error {
 
 type EventName =
     | 'connected'
+    | 'waiting'
     | 'participant_joined'
     | 'participant_left'
-    | 'livekit_credentials'
+    | 'waiting_room_changed'
     | 'hand_raised'
     | 'hand_lowered'
     | 'raise_hands_toggled'
-    | 'force_muted'
+    | 'muted'
     | 'role_updated'
+    | 'consent_required'
+    | 'consent_given'
+    | 'command_error'
     | 'closed'
     | 'error';
 
@@ -106,8 +155,37 @@ interface Peer {
     connections: Set<string>;
 }
 
-function peerParticipant(id: string, core: CorePeerState | undefined): Participant {
-    return {id, displayName: core?.displayName ?? id, role: core?.role, kind: participantKind(core?.participationKind)};
+interface Waiting {
+    participant: WaitingParticipant;
+    connections: Set<string>;
+}
+
+interface PendingAccess {
+    resolve: (access: LivekitAccess) => void;
+    reject: (err: Error) => void;
+    timer: ReturnType<typeof setTimeout>;
+}
+
+function peerParticipant(id: string, data: CorePeerData | undefined): Participant {
+    const core = data?.core;
+    return {
+        id,
+        displayName: core?.displayName ?? id,
+        role: core?.role,
+        kind: participantKind(core?.participationKind),
+        isRoomOwner: core?.isRoomOwner === true,
+        handRaised: data?.raiseHands !== undefined,
+    };
+}
+
+function waitingEntries(list: ModerationWaitingParticipant[] | undefined): Map<string, Waiting> {
+    const entries = new Map<string, Waiting>();
+    for (const w of list ?? []) {
+        if (!w.accepted) {
+            entries.set(w.participantId, {participant: {id: w.participantId, displayName: w.displayName, joinedAt: w.joinedAt}, connections: new Set(w.connections)});
+        }
+    }
+    return entries;
 }
 
 // Generic errors (invalid_json, unknown_namespace, slow_down, ...) answer a
@@ -130,20 +208,34 @@ export class ConferenceRoom {
     private sendName = true;
     private lastEnter: CoreEnterAction = 'enterRoom';
     private localId = '';
+    private connectionId = '';
+    private joinMuted = false;
+    private consentEnabled = false;
     private self?: Participant;
     private peers = new Map<string, Peer>();
+    private waiting = new Map<string, Waiting>();
     private joinDeadline?: ReturnType<typeof setTimeout>;
     private settleJoin?: (err?: Error) => void;
+
+    // Replies reach every connection of ours, so other tabs see them too; a
+    // random start keeps their transaction ids from overlapping ours.
+    private readonly firstTransactionId = 1 + Math.floor(Math.random() * (2 ** 31));
+    private nextTransactionId = this.firstTransactionId;
+    private livekitRequests = new Map<number, PendingAccess>();
     private listeners: Record<EventName, Listener[]> = {
         connected: [],
+        waiting: [],
         participant_joined: [],
         participant_left: [],
-        livekit_credentials: [],
+        waiting_room_changed: [],
         hand_raised: [],
         hand_lowered: [],
         raise_hands_toggled: [],
-        force_muted: [],
+        muted: [],
         role_updated: [],
+        consent_required: [],
+        consent_given: [],
+        command_error: [],
         closed: [],
         error: [],
     };
@@ -206,99 +298,115 @@ export class ConferenceRoom {
     }
 
     public raiseHand(): void {
-        if (this.state !== 'connected' || !this.socket) {
-            return;
-        }
-        this.socket.send(buildFrame(CoreNamespace, 'raiseHand', {}));
+        this.raiseHands('raiseHand', {});
     }
 
     public lowerHand(): void {
-        if (this.state !== 'connected' || !this.socket) {
-            return;
-        }
-        this.socket.send(buildFrame(CoreNamespace, 'lowerHand', {}));
+        this.raiseHands('lowerHand', {});
     }
 
-    /** Host-only: turn the raise-hands feature on for the room. OpenTalk
-     * disables it by default, so participants' raiseHand calls no-op until
-     * a moderator enables it. */
     public enableRaiseHands(): void {
-        if (this.state !== 'connected' || !this.socket) {
-            return;
-        }
-        this.socket.send(buildFrame(ModerationNamespace, 'enableRaiseHands', {}));
+        this.raiseHands('enableRaiseHands', {});
     }
 
-    public forceMute(participants: string[]): void {
-        if (this.state !== 'connected' || !this.socket) {
-            return;
-        }
-        this.socket.send(buildFrame(LivekitNamespace, 'forceMute', {participants}));
+    public disableRaiseHands(): void {
+        this.raiseHands('disableRaiseHands', {});
+    }
+
+    // Without a target every raised hand is lowered.
+    public resetRaisedHands(target?: string): void {
+        this.raiseHands('resetRaisedHands', target === undefined ? {} : {target});
+    }
+
+    public mute(participants: string[]): void {
+        this.moderate('mute', {participants});
     }
 
     public kick(target: string): void {
-        if (this.state !== 'connected' || !this.socket) {
-            return;
-        }
-        this.socket.send(buildFrame(ModerationNamespace, 'kick', {target}));
+        this.moderate('kick', {target});
     }
 
     public ban(target: string): void {
-        if (this.state !== 'connected' || !this.socket) {
-            return;
-        }
-        this.socket.send(buildFrame(ModerationNamespace, 'ban', {target}));
+        this.moderate('ban', {target});
     }
 
-    public grantModerator(target: string): void {
-        if (this.state !== 'connected' || !this.socket) {
-            return;
-        }
-        this.socket.send(buildFrame(CoreNamespace, 'grantModeratorRole', {target}));
+    public updateRole(participantId: string, newRole: ModeratorRole): void {
+        this.moderate('updateRole', {participantId, newRole});
     }
 
-    public revokeModerator(target: string): void {
-        if (this.state !== 'connected' || !this.socket) {
-            return;
-        }
-        this.socket.send(buildFrame(CoreNamespace, 'revokeModeratorRole', {target}));
+    public accept(target: string): void {
+        this.moderate('accept', {target});
     }
 
-    public resetRaisedHands(target?: string | string[]): void {
-        if (this.state !== 'connected' || !this.socket) {
-            return;
-        }
-        this.socket.send(buildFrame(ModerationNamespace, 'resetRaisedHands', target === undefined ? {} : {target}));
+    // Also lets every later joiner in without waiting.
+    public admitAll(): void {
+        this.moderate('changeWaitingRoomState', {newState: 'disabled'});
+    }
+
+    // Dismisses everyone including us; the room itself survives.
+    public debrief(): void {
+        this.moderate('debrief', {kickScope: 'all'});
     }
 
     public grantScreenShare(participants: string[]): void {
-        if (this.state !== 'connected' || !this.socket) {
-            return;
-        }
-        this.socket.send(buildFrame(LivekitNamespace, 'grantScreenSharePermission', {participants}));
+        this.livekit('grantScreenSharePermission', {participants});
     }
 
     public revokeScreenShare(participants: string[]): void {
-        if (this.state !== 'connected' || !this.socket) {
-            return;
-        }
-        this.socket.send(buildFrame(LivekitNamespace, 'revokeScreenSharePermission', {participants}));
+        this.livekit('revokeScreenSharePermission', {participants});
     }
 
-    /** Host-only: kick all participants out of the room. Used when ending the
-     * meeting for everyone so connected peers are disconnected on the OpenTalk
-     * side before the host leaves. */
-    public sendDebrief(kickScope: KickScope): void {
-        if (this.state !== 'connected' || !this.socket) {
-            return;
+    public requestLivekitAccess(): Promise<LivekitAccess> {
+        return new Promise((resolve, reject) => {
+            const transactionId = this.livekit('createNewAccessToken', {});
+            if (transactionId === undefined) {
+                reject(new Error('signaling is not connected'));
+                return;
+            }
+            const timer = setTimeout(() => {
+                this.livekitRequests.delete(transactionId);
+                reject(new Error('no livekit credentials from the signaling server'));
+            }, LIVEKIT_ACCESS_TIMEOUT_MS);
+            this.livekitRequests.set(transactionId, {resolve, reject, timer});
+        });
+    }
+
+    // Send exactly the set the user saw, so a feature started meanwhile is not consented to unseen.
+    public giveConsent(features: ConsentFeature[]): void {
+        if (this.consentEnabled) {
+            this.command(ConsentNamespace, 'consent', {features});
         }
-        this.socket.send(buildFrame(ModerationNamespace, 'debrief', {kickScope}));
     }
 
     // Leaving is a plain WebSocket close; the protocol has no leave command.
     public async leave(): Promise<void> {
         this.shutdown();
         this.settleJoin?.(new JoinCancelledError());
+    }
+
+    private raiseHands(action: RaiseHandsCommand, payload: object): void {
+        this.command(RaiseHandsNamespace, action, payload);
+    }
+
+    private moderate(action: ModerationCommand, payload: object): void {
+        this.command(ModerationNamespace, action, payload);
+    }
+
+    private livekit(action: LivekitCommand, payload: object): number | undefined {
+        return this.command(LivekitNamespace, action, payload);
+    }
+
+    private command(namespace: string, action: string, payload: object): number | undefined {
+        if (this.state !== 'connected' || !this.socket) {
+            return undefined;
+        }
+        const transactionId = this.nextTransactionId++;
+        this.socket.send(buildFrame(namespace, action, payload, transactionId));
+        return transactionId;
+    }
+
+    private isOwnTransaction(transactionId: number | undefined): boolean {
+        return transactionId !== undefined && transactionId >= this.firstTransactionId && transactionId < this.nextTransactionId;
     }
 
     private open(url: string): void {
@@ -308,6 +416,7 @@ export class ConferenceRoom {
         this.socket = socket;
         this.listener = listener;
         this.bindSession(listener);
+        this.bindWaitingRoom(listener);
         this.bindModules(listener);
         listener.onAny(logGenericError);
         socket.on('close', () => this.onSocketClose());
@@ -324,8 +433,15 @@ export class ConferenceRoom {
             }
             this.state = 'lobby';
             this.localId = p.participantId;
+            this.connectionId = p.connectionId;
+            this.joinMuted = p.joinMutedAndCameraOff === true;
             this.sendName = p.displayName === undefined;
             this.enter(p.canEnter ? 'enterRoom' : 'enterWaitingRoom');
+        });
+        listener.on(CoreNamespace, 'lobbyRoomParametersChanged', (p: CoreLobbyRoomParametersChanged) => {
+            if (p.change.joinMutedAndCameraOff !== undefined) {
+                this.joinMuted = p.change.joinMutedAndCameraOff;
+            }
         });
         listener.on(CoreNamespace, 'inWaitingRoom', () => {
             if (this.state !== 'lobby') {
@@ -336,6 +452,18 @@ export class ConferenceRoom {
 
             // Admission by a moderator can take any amount of time.
             clearTimeout(this.joinDeadline);
+            this.emit('waiting');
+        });
+        listener.on(ModerationNamespace, 'sentToWaitingRoom', () => {
+            // The socket stays open; LiveKit access is revoked until a moderator readmits us.
+            if (this.state !== 'connected') {
+                return;
+            }
+            this.state = 'waiting';
+            this.sendName = false;
+            this.peers = new Map();
+            this.waiting = new Map();
+            this.emit('waiting');
         });
         listener.on(ModerationNamespace, 'accepted', () => {
             if (this.state !== 'waiting') {
@@ -358,38 +486,118 @@ export class ConferenceRoom {
         listener.on(CoreNamespace, 'joinBlocked', () => this.end('room_full'));
         listener.on(ModerationNamespace, 'kicked', (p: ModerationKicked) => this.end(p.reason));
         listener.on(ModerationNamespace, 'banned', () => this.end('banned'));
+
+        // A 3.0 debrief: the socket would stay open in the lobby, but for us the meeting is over.
+        listener.on(ModerationNamespace, 'sentToLobby', () => this.end('debriefed'));
+    }
+
+    // Only moderators receive these frames.
+    private bindWaitingRoom(listener: EventListener): void {
+        listener.on(CoreNamespace, 'joinedWaitingRoom', (p: CoreJoinedWaitingRoom) => {
+            this.waiting.set(p.participantId, {
+                participant: {id: p.participantId, displayName: p.displayName, joinedAt: p.joinedAt},
+                connections: new Set(p.connectionIds),
+            });
+            this.emitWaiting();
+        });
+        listener.on(CoreNamespace, 'leftWaitingRoom', (p: CoreLeftWaitingRoom) => {
+            const entry = this.waiting.get(p.id);
+            if (!entry) {
+                return;
+            }
+            p.connectionIds.forEach((c) => entry.connections.delete(c));
+            if (entry.connections.size === 0) {
+                this.waiting.delete(p.id);
+                this.emitWaiting();
+            }
+        });
+        listener.on(ModerationNamespace, 'participantAccepted', (p: ModerationParticipantAccepted) => {
+            if (this.waiting.delete(p.participantId)) {
+                this.emitWaiting();
+            }
+        });
     }
 
     private bindModules(listener: EventListener): void {
-        // Answers livekit:create_new_access_token; the join's own credentials come inline.
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        listener.on(LivekitNamespace, 'credentials', (payload: any) => {
-            const url = payload.publicUrl ?? payload.public_url ?? payload.url;
-            const token = payload.token;
-            if (!url || !token) {
-                return;
-            }
-            this.emit('livekit_credentials', {url, token});
+        listener.on(RaiseHandsNamespace, 'handRaised', (p: RaiseHandsHandEvent) => {
+            this.emit('hand_raised', {participantId: p.participant});
         });
-
-        // Force-mute confirmation for the local user: LiveKit does not
-        // auto-mute the publisher, so the client stops its own mic.
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        listener.on(LivekitNamespace, 'forceMuted', (payload: any) => {
-            this.emit('force_muted', {moderator: payload.moderator});
+        listener.on(RaiseHandsNamespace, 'handLowered', (p: RaiseHandsHandEvent) => {
+            this.emit('hand_lowered', {participantId: p.participant});
         });
-
-        // Sent to the participant whose hand a moderator reset; carries
-        // no id, so it is implicitly the local user.
-        listener.on(ModerationNamespace, 'raisedHandResetByModerator', () => {
-            this.emit('hand_lowered', {participantId: this.localId});
+        listener.on(RaiseHandsNamespace, 'raisedHandResetByModerator', (p: RaiseHandsReset) => {
+            p.participants.forEach((participantId) => this.emit('hand_lowered', {participantId}));
         });
-        listener.on(ModerationNamespace, 'raiseHandsEnabled', () => {
+        listener.on(RaiseHandsNamespace, 'raiseHandsEnabled', () => {
             this.emit('raise_hands_toggled', {enabled: true});
         });
-        listener.on(ModerationNamespace, 'raiseHandsDisabled', () => {
+
+        // Clears every hand without per-participant events.
+        listener.on(RaiseHandsNamespace, 'raiseHandsDisabled', () => {
             this.emit('raise_hands_toggled', {enabled: false});
         });
+
+        listener.on(ModerationNamespace, 'muted', (p: ModerationMuted) => {
+            this.emit('muted', {moderator: p.moderator});
+        });
+        listener.on(ModerationNamespace, 'roleUpdated', (p: ModerationRoleUpdated) => this.onRoleUpdated(p));
+
+        listener.on(LivekitNamespace, 'credentials', (p: LivekitCredentials, transactionId?: number) => {
+            const request = transactionId === undefined ? undefined : this.livekitRequests.get(transactionId);
+
+            // Every connection of ours gets the answer; the token names the one that asked.
+            if (!request || tokenSubject(p.token) !== `${this.localId}:${this.connectionId}`) {
+                return;
+            }
+            this.livekitRequests.delete(transactionId!);
+            clearTimeout(request.timer);
+            request.resolve({url: p.publicUrl, token: p.token});
+        });
+
+        listener.on(ConsentNamespace, 'consentRequired', (p: ConsentRequired) => {
+            this.emit('consent_required', {features: p.features, consentsReset: p.consentsReset});
+        });
+        listener.on(ConsentNamespace, 'consentGiven', (p: ConsentGiven) => {
+            if (p.participantId === this.localId) {
+                this.emit('consent_given');
+            }
+        });
+
+        for (const namespace of [RaiseHandsNamespace, ModerationNamespace, LivekitNamespace, ConsentNamespace]) {
+            listener.on(namespace, 'error', (p: {error: string}, transactionId?: number) => this.onCommandError(namespace, p.error, transactionId));
+        }
+    }
+
+    private onCommandError(namespace: string, error: string, transactionId: number | undefined): void {
+        const request = transactionId === undefined ? undefined : this.livekitRequests.get(transactionId);
+        if (request) {
+            this.livekitRequests.delete(transactionId!);
+            clearTimeout(request.timer);
+            request.reject(new Error(`livekit: ${error}`));
+            return;
+        }
+
+        // Errors reach all our connections; only the tab that sent the command reports it.
+        if (this.isOwnTransaction(transactionId)) {
+            const event: CommandErrorEvent = {namespace, error};
+            this.emit('command_error', event);
+        }
+    }
+
+    private onRoleUpdated(p: ModerationRoleUpdated): void {
+        if (p.participantId === this.localId) {
+            this.waiting = waitingEntries(p.newRole === 'moderator' ? p.moderatorData?.waitingRoomParticipants : undefined);
+            this.emitWaiting();
+        }
+        this.emit('role_updated', {participantId: p.participantId, newRole: p.newRole});
+    }
+
+    private emitWaiting(): void {
+        this.emit('waiting_room_changed', this.waitingList());
+    }
+
+    private waitingList(): WaitingParticipant[] {
+        return [...this.waiting.values()].map((w) => w.participant);
     }
 
     private enter(action: CoreEnterAction): void {
@@ -423,24 +631,40 @@ export class ConferenceRoom {
         if (this.state !== 'lobby') {
             return;
         }
+        const md = p.moduleData;
+        if (md.mediaEncryption !== undefined || p.eventInfo?.e2eEncryption === true) {
+            this.end('encrypted');
+            return;
+        }
         this.state = 'connected';
-        this.self = {id: this.localId, displayName: p.displayName, role: p.role};
+        this.consentEnabled = 'consent' in p.enabledModules || md.consent !== undefined;
+        this.self = {
+            id: this.localId,
+            displayName: p.displayName,
+            role: p.role,
+            kind: participantKind(p.participationKind),
+            isRoomOwner: p.isRoomOwner,
+            handRaised: md.raiseHands?.state !== undefined,
+        };
         this.peers = new Map();
         for (const entry of p.participants) {
-            const participant = peerParticipant(entry.id, entry.moduleData.core);
+            const participant = peerParticipant(entry.id, entry.moduleData);
 
             // The list also holds peers that left or wait in the lobby (no connections).
             if (entry.connections.length > 0 && participant.kind !== 'service') {
                 this.peers.set(entry.id, {participant, connections: new Set(entry.connections.map((c) => c.connectionId))});
             }
         }
-        const livekit = p.moduleData.livekit;
+        this.waiting = waitingEntries(md.moderation?.waitingRoomParticipants);
         const event: ConnectedEvent = {
             self: this.self,
             peers: [...this.peers.values()].map((peer) => peer.participant),
             isRoomOwner: p.isRoomOwner,
-            livekit: livekit && {url: livekit.publicUrl, token: livekit.token},
-            capabilities: capabilitiesOf(p),
+            livekit: md.livekit && {url: md.livekit.publicUrl, token: md.livekit.token},
+            raiseHandsEnabled: md.raiseHands?.raiseHandsEnabled === true,
+            joinMutedAndCameraOff: this.joinMuted,
+            waitingRoom: this.waitingList(),
+            consent: this.consentEnabled ? {features: md.consent?.features ?? [], given: md.consent?.consentGiven === true} : undefined,
         };
         this.settleJoin?.();
         this.emit('connected', event);
@@ -456,7 +680,7 @@ export class ConferenceRoom {
             known.connections.add(p.connectionId);
             return;
         }
-        const participant = peerParticipant(p.participantId, p.peerData?.core);
+        const participant = peerParticipant(p.participantId, p.peerData);
         if (participant.kind === 'service') {
             return;
         }
@@ -485,13 +709,25 @@ export class ConferenceRoom {
     private shutdown(): void {
         this.state = 'closed';
         clearTimeout(this.joinDeadline);
+        for (const request of this.livekitRequests.values()) {
+            clearTimeout(request.timer);
+            request.reject(new Error('signaling closed'));
+        }
+        this.livekitRequests.clear();
         this.listener?.dispose();
         this.socket?.disconnect();
     }
 
     private failJoin(err: Error): void {
+        // A failed re-entry after the waiting room ends a session that was already joined.
+        if (!this.settleJoin) {
+            this.shutdown();
+            const event: ClosedEvent = {recoverable: true};
+            this.emit('closed', event);
+            return;
+        }
         this.shutdown();
-        this.settleJoin?.(err);
+        this.settleJoin(err);
         this.emit('error', err);
     }
 

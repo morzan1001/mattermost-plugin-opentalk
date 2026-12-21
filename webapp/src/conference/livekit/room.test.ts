@@ -7,6 +7,7 @@ const mockPublishTrack = jest.fn().mockResolvedValue(undefined);
 const mockUnpublishTrack = jest.fn().mockResolvedValue(undefined);
 const mockSetScreenShareEnabled = jest.fn().mockResolvedValue(undefined);
 let mockIsScreenShareEnabled = false;
+let mockPermissions: {canPublish: boolean; canPublishSources: number[]} | undefined;
 
 jest.mock('livekit-client', () => {
     return {
@@ -21,6 +22,9 @@ jest.mock('livekit-client', () => {
                 identity: 'local-self:conn-1',
                 get isScreenShareEnabled() {
                     return mockIsScreenShareEnabled;
+                },
+                get permissions() {
+                    return mockPermissions;
                 },
             },
         })),
@@ -41,6 +45,7 @@ jest.mock('livekit-client', () => {
             ActiveSpeakersChanged: 'active_speakers_changed',
             TrackMuted: 'track_muted',
             TrackUnmuted: 'track_unmuted',
+            ParticipantPermissionsChanged: 'participant_permissions_changed',
         },
         createLocalAudioTrack: (...args: unknown[]) => mockCreateLocalAudioTrack(...args),
         createLocalVideoTrack: (...args: unknown[]) => mockCreateLocalVideoTrack(...args),
@@ -247,5 +252,74 @@ describe('LiveKitRoom screenshare API', () => {
         expect(r.isScreenShareEnabled()).toBe(false);
         mockIsScreenShareEnabled = true;
         expect(r.isScreenShareEnabled()).toBe(true);
+    });
+});
+
+describe('LiveKitRoom screen-share permission', () => {
+    // Protocol TrackSource values: CAMERA 1, MICROPHONE 2, SCREEN_SHARE 3, SCREEN_SHARE_AUDIO 4.
+    it.each([
+        ['no permissions yet', undefined, false],
+        ['publishing revoked', {canPublish: false, canPublishSources: []}, false],
+        ['camera and microphone only', {canPublish: true, canPublishSources: [1, 2]}, false],
+        ['screen share granted', {canPublish: true, canPublishSources: [1, 2, 3, 4]}, true],
+        ['no source restriction', {canPublish: true, canPublishSources: []}, true],
+    ])('canShareScreen with %s is %s', (_name, permissions, expected) => {
+        mockPermissions = permissions;
+        expect(new LiveKitRoom().canShareScreen()).toBe(expected);
+    });
+
+    it('reports permission changes of the local participant only', () => {
+        const r = new LiveKitRoom();
+        const cb = jest.fn();
+        r.on('permissions_changed', cb);
+        const handler = mockRoomOn.mock.calls.find((c) => c[0] === 'participant_permissions_changed')?.[1];
+
+        handler(undefined, {isLocal: false, identity: 'other:conn'});
+        expect(cb).not.toHaveBeenCalled();
+        handler(undefined, {isLocal: true, identity: 'local-self:conn-1'});
+        expect(cb).toHaveBeenCalledTimes(1);
+    });
+});
+
+describe('LiveKitRoom with our own other tab in the room', () => {
+    const ownOtherTab = {isLocal: false, identity: 'local-self:conn-2'};
+    const peer = {isLocal: false, identity: 'peer:conn-9'};
+
+    function handlerFor(event: string) {
+        return mockRoomOn.mock.calls.find((c) => c[0] === event)?.[1];
+    }
+
+    it('drops its tracks so its audio does not echo', () => {
+        const r = new LiveKitRoom();
+        const subscribed = jest.fn();
+        const unsubscribed = jest.fn();
+        r.on('track_subscribed', subscribed);
+        r.on('track_unsubscribed', unsubscribed);
+
+        handlerFor('track_subscribed')({kind: 'audio'}, {source: 'microphone', isMuted: false}, ownOtherTab);
+        handlerFor('track_unsubscribed')({kind: 'audio'}, {source: 'microphone'}, ownOtherTab);
+        expect(subscribed).not.toHaveBeenCalled();
+        expect(unsubscribed).not.toHaveBeenCalled();
+
+        handlerFor('track_subscribed')({kind: 'audio'}, {source: 'microphone', isMuted: false}, peer);
+        expect(subscribed).toHaveBeenCalledTimes(1);
+    });
+
+    it('ignores its mutes and speaking while keeping our own', () => {
+        const r = new LiveKitRoom();
+        const muted = jest.fn();
+        const speakers = jest.fn();
+        r.on('track_muted', muted);
+        r.on('active_speakers_changed', speakers);
+
+        handlerFor('track_muted')({source: 'microphone'}, ownOtherTab);
+        handlerFor('track_unmuted')({source: 'microphone'}, ownOtherTab);
+        expect(muted).not.toHaveBeenCalled();
+
+        handlerFor('track_muted')({source: 'microphone'}, {isLocal: true, identity: 'local-self:conn-1'});
+        expect(muted).toHaveBeenCalledWith({participantId: 'local-self', source: 'microphone', muted: true});
+
+        handlerFor('active_speakers_changed')([ownOtherTab, peer, {isLocal: true, identity: 'local-self:conn-1'}]);
+        expect(speakers).toHaveBeenCalledWith(['peer', 'local-self']);
     });
 });

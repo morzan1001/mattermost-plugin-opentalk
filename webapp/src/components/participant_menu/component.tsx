@@ -4,7 +4,7 @@ import ReactDOM from 'react-dom';
 import {useSelector} from 'react-redux';
 
 import {
-    forceMute,
+    mute,
     kick,
     ban,
     grantModerator,
@@ -162,7 +162,7 @@ export const ParticipantMenu: React.FC<ParticipantMenuProps> = ({participantId})
                         type='button'
                         data-testid={`participant-menu-mute-${participantId}`}
                         style={itemStyle}
-                        onClick={runAndClose(() => forceMute(participantId))}
+                        onClick={runAndClose(() => mute(participantId))}
                     >
                         {t({de: 'Stummschalten', en: 'Mute'})}
                     </button>

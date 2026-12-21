@@ -12,6 +12,9 @@ import {
     selectCurrentUserId,
     selectCurrentUserLocale,
     selectOAuthConnected,
+    selectMicBlockedByConsent,
+    selectVideoBlockedByConsent,
+    selectWaitingParticipants,
     PLUGIN_STATE_KEY,
 } from './selectors';
 
@@ -217,5 +220,40 @@ describe('selectCurrentDisplayName (re-export from display_name)', () => {
 
     it('returns empty string for null state', () => {
         expect(selectCurrentDisplayName(null)).toBe('');
+    });
+});
+
+describe('consent media blocks', () => {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const withConsent = (consent: Record<string, any>) => ({[KEY]: {consent}});
+
+    it('blocks nothing without a consent slice (controller 0.35)', () => {
+        expect(selectMicBlockedByConsent({})).toBe(false);
+        expect(selectVideoBlockedByConsent({})).toBe(false);
+    });
+
+    it('blocks only the mic for audio-only features', () => {
+        const state = withConsent({features: [{feature: 'live_subtitles'}], given: false});
+        expect(selectMicBlockedByConsent(state)).toBe(true);
+        expect(selectVideoBlockedByConsent(state)).toBe(false);
+    });
+
+    it('blocks mic and video while a recording waits for consent', () => {
+        const state = withConsent({features: [{feature: 'recording'}], given: false});
+        expect(selectMicBlockedByConsent(state)).toBe(true);
+        expect(selectVideoBlockedByConsent(state)).toBe(true);
+    });
+
+    it('lifts every block once consent is given', () => {
+        const state = withConsent({features: [{feature: 'recording'}], given: true});
+        expect(selectMicBlockedByConsent(state)).toBe(false);
+        expect(selectVideoBlockedByConsent(state)).toBe(false);
+    });
+});
+
+describe('selectWaitingParticipants', () => {
+    it('returns the waiting list or an empty list', () => {
+        expect(selectWaitingParticipants({})).toEqual([]);
+        expect(selectWaitingParticipants({[KEY]: {waitingRoom: {participants: [{id: 'g1', displayName: 'G', joinedAt: 't'}]}}})).toHaveLength(1);
     });
 });

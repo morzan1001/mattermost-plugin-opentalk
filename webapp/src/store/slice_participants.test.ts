@@ -7,6 +7,7 @@ import {
     participantsReset,
     handRaised,
     handLowered,
+    allHandsLowered,
     participantRoleChanged,
 } from './slice_participants';
 
@@ -96,6 +97,18 @@ describe('participantsReducer', () => {
         let state = participantsReducer(undefined, participantAdded({participant: p}));
         state = participantsReducer(state, handLowered({participantID: 'a'}));
         expect(state.byId.a.handRaised).toBe(false);
+    });
+
+    it('ALL_HANDS_LOWERED — lowers every raised hand and leaves the rest untouched', () => {
+        let state = participantsReducer(undefined, participantsBulkSet({participants: [
+            {id: 'a', displayName: 'Alice', handRaised: true},
+            {id: 'b', displayName: 'Bob'},
+        ]}));
+        const bob = state.byId.b;
+        state = participantsReducer(state, allHandsLowered());
+        expect(state.byId.a.handRaised).toBe(false);
+        expect(state.byId.b).toBe(bob);
+        expect(state.order).toEqual(['a', 'b']);
     });
 
     it('ROLE_CHANGED — updates role of existing participant only', () => {

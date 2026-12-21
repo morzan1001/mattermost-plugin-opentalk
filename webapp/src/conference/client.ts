@@ -1,24 +1,33 @@
-
-import {ConferenceRoom, type AuthProvider, type ClosedEvent, type ConnectedEvent, type RoomState} from './signaling/conference_room';
+import {
+    ConferenceRoom,
+    type AuthProvider,
+    type ClosedEvent,
+    type CommandErrorEvent,
+    type ConnectedEvent,
+    type LivekitAccess,
+    type RoomState,
+    type WaitingParticipant,
+} from './signaling/conference_room';
+import type {ConsentFeature} from './signaling/modules/consent';
 import type {Participant} from './signaling/modules/core';
+import type {ModeratorRole} from './signaling/modules/moderation';
 
 import {joinMeeting} from '../client/rest';
 
-interface LiveKitCredentialsEvent {
-    url: string;
-    token: string;
-}
-
 type ConferenceEvent =
     | 'connected'
+    | 'waiting'
     | 'participant_joined'
     | 'participant_left'
-    | 'livekit_credentials'
+    | 'waiting_room_changed'
     | 'hand_raised'
     | 'hand_lowered'
     | 'raise_hands_toggled'
-    | 'force_muted'
+    | 'muted'
     | 'role_updated'
+    | 'consent_required'
+    | 'consent_given'
+    | 'command_error'
     | 'closed'
     | 'error';
 
@@ -40,21 +49,24 @@ export class OpenTalkConferenceClient {
     }
 
     public on(event: 'connected', cb: (data: ConnectedEvent) => void): () => void;
+    public on(event: 'waiting', cb: () => void): () => void;
     public on(event: 'participant_joined', cb: (p: Participant) => void): () => void;
     public on(event: 'participant_left', cb: (data: {id: string}) => void): () => void;
-    public on(event: 'livekit_credentials', cb: (data: LiveKitCredentialsEvent) => void): () => void;
+    public on(event: 'waiting_room_changed', cb: (participants: WaitingParticipant[]) => void): () => void;
     public on(event: 'hand_raised', cb: (data: {participantId: string}) => void): () => void;
     public on(event: 'hand_lowered', cb: (data: {participantId: string}) => void): () => void;
     public on(event: 'raise_hands_toggled', cb: (data: {enabled: boolean}) => void): () => void;
-    public on(event: 'force_muted', cb: (data: {moderator: string}) => void): () => void;
-    public on(event: 'role_updated', cb: (data: {participantId: string; newRole: 'user' | 'moderator'}) => void): () => void;
+    public on(event: 'muted', cb: (data: {moderator: string}) => void): () => void;
+    public on(event: 'role_updated', cb: (data: {participantId: string; newRole: ModeratorRole}) => void): () => void;
+    public on(event: 'consent_required', cb: (data: {features: ConsentFeature[]; consentsReset: boolean}) => void): () => void;
+    public on(event: 'consent_given', cb: () => void): () => void;
+    public on(event: 'command_error', cb: (data: CommandErrorEvent) => void): () => void;
     public on(event: 'closed', cb: (data: ClosedEvent) => void): () => void;
     public on(event: 'error', cb: (err: Error) => void): () => void;
 
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     public on(event: ConferenceEvent, cb: (data: any) => void): () => void {
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        return this.room.on(event as any, cb);
+        return this.room.on(event, cb);
     }
 
     public raiseHand(): void {
@@ -69,12 +81,16 @@ export class OpenTalkConferenceClient {
         this.room.enableRaiseHands();
     }
 
-    public sendDebrief(): void {
-        this.room.sendDebrief('all');
+    public disableRaiseHands(): void {
+        this.room.disableRaiseHands();
     }
 
-    public forceMute(participants: string[]): void {
-        this.room.forceMute(participants);
+    public resetRaisedHands(target?: string): void {
+        this.room.resetRaisedHands(target);
+    }
+
+    public mute(participants: string[]): void {
+        this.room.mute(participants);
     }
 
     public kick(target: string): void {
@@ -85,16 +101,20 @@ export class OpenTalkConferenceClient {
         this.room.ban(target);
     }
 
-    public grantModerator(target: string): void {
-        this.room.grantModerator(target);
+    public updateRole(participantId: string, newRole: ModeratorRole): void {
+        this.room.updateRole(participantId, newRole);
     }
 
-    public revokeModerator(target: string): void {
-        this.room.revokeModerator(target);
+    public accept(target: string): void {
+        this.room.accept(target);
     }
 
-    public resetRaisedHands(target?: string | string[]): void {
-        this.room.resetRaisedHands(target);
+    public admitAll(): void {
+        this.room.admitAll();
+    }
+
+    public debrief(): void {
+        this.room.debrief();
     }
 
     public grantScreenShare(participants: string[]): void {
@@ -103,6 +123,14 @@ export class OpenTalkConferenceClient {
 
     public revokeScreenShare(participants: string[]): void {
         this.room.revokeScreenShare(participants);
+    }
+
+    public requestLivekitAccess(): Promise<LivekitAccess> {
+        return this.room.requestLivekitAccess();
+    }
+
+    public giveConsent(features: ConsentFeature[]): void {
+        this.room.giveConsent(features);
     }
 
     public getState(): RoomState {

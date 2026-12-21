@@ -1,42 +1,6 @@
-import {CoreNamespace, capabilitiesOf, participantKind, wireDisplayName, type CoreJoinSuccess} from './core';
+import {CoreNamespace, participantKind, wireDisplayName} from './core';
 
-import {buildFrame} from '../frame';
-import {SignalingSocket} from '../socket';
-
-class FakeWebSocket {
-    static instances: FakeWebSocket[] = [];
-    public sent: string[] = [];
-    constructor(public url: string, public protocols?: string | string[]) {
-        FakeWebSocket.instances.push(this);
-    }
-    send(d: string) {
-        this.sent.push(d);
-    }
-    close() {}
-}
-
-// Exercises the real send path (buildFrame + SignalingSocket's snake-casing)
-// so wire-format regressions show up here instead of only at runtime.
-function sentWireFrame(namespace: string, action: string, payload: object): Record<string, unknown> {
-    (global as unknown as {WebSocket: typeof FakeWebSocket}).WebSocket = FakeWebSocket;
-    const socket = new SignalingSocket('wss://rs.example');
-    socket.connect();
-    socket.send(buildFrame(namespace, action, payload));
-    return JSON.parse(FakeWebSocket.instances[FakeWebSocket.instances.length - 1].sent[0]);
-}
-
-function joinSuccess(overrides: Partial<CoreJoinSuccess> = {}): CoreJoinSuccess {
-    return {
-        action: 'joinSuccess',
-        displayName: 'Alice',
-        role: 'moderator',
-        isRoomOwner: true,
-        enabledModules: {core: [], livekit: [], raiseHands: []},
-        moduleData: {livekit: {publicUrl: 'https://lk.example', token: 'jwt'}},
-        participants: [],
-        ...overrides,
-    };
-}
+import {sentWireFrame} from '../../../test/sent_wire_frame';
 
 describe('core module', () => {
     it('uses the roomserver core namespace', () => {
@@ -81,25 +45,5 @@ describe('wireDisplayName', () => {
         const name = wireDisplayName('\u00e4'.repeat(40) + '\u6f22'.repeat(60));
         expect(new TextEncoder().encode(name).length).toBeLessThanOrEqual(255);
         expect(name).toBe('\u00e4'.repeat(40) + '\u6f22'.repeat(58));
-    });
-});
-
-describe('capabilitiesOf', () => {
-    it('reports 0.35 defaults: no consent, no media encryption, no own participation kind', () => {
-        expect(capabilitiesOf(joinSuccess())).toEqual({consent: false, mediaEncryptionKey: undefined, participationKind: undefined});
-    });
-
-    it('detects the 3.0 consent module and own participation kind', () => {
-        const caps = capabilitiesOf(joinSuccess({
-            participationKind: 'unregistered',
-            enabledModules: {consent: [], core: []},
-            moduleData: {consent: {consentGiven: false, features: []}},
-        }));
-        expect(caps).toEqual({consent: true, mediaEncryptionKey: undefined, participationKind: 'guest'});
-    });
-
-    it('reads the media encryption key under its camelCased module id', () => {
-        const caps = capabilitiesOf(joinSuccess({moduleData: {mediaEncryption: {key: 'a2V5'}}}));
-        expect(caps.mediaEncryptionKey).toBe('a2V5');
     });
 });
