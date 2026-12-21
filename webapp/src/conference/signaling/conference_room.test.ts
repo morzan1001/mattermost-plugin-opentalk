@@ -299,13 +299,10 @@ describe('ConferenceRoom join', () => {
 
     it('fails the join on any other core error during entry', async () => {
         const {room, ws, joined} = await startRoom();
-        const onError = jest.fn();
-        room.on('error', onError);
         emitCore(ws, joinedLobby());
         emitCore(ws, {message: 'error', error: 'display_name_required'});
 
-        await expect(joined).rejects.toThrow('join rejected: display_name_required');
-        expect(onError).toHaveBeenCalledTimes(1);
+        await expect(joined).rejects.toThrow(new SignalingError('join rejected: display_name_required'));
         expect(ws.readyState).toBe(3);
         expect(room.getState()).toBe('closed');
     });
@@ -313,15 +310,12 @@ describe('ConferenceRoom join', () => {
     it('fails the join when no join_success arrives within 20 seconds', async () => {
         jest.useFakeTimers();
         try {
-            const {room, ws, joined} = await startRoom();
-            const onError = jest.fn();
-            room.on('error', onError);
+            const {ws, joined} = await startRoom();
             emitCore(ws, joinedLobby());
 
             jest.advanceTimersByTime(20 * 1000);
 
-            await expect(joined).rejects.toThrow('no join response from the signaling server');
-            expect(onError).toHaveBeenCalledTimes(1);
+            await expect(joined).rejects.toThrow(new SignalingError('no join response from the signaling server'));
             expect(ws.readyState).toBe(3);
             expect(jest.getTimerCount()).toBe(0);
         } finally {
@@ -367,11 +361,8 @@ describe('ConferenceRoom join', () => {
     it('rejects connect() and closes the room when the REST join fails', async () => {
         const auth: AuthProvider = {getSignalingURL: jest.fn().mockRejectedValue(new Error('joinMeeting 502: start failed'))};
         const room = new ConferenceRoom(auth);
-        const onError = jest.fn();
-        room.on('error', onError);
 
         await expect(room.connect('room-1', 'ch-1', 'Alice', 'dev-1')).rejects.toThrow('joinMeeting 502: start failed');
-        expect(onError).toHaveBeenCalledTimes(1);
         expect(room.getState()).toBe('closed');
         expect(FakeWebSocket.instances).toHaveLength(0);
     });
@@ -744,16 +735,14 @@ describe('ConferenceRoom moderation', () => {
         try {
             const {room, ws} = await makeConnectedRoom();
             const onClosed = jest.fn();
-            const onError = jest.fn();
             room.on('closed', onClosed);
-            room.on('error', onError);
             emitModeration(ws, {message: 'sent_to_waiting_room'});
             emitModeration(ws, {message: 'accepted'});
 
             advanceWithEchoes(ws, 20 * 1000);
 
+            expect(onClosed).toHaveBeenCalledTimes(1);
             expect(onClosed).toHaveBeenCalledWith({recoverable: true});
-            expect(onError).not.toHaveBeenCalled();
             expect(room.getState()).toBe('closed');
         } finally {
             jest.useRealTimers();
@@ -915,39 +904,38 @@ describe('ConferenceRoom command errors', () => {
 
 describe('ConferenceRoom socket errors', () => {
     it('maps a raw WS error event during join to a descriptive failure', async () => {
-        const {room, ws, joined} = await startRoom();
-        const onError = jest.fn();
-        room.on('error', onError);
+        const {ws, joined} = await startRoom();
 
         ws.onerror?.(new Event('error'));
 
         await expect(joined).rejects.toThrow(new SignalingError('could not connect to the signaling server'));
-        expect(onError.mock.calls[0][0].message).toBe('could not connect to the signaling server');
     });
 
-    it('maps a raw WS error event mid-call to a connection-lost error and waits for the close', async () => {
+    it('waits for the close after a raw WS error event mid-call', async () => {
         const {room, ws} = await makeConnectedRoom();
-        const onError = jest.fn();
         const onClosed = jest.fn();
-        room.on('error', onError);
         room.on('closed', onClosed);
 
         ws.onerror?.(new Event('error'));
-        expect(onError.mock.calls[0][0].message).toBe('signaling connection lost');
         expect(room.getState()).toBe('connected');
+        expect(onClosed).not.toHaveBeenCalled();
 
         ws.onclose?.({code: 1006} as CloseEvent);
         expect(onClosed).toHaveBeenCalledWith({recoverable: true});
     });
 
-    it('passes a JSON parse error through as the original Error', async () => {
-        const {room, ws} = await makeConnectedRoom();
-        const onError = jest.fn();
-        room.on('error', onError);
+    it('logs a frame that does not parse and stays connected', async () => {
+        const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+        try {
+            const {room, ws} = await makeConnectedRoom();
 
-        ws.onmessage?.({data: 'not-json'} as MessageEvent);
+            ws.onmessage?.({data: 'not-json'} as MessageEvent);
 
-        expect(onError.mock.calls[0][0]).toBeInstanceOf(SyntaxError);
+            expect(warn.mock.calls[0][1]).toBeInstanceOf(SyntaxError);
+            expect(room.getState()).toBe('connected');
+        } finally {
+            warn.mockRestore();
+        }
     });
 
     it('logs error-namespace frames without ending the session', async () => {
@@ -992,14 +980,14 @@ describe('ConferenceRoom join cancellation', () => {
             }),
         };
         const room = new ConferenceRoom(auth);
-        const onError = jest.fn();
-        room.on('error', onError);
+        const onClosed = jest.fn();
+        room.on('closed', onClosed);
         const joined = room.connect('room-1', 'ch-1', 'Alice', 'dev-1');
         room.leave();
         rejectJoin(new Error('unauthorized'));
 
         await expect(joined).rejects.toBeInstanceOf(JoinCancelledError);
         await flush();
-        expect(onError).not.toHaveBeenCalled();
+        expect(onClosed).not.toHaveBeenCalled();
     });
 });

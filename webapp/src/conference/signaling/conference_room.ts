@@ -45,12 +45,6 @@ const JOIN_DEADLINE_MS = 20 * 1000;
 // LiveKit tokens live 32 s, so a slower answer is useless anyway.
 const LIVEKIT_ACCESS_TIMEOUT_MS = 10 * 1000;
 
-// WebSocket ErrorEvents carry no message, and a rejected upgrade looks like
-// an unreachable server; describe from the room state.
-function signalingErrorMessage(state: RoomState): string {
-    return state === 'connected' ? 'signaling connection lost' : 'could not connect to the signaling server';
-}
-
 export interface AuthProvider {
 
     // Every call starts a fresh signaling session: the token in the URL is single-use.
@@ -150,8 +144,7 @@ type EventName =
     | 'consent_required'
     | 'consent_given'
     | 'command_error'
-    | 'closed'
-    | 'error';
+    | 'closed';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Listener = (data?: any) => void;
@@ -245,7 +238,6 @@ export class ConferenceRoom {
         consent_given: [],
         command_error: [],
         closed: [],
-        error: [],
     };
 
     constructor(auth: AuthProvider) {
@@ -737,7 +729,6 @@ export class ConferenceRoom {
         }
         this.shutdown();
         this.settleJoin(err);
-        this.emit('error', err);
     }
 
     private end(reason: EndReason): void {
@@ -763,11 +754,16 @@ export class ConferenceRoom {
             return;
         }
         if (this.state === 'connected') {
-            // The close that follows decides whether to reconnect.
-            this.emit('error', e instanceof Error ? e : new Error(signalingErrorMessage(this.state)));
+            // A frame that does not parse or breaks a handler; a broken socket closes next, which decides about a reconnect.
+            if (e instanceof Error) {
+                // eslint-disable-next-line no-console
+                console.warn('[opentalk] handling a signaling message failed:', e);
+            }
             return;
         }
-        this.failJoin(new SignalingError(e instanceof Error ? e.message : signalingErrorMessage(this.state)));
+
+        // WebSocket ErrorEvents carry no message, and a rejected upgrade looks like an unreachable server.
+        this.failJoin(new SignalingError(e instanceof Error ? e.message : 'could not connect to the signaling server'));
     }
 
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
