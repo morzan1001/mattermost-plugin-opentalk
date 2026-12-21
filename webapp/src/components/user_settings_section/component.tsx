@@ -45,9 +45,13 @@ export const OpenTalkSettingsSection: React.FC = () => {
                     return;
                 }
                 const inputs = all.filter((d) => d.kind === 'audioinput' || d.kind === 'videoinput');
-                const option = (d: MediaDeviceInfo) => ({id: d.deviceId, label: d.label || d.deviceId});
-                setAudioDevices(inputs.filter((d) => d.kind === 'audioinput').map(option));
-                setVideoDevices(inputs.filter((d) => d.kind === 'videoinput').map(option));
+
+                // Without access a browser may list one anonymous entry per kind, which 'Default' already covers.
+                const options = (kind: MediaDeviceKind) => inputs.
+                    filter((d) => d.kind === kind && d.deviceId).
+                    map((d) => ({id: d.deviceId, label: d.label || d.deviceId}));
+                setAudioDevices(options('audioinput'));
+                setVideoDevices(options('videoinput'));
                 setNamesHidden(inputs.some((d) => !d.label));
             } catch (e) {
                 // eslint-disable-next-line no-console

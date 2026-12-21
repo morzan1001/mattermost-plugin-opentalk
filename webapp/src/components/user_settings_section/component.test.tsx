@@ -164,6 +164,16 @@ describe('OpenTalkSettingsSection device pickers', () => {
         expect(screen.getByRole('option', {name: 'mic-1'})).toBeInTheDocument();
     });
 
+    it('lists no blank entry next to Default for the anonymous devices a browser shows before access', async () => {
+        devices = [{kind: 'audioinput', deviceId: '', label: ''}, {kind: 'videoinput', deviceId: '', label: ''}];
+        await act(async () => {
+            renderSection();
+        });
+
+        expect(screen.getAllByRole('option').map((o) => o.textContent)).toEqual(['Default', 'Default']);
+        expect(screen.getByTestId('opentalk-show-device-names')).toBeInTheDocument();
+    });
+
     it('asks for access only when the user wants the device names', async () => {
         await act(async () => {
             renderSection();
