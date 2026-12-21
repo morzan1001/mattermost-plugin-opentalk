@@ -2,6 +2,8 @@ module github.com/morzan1001/mattermost-plugin-opentalk
 
 go 1.27.5
 
+ignore ./webapp/node_modules
+
 require (
 	github.com/coreos/go-oidc/v3 v3.22.0
 	github.com/google/uuid v1.6.0
