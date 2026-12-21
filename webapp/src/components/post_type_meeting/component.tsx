@@ -194,9 +194,8 @@ const PostTypeMeeting: React.FC<Props> = ({post}) => {
         return () => window.clearTimeout(id);
     }, [copied]);
     const onCopy = () => {
-        navigator.clipboard.writeText(guestURL).then(() => setCopied(true), () => {
-            // The address stays selectable for a manual copy.
-        });
+        // Without a secure context there is no clipboard; the address stays selectable for a manual copy.
+        navigator.clipboard?.writeText(guestURL).then(() => setCopied(true), () => {});
     };
 
     const onJoin = () => {

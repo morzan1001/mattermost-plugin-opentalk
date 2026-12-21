@@ -89,6 +89,15 @@ describe('PostTypeMeeting', () => {
         expect(await screen.findByText('Copied')).toBeInTheDocument();
     });
 
+    it('leaves the room link for a manual copy where the browser has no clipboard', () => {
+        Object.defineProperty(navigator, 'clipboard', {value: undefined, configurable: true});
+        renderWithStore(basePost);
+
+        expect(() => fireEvent.click(screen.getByRole('button', {name: 'Copy guest link'}))).not.toThrow();
+        expect(screen.getByText('https://opentalk.example/room/room-1')).toBeInTheDocument();
+        expect(screen.queryByText('Copied')).toBeNull();
+    });
+
     it('drops the room link once the meeting ended', () => {
         renderWithStore({...basePost, props: {...basePost.props, status: 'ENDED', ended_at: 1715000600, duration_seconds: 600}});
         expect(screen.queryByText(/opentalk\.example\/room/)).toBeNull();
