@@ -41,9 +41,6 @@ linters:
     paths:
       - webapp
     rules:
-      - path: server/configuration.go
-        linters:
-          - unused
       - path: _test\.go
         linters:
           - bodyclose

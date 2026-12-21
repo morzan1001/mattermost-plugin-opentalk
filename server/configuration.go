@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"reflect"
 
 	"github.com/morzan1001/mattermost-plugin-opentalk/server/oidc"
 	"github.com/morzan1001/mattermost-plugin-opentalk/server/opentalk"
@@ -25,11 +24,6 @@ type Configuration struct {
 	DefaultEnableSIP      bool
 	DefaultWaitingRoom    bool
 	InviteExpirationHours int
-}
-
-func (c *Configuration) Clone() *Configuration {
-	cloned := *c
-	return &cloned
 }
 
 func (c *Configuration) IsValid() error {
@@ -74,12 +68,6 @@ func (p *Plugin) getConfiguration() *Configuration {
 func (p *Plugin) setConfigurationAndClient(configuration *Configuration, ot *opentalk.Client) {
 	p.configurationLock.Lock()
 	defer p.configurationLock.Unlock()
-	if configuration != nil && p.configuration == configuration {
-		if reflect.ValueOf(*configuration).NumField() == 0 {
-			return
-		}
-		panic("setConfiguration called with the existing configuration")
-	}
 	p.configuration = configuration
 	p.otClient = ot
 }
