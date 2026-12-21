@@ -13,7 +13,7 @@ export interface OAuthState {
     // The linked OpenTalk account, when the server named it.
     email?: string;
 
-    // Counts connection changes pushed after load, so a slower snapshot cannot overwrite a newer one.
+    // Counts connection changes, pushed or found by a later snapshot, so a slower snapshot cannot overwrite a newer one.
     changes: number;
 
     // How the admin lets users link their OpenTalk account; known once /api/v1/me answered.
@@ -66,7 +66,14 @@ export function oauthReducer(state: OAuthState = initialState, action: OAuthActi
     }
     case CONNECTION_SEEDED: {
         const {connected, since, email} = action as ConnectionSeededAction;
-        return since === state.changes ? {...state, connection: connectionOf(connected), email: connected ? email : undefined} : state;
+        if (since !== state.changes) {
+            return state;
+        }
+        const connection = connectionOf(connected);
+
+        // A snapshot that contradicts a known state found a change the websocket missed, e.g. while it was down.
+        const missed = state.connection !== 'unknown' && connection !== state.connection;
+        return {...state, connection, email: connected ? email : undefined, changes: state.changes + (missed ? 1 : 0)};
     }
     case CONNECT_METHOD_SET:
         return {...state, connectMethod: (action as ConnectMethodSetAction).connectMethod};

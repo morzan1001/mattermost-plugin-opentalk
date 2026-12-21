@@ -18,6 +18,17 @@ describe('oauthReducer', () => {
         expect(state.connection).toBe('disconnected');
     });
 
+    it('counts a change that only a later snapshot found', () => {
+        const disconnected = oauthReducer(undefined, setConnected(false));
+
+        expect(oauthReducer(disconnected, connectionSeeded(true, 1, 'alice@example.com'))).toMatchObject({connection: 'connected', changes: 2});
+        expect(oauthReducer(disconnected, connectionSeeded(false, 1)).changes).toBe(1);
+    });
+
+    it('does not count the first snapshot as a change', () => {
+        expect(oauthReducer(undefined, connectionSeeded(true, 0)).changes).toBe(0);
+    });
+
     it('ignores a snapshot that a pushed change overtook', () => {
         const pushed = oauthReducer(undefined, setConnected(true));
         expect(oauthReducer(pushed, connectionSeeded(false, 0))).toBe(pushed);

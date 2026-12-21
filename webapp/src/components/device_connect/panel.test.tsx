@@ -14,8 +14,8 @@ import {DeviceConnectPanel} from './panel';
 import {cancelDeviceConnect, getDeviceConnect, RestError, startDeviceConnect, type DeviceCode} from '../../client/rest';
 import reducer from '../../store/reducer';
 import {deviceConnectEnded} from '../../store/slice_device_connect';
-import {setConnected} from '../../store/slice_oauth';
-import {PLUGIN_STATE_KEY, selectNotice} from '../../util/selectors';
+import {connectionSeeded, setConnected} from '../../store/slice_oauth';
+import {PLUGIN_STATE_KEY, selectNotice, selectOAuthChanges} from '../../util/selectors';
 
 function makeStore() {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -127,6 +127,20 @@ describe('DeviceConnectPanel', () => {
 
         act(() => {
             store.dispatch(setConnected(true, 'alice@example.com'));
+        });
+
+        expect(onClose).toHaveBeenCalledTimes(1);
+        expect(selectNotice(store.getState()).message).toBe('Connected to OpenTalk as alice@example.com');
+    });
+
+    it('closes once a snapshot after a websocket gap finds the account connected', async () => {
+        const store = makeStore();
+        store.dispatch(setConnected(false));
+        const {onClose} = renderPanel(store);
+        await screen.findByTestId('opentalk-device-code');
+
+        act(() => {
+            store.dispatch(connectionSeeded(true, selectOAuthChanges(store.getState()), 'alice@example.com'));
         });
 
         expect(onClose).toHaveBeenCalledTimes(1);
