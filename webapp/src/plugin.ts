@@ -7,6 +7,7 @@ import {getConnectionStatus} from './client/rest';
 import AudioRenderer from './components/audio_renderer/component';
 import {startMeetingAction} from './components/channel_header_button/action';
 import OpenTalkIcon from './components/channel_header_button/icon';
+import StartMeetingTooltip from './components/channel_header_button/tooltip';
 import ConsentPrompt from './components/consent_prompt/component';
 import ExpandedView from './components/expanded_view/component';
 import IncomingCallModal from './components/incoming_call_modal/component';
@@ -35,7 +36,7 @@ import {incomingCallReceived, incomingCallCleared, incomingCallsReset} from './s
 import {connectionSeeded, connectMethodSet, setConnected} from './store/slice_oauth';
 import type {PluginRegistry} from './types/mattermost-webapp';
 import {registerOpenTalkUserSettings, readRingtone, writeRingtone, applyRingtoneLocal} from './user_settings';
-import {setModuleLocale, t} from './util/i18n';
+import {setModuleLocale} from './util/i18n';
 import {selectCurrentUserId, selectCurrentUserLocale, selectOAuthChanges} from './util/selectors';
 
 declare global {
@@ -116,11 +117,23 @@ interface UserRemovedMessage {
 }
 
 export default class Plugin {
+    private stopFollowingLocale?: () => void;
+
     public initialize(registry: PluginRegistry, store: Store<GlobalState, Action>): void {
         setActiveStore(store);
 
-        // Initial seed; the hook-based useT() picks up live changes.
-        setModuleLocale(selectCurrentUserLocale(store.getState()));
+        // Mattermost changes the language without re-initializing plugins (and may load the
+        // profile after this call); imperative text and the string-only settings title follow it here.
+        let locale = selectCurrentUserLocale(store.getState());
+        setModuleLocale(locale);
+        this.stopFollowingLocale = store.subscribe(() => {
+            const next = selectCurrentUserLocale(store.getState());
+            if (next !== locale) {
+                locale = next;
+                setModuleLocale(next);
+                registerOpenTalkUserSettings(registry);
+            }
+        });
 
         // Browser-devtools handle: window.opentalk.state() / toggleMic() etc.
         window.opentalk = {
@@ -262,12 +275,11 @@ export default class Plugin {
         registry.registerRootComponent(ConsentPrompt);
         registry.registerRootComponent(NoticeStack);
 
-        const headerIcon = React.createElement(OpenTalkIcon);
         registry.registerChannelHeaderButtonAction(
-            headerIcon,
+            React.createElement(OpenTalkIcon),
             startMeetingAction(store),
             'OpenTalk',
-            t({de: 'OpenTalk-Meeting starten', en: 'Start OpenTalk meeting'}),
+            React.createElement(StartMeetingTooltip),
         );
 
         // Re-seed the connection snapshot after a websocket reconnect: the
@@ -304,6 +316,7 @@ export default class Plugin {
 
     // Mattermost unmounts our components on disable, upgrade or failed init, but module state such as a live call survives.
     public uninitialize(): void {
+        this.stopFollowingLocale?.();
         leaveActiveConference();
         delete window.opentalk;
     }

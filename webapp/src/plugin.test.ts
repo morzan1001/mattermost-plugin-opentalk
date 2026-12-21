@@ -112,6 +112,31 @@ describe('Plugin', () => {
         }
     });
 
+    it('follows a language change in imperative text and the settings title', () => {
+        const s = setup();
+        let state = stateWith({entities: {users: {currentUserId: 'me', profiles: {me: {locale: 'en'}}}}});
+        (s.store.getState as jest.Mock).mockImplementation(() => state);
+        const unsubscribe = jest.fn();
+        (s.store.subscribe as jest.Mock).mockReturnValue(unsubscribe);
+        try {
+            s.plugin.initialize(s.registry, s.store);
+            const onStoreChange = (s.store.subscribe as jest.Mock).mock.calls[0][0];
+            expect(t({de: 'Hallo', en: 'Hello'})).toBe('Hello');
+
+            state = stateWith({entities: {users: {currentUserId: 'me', profiles: {me: {locale: 'de'}}}}});
+            onStoreChange();
+
+            expect(t({de: 'Hallo', en: 'Hello'})).toBe('Hallo');
+            expect(s.registry.registerUserSettings).toHaveBeenCalledTimes(2);
+            expect(jest.mocked(s.registry.registerUserSettings).mock.calls[1][0].sections[0].title).toBe('Anrufe');
+
+            s.plugin.uninitialize();
+            expect(unsubscribe).toHaveBeenCalled();
+        } finally {
+            setModuleLocale(undefined);
+        }
+    });
+
     it('initialize subscribes to the user_connected_state ws event', () => {
         const {plugin, registry, store, registerWebSocketEventHandler} = setup();
         plugin.initialize(registry, store);
