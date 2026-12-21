@@ -38,35 +38,34 @@ describe('LayoutSwitcher', () => {
         expect(screen.getByText('Screen')).toBeInTheDocument();
     });
 
-    it('marks the active button with data-active="true" and teal background', () => {
+    it('marks the active button as pressed with a teal background', () => {
         const onChange = jest.fn();
         renderSwitcher('grid', onChange);
 
         const activeBtn = screen.getByTestId('layout-switcher-grid');
-        expect(activeBtn).toHaveAttribute('data-active', 'true');
+        expect(activeBtn).toHaveAttribute('aria-pressed', 'true');
         expect(activeBtn).toHaveStyle({background: '#00B59C'});
 
-        // Inactive buttons should not have data-active
-        expect(screen.getByTestId('layout-switcher-speaker')).not.toHaveAttribute('data-active');
-        expect(screen.getByTestId('layout-switcher-screen-focus')).not.toHaveAttribute('data-active');
+        expect(screen.getByTestId('layout-switcher-speaker')).toHaveAttribute('aria-pressed', 'false');
+        expect(screen.getByTestId('layout-switcher-screen-focus')).toHaveAttribute('aria-pressed', 'false');
     });
 
     it('marks "speaker" as active when mode is "speaker"', () => {
         const onChange = jest.fn();
         renderSwitcher('speaker', onChange);
 
-        expect(screen.getByTestId('layout-switcher-speaker')).toHaveAttribute('data-active', 'true');
-        expect(screen.getByTestId('layout-switcher-grid')).not.toHaveAttribute('data-active');
-        expect(screen.getByTestId('layout-switcher-screen-focus')).not.toHaveAttribute('data-active');
+        expect(screen.getByTestId('layout-switcher-speaker')).toHaveAttribute('aria-pressed', 'true');
+        expect(screen.getByTestId('layout-switcher-grid')).toHaveAttribute('aria-pressed', 'false');
+        expect(screen.getByTestId('layout-switcher-screen-focus')).toHaveAttribute('aria-pressed', 'false');
     });
 
     it('marks "screen-focus" as active when mode is "screen-focus"', () => {
         const onChange = jest.fn();
         renderSwitcher('screen-focus', onChange);
 
-        expect(screen.getByTestId('layout-switcher-screen-focus')).toHaveAttribute('data-active', 'true');
-        expect(screen.getByTestId('layout-switcher-speaker')).not.toHaveAttribute('data-active');
-        expect(screen.getByTestId('layout-switcher-grid')).not.toHaveAttribute('data-active');
+        expect(screen.getByTestId('layout-switcher-screen-focus')).toHaveAttribute('aria-pressed', 'true');
+        expect(screen.getByTestId('layout-switcher-speaker')).toHaveAttribute('aria-pressed', 'false');
+        expect(screen.getByTestId('layout-switcher-grid')).toHaveAttribute('aria-pressed', 'false');
     });
 
     it('clicking "Speaker" calls onChange with "speaker"', () => {

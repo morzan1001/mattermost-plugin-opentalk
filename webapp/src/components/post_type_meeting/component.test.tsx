@@ -35,7 +35,7 @@ function makeStore() {
             },
         },
         'plugins-com.github.morzan1001.mattermost-plugin-opentalk': {
-            oauth: {connected: true},
+            oauth: {connection: 'connected'},
             session: {status: 'idle', participantCount: 0},
         },
     }));
@@ -93,6 +93,13 @@ describe('PostTypeMeeting', () => {
         expect(screen.queryByRole('button', {name: /Join meeting/i})).toBeNull();
         expect(screen.getByText(/Meeting ended/)).toBeInTheDocument();
         expect(screen.getByText(/15:00/)).toBeInTheDocument();
+    });
+
+    it('shows no duration line, and no stray 0, for a meeting ended within its first second', () => {
+        const p: MeetingPost = {...basePost, props: {...basePost.props, status: 'ENDED', duration_seconds: 0}};
+        const {container} = renderWithStore(p);
+        expect(screen.queryByText(/Meeting ended/)).toBeNull();
+        expect(container.textContent).not.toMatch(/(^|\D)0($|\D)/);
     });
 
     it('shows MISSED state', () => {

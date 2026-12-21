@@ -1,19 +1,22 @@
 import type React from 'react';
-import {useEffect, useMemo, useRef, useState} from 'react';
+import {useEffect, useRef, useState} from 'react';
 import {useDispatch, useSelector, useStore} from 'react-redux';
 
-import {dismissIncomingCall} from '../../client/rest';
+import {apiURL, dismissIncomingCall} from '../../client/rest';
 import {startConferenceConnection} from '../../conference/controller';
+import {useEscapeLayer} from '../../hooks/use_escape_layer';
+import {useRingDeadline} from '../../hooks/use_ring_deadline';
 import {useRingtone} from '../../hooks/use_ringtone';
 import {
     incomingCallDismissed,
     incomingCallCleared,
     INCOMING_CALL_FRESHNESS_MS,
-    type IncomingCall,
 } from '../../store/slice_incoming_calls';
 import {readRingtone, RINGTONE_CHANGED_EVENT, ringtoneSettingKey} from '../../user_settings';
+import {isEditableTarget} from '../../util/editable_target';
 import {useT} from '../../util/i18n';
-import {selectCurrentDisplayName, selectSessionStatus, selectIncomingCallsByChannelID} from '../../util/selectors';
+import {initialsOf} from '../../util/initials';
+import {selectCurrentDisplayName, selectSessionStatus, selectRingingCall} from '../../util/selectors';
 
 const IncomingCallModal: React.FC = () => {
     const dispatch = useDispatch();
@@ -24,14 +27,7 @@ const IncomingCallModal: React.FC = () => {
     const sessionStatus = useSelector(selectSessionStatus);
     const currentDisplayName = useSelector(selectCurrentDisplayName);
 
-    const byChannelID = useSelector(selectIncomingCallsByChannelID);
-    const call = useMemo<IncomingCall | null>(() => {
-        const nonDismissed = Object.values(byChannelID).filter((c) => !c.dismissed);
-        if (nonDismissed.length === 0) {
-            return null;
-        }
-        return nonDismissed.reduce((latest, c) => (c.receivedAt > latest.receivedAt ? c : latest));
-    }, [byChannelID]);
+    const call = useSelector(selectRingingCall);
 
     const [busy, setBusy] = useState(false);
     const [avatarError, setAvatarError] = useState(false);
@@ -40,12 +36,17 @@ const IncomingCallModal: React.FC = () => {
 
     // CRITICAL: always mounted as RootComponent — gate effects on isShowingCall
     // so the ringtone doesn't start at app-init when there's no incoming call.
-    // Hand off to SwitchCallModal for every non-idle state ('connecting',
-    // 'connected', 'leaving') so the two modals never overlap.
+    // Hand off to SwitchCallModal for every non-idle state so the two modals never overlap.
     const isShowingCall = call !== null && sessionStatus === 'idle';
 
+    // After a failed accept the call shows again for a retry, but it must not
+    // ring again or let its timeout count as a decline.
+    const callKey = call ? `${call.channelID}:${call.roomID}:${call.receivedAt}` : null;
+    const [answeredKey, setAnsweredKey] = useState<string | null>(null);
+    const answered = callKey !== null && callKey === answeredKey;
+
     useEffect(() => {
-        if (!isShowingCall) {
+        if (!isShowingCall || answered) {
             return undefined;
         }
         if (!readRingtone()) {
@@ -74,7 +75,7 @@ const IncomingCallModal: React.FC = () => {
         };
 
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [isShowingCall]);
+    }, [isShowingCall, answered]);
 
     // Persistent root component: reset per-call state when a different call
     // shows or the modal hides, or the next ring inherits disabled buttons.
@@ -103,7 +104,7 @@ const IncomingCallModal: React.FC = () => {
         }
 
         setTimeout(() => {
-            dispatch(incomingCallCleared({channelID: call.channelID}));
+            dispatch(incomingCallCleared({channelID: call.channelID, roomID: call.roomID}));
         }, 250);
     };
 
@@ -112,6 +113,7 @@ const IncomingCallModal: React.FC = () => {
             return;
         }
         setBusy(true);
+        setAnsweredKey(callKey);
         ringtone.stop();
         await startConferenceConnection(call.roomID, call.channelID, currentDisplayName, store);
 
@@ -122,88 +124,59 @@ const IncomingCallModal: React.FC = () => {
             setBusy(false);
             return;
         }
-        dispatch(incomingCallCleared({channelID: call.channelID}));
+        dispatch(incomingCallCleared({channelID: call.channelID, roomID: call.roomID}));
     };
 
-    // The scheduled auto-decline captures whichever onDecline closure was live
-    // when the timer was armed; route through a ref so it always declines the
-    // *current* call.
-    const onDeclineRef = useRef(onDecline);
-    const onAcceptRef = useRef(onAccept);
-    useEffect(() => {
-        onDeclineRef.current = onDecline;
-        onAcceptRef.current = onAccept;
-    });
-
-    // Countdown bar and auto-decline share one clock (time left until
-    // receivedAt + freshness), so a re-ring resets both; the bar reset keeps
-    // this persistent root component from showing a leftover empty bar.
-    // remaining <= 0: entry aged out unseen -- clear locally, no MISSED mark.
+    // The bar shows the time left, also when the call shows again after a failed accept.
     useEffect(() => {
         if (!isShowingCall || call === null) {
             return undefined;
         }
-        const remaining = INCOMING_CALL_FRESHNESS_MS - (Date.now() - call.receivedAt);
+        const remaining = Math.max(0, (call.receivedAt + INCOMING_CALL_FRESHNESS_MS) - Date.now());
         // eslint-disable-next-line react-hooks/set-state-in-effect
         setBarTransition('none');
-        setBarWidth(100);
-        if (remaining <= 0) {
-            dispatch(incomingCallCleared({channelID: call.channelID}));
-            return undefined;
-        }
+        setBarWidth((remaining / INCOMING_CALL_FRESHNESS_MS) * 100);
         const rafId = requestAnimationFrame(() => {
             setBarTransition(`width ${remaining}ms linear`);
             setBarWidth(0);
         });
-        const timeoutId = window.setTimeout(() => onDeclineRef.current(), remaining);
-        return () => {
-            cancelAnimationFrame(rafId);
-            window.clearTimeout(timeoutId);
-        };
+        return () => cancelAnimationFrame(rafId);
+    }, [isShowingCall, call]);
 
-        // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [isShowingCall, call?.channelID, call?.receivedAt]);
-
-    // Keyboard access to a ringing call: focus Accept, answer with Enter,
-    // decline with Escape.
-    const acceptBtnRef = useRef<HTMLButtonElement>(null);
-    useEffect(() => {
-        if (!isShowingCall) {
-            return undefined;
+    useRingDeadline(call, isShowingCall, () => {
+        if (answered && call) {
+            dispatch(incomingCallCleared({channelID: call.channelID, roomID: call.roomID}));
+        } else {
+            onDecline();
         }
-        acceptBtnRef.current?.focus();
-        const onKey = (e: KeyboardEvent) => {
-            if (e.key === 'Enter') {
-                e.preventDefault();
-                onAcceptRef.current();
-            } else if (e.key === 'Escape') {
-                e.preventDefault();
-                onDeclineRef.current();
-            }
-        };
-        window.addEventListener('keydown', onKey);
-        return () => window.removeEventListener('keydown', onKey);
+    });
+
+    // Focus goes to the dialog, never to Accept, and stays in a text field: Enter or
+    // Space typed as the ring appears must not answer it with the mic open.
+    const dialogRef = useRef<HTMLDivElement>(null);
+    useEffect(() => {
+        if (isShowingCall && !isEditableTarget(document.activeElement)) {
+            dialogRef.current?.focus();
+        }
     }, [isShowingCall, call?.channelID]);
+    useEscapeLayer(isShowingCall, onDecline);
 
     if (!isShowingCall || call === null) {
         return null;
     }
 
-    const avatarUrl = `/api/v4/users/${call.hostUserID}/image?_=${call.receivedAt}`;
-    const initials = call.hostName.
-        split(/\s+/).
-        slice(0, 2).
-        map((w) => w[0] ?? '').
-        join('').
-        toUpperCase();
+    const avatarUrl = `${apiURL(`/users/${call.hostUserID}/image`)}?_=${call.receivedAt}`;
 
     return (
         <div
+            ref={dialogRef}
             data-testid='incoming-call-modal'
             role='dialog'
             aria-modal={true}
             aria-label={`${call.hostName} ${t({de: 'ruft an', en: 'is calling'})}`}
+            tabIndex={-1}
             style={{
+                outline: 'none',
                 position: 'fixed',
                 inset: 0,
                 background: 'rgba(0,0,0,0.55)',
@@ -227,8 +200,8 @@ const IncomingCallModal: React.FC = () => {
                     position: 'relative',
                 }}
             >
-                {/* Countdown bar */}
                 <div
+                    data-testid='incoming-call-countdown'
                     style={{
                         position: 'absolute',
                         top: 0,
@@ -259,7 +232,7 @@ const IncomingCallModal: React.FC = () => {
                                 flexShrink: 0,
                             }}
                         >
-                            {initials}
+                            {initialsOf(call.hostName)}
                         </div>
                     ) : (
                         <img
@@ -289,7 +262,6 @@ const IncomingCallModal: React.FC = () => {
                     }}
                 >
                     <button
-                        ref={acceptBtnRef}
                         type='button'
                         onClick={onAccept}
                         disabled={busy}

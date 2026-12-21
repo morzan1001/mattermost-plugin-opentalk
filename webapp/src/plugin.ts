@@ -5,19 +5,21 @@ import type {GlobalState} from '@mattermost/types/store';
 
 import {getConnectionStatus} from './client/rest';
 import AudioRenderer from './components/audio_renderer/component';
-import ChannelCallToast from './components/channel_call_toast/component';
 import {startMeetingAction} from './components/channel_header_button/action';
 import OpenTalkIcon from './components/channel_header_button/icon';
+import ConsentPrompt from './components/consent_prompt/component';
 import ExpandedView from './components/expanded_view/component';
 import IncomingCallModal from './components/incoming_call_modal/component';
 import MeetingMiniBar from './components/meeting_mini_bar/component';
-import NoticeBanner from './components/notice_banner/component';
+import NoticeStack from './components/notice_stack/component';
 import PostTypeMeeting from './components/post_type_meeting/component';
 import ReconnectingBanner from './components/reconnecting_banner/component';
 import ScreenPickerModal from './components/screen_picker_modal/component';
 import SwitchCallModal from './components/switch_call_modal/component';
+import WaitingRoomPanel from './components/waiting_room_panel/component';
 import {
     activeConferenceChannelID,
+    activeConferenceRoomID,
     setActiveStore,
     toggleMic,
     toggleCam,
@@ -26,16 +28,15 @@ import {
     endActiveMeeting,
     debugState,
 } from './conference/controller';
-import {disposeDeviceCache, initDeviceCache} from './conference/livekit/devices';
 import manifest from './manifest';
 import reducer from './store/reducer';
 import {activeMeetingStarted, activeMeetingEnded} from './store/slice_active_meetings';
 import {incomingCallReceived, incomingCallCleared, incomingCallsReset} from './store/slice_incoming_calls';
-import {setConnected} from './store/slice_oauth';
+import {connectionSeeded, connectMethodSet, setConnected} from './store/slice_oauth';
 import type {PluginRegistry} from './types/mattermost-webapp';
 import {registerOpenTalkUserSettings, readRingtone, writeRingtone, applyRingtoneLocal} from './user_settings';
 import {setModuleLocale, t} from './util/i18n';
-import {selectCurrentUserId, selectCurrentUserLocale, selectSession} from './util/selectors';
+import {selectCurrentUserId, selectCurrentUserLocale, selectOAuthChanges} from './util/selectors';
 
 declare global {
     interface Window {
@@ -59,7 +60,6 @@ interface ConnectedStateMessage {
     data: {
         mm_user_id: string;
         connected: boolean;
-        email?: string;
     };
 }
 
@@ -116,13 +116,36 @@ interface UserRemovedMessage {
 }
 
 export default class Plugin {
+    private stopFollowingLocale?: () => void;
+
     public initialize(registry: PluginRegistry, store: Store<GlobalState, Action>): void {
         setActiveStore(store);
 
-        // Initial seed; the hook-based useT() picks up live changes.
-        setModuleLocale(selectCurrentUserLocale(store.getState()));
+        // Without the App Bar, Mattermost names the header button only after a string tooltip.
+        const startMeeting = startMeetingAction(store);
+        const registerStartMeetingButton = () => registry.registerChannelHeaderButtonAction(
+            React.createElement(OpenTalkIcon),
+            startMeeting,
+            'OpenTalk',
+            t({de: 'OpenTalk-Meeting starten', en: 'Start OpenTalk meeting'}),
+        );
 
-        initDeviceCache();
+        // Mattermost changes the language without re-initializing plugins (and may load the
+        // profile after this call); imperative text and the string-only settings title and
+        // header tooltip follow it here.
+        let locale = selectCurrentUserLocale(store.getState());
+        setModuleLocale(locale);
+        let startMeetingButtonId = registerStartMeetingButton();
+        this.stopFollowingLocale = store.subscribe(() => {
+            const next = selectCurrentUserLocale(store.getState());
+            if (next !== locale) {
+                locale = next;
+                setModuleLocale(next);
+                registerOpenTalkUserSettings(registry);
+                registry.unregisterComponent(startMeetingButtonId);
+                startMeetingButtonId = registerStartMeetingButton();
+            }
+        });
 
         // Browser-devtools handle: window.opentalk.state() / toggleMic() etc.
         window.opentalk = {
@@ -153,18 +176,20 @@ export default class Plugin {
         registry.registerWebSocketEventHandler(
             `custom_${pluginId}_user_connected_state`,
             (msg: ConnectedStateMessage) => {
-                store.dispatch(setConnected(msg.data.connected === true, msg.data.email));
+                store.dispatch(setConnected(msg.data.connected === true));
             },
         );
 
         registry.registerWebSocketEventHandler(
             `custom_${pluginId}_meeting_ended`,
             (msg: MeetingEndedMessage) => {
-                if (activeConferenceChannelID() === msg.data.channel_id) {
+                // Cluster nodes do not order their events, so the end of an older meeting
+                // in this channel can arrive after the next one started.
+                if (activeConferenceRoomID() === msg.data.room_id) {
                     leaveActiveConference();
                 }
-                store.dispatch(incomingCallCleared({channelID: msg.data.channel_id}));
-                store.dispatch(activeMeetingEnded({channelID: msg.data.channel_id}));
+                store.dispatch(incomingCallCleared({channelID: msg.data.channel_id, roomID: msg.data.room_id}));
+                store.dispatch(activeMeetingEnded({channelID: msg.data.channel_id, roomID: msg.data.room_id}));
             },
         );
         registry.registerWebSocketEventHandler(
@@ -187,11 +212,9 @@ export default class Plugin {
 
                 const ownCall = Boolean(myId && msg.data.host_user_id === myId);
 
-                // Re-ring for the channel this session is already connected to:
-                // the SwitchCallModal would surface and its Cancel would flip
-                // the live meeting to MISSED. Never ring for your own live call.
-                const ownSession = selectSession(store.getState());
-                const alreadyHere = ownSession.status !== 'idle' && ownSession.channelID === msg.data.channel_id;
+                // A re-ring for the call this tab is in, or is rejoining between attempts:
+                // declining or letting it time out would flip the live meeting to MISSED.
+                const alreadyHere = activeConferenceChannelID() === msg.data.channel_id;
 
                 // Verbose-level only; visible when devtools is set to Verbose.
                 // eslint-disable-next-line no-console
@@ -236,7 +259,7 @@ export default class Plugin {
             `custom_${pluginId}_incoming_call_dismissed`,
             (msg: IncomingCallDismissedMessage) => {
                 if (msg.data.mm_user_id === selectCurrentUserId(store.getState())) {
-                    store.dispatch(incomingCallCleared({channelID: msg.data.channel_id}));
+                    store.dispatch(incomingCallCleared({channelID: msg.data.channel_id, roomID: msg.data.room_id}));
                 }
             },
         );
@@ -258,33 +281,32 @@ export default class Plugin {
         registry.registerRootComponent(ExpandedView);
         registry.registerRootComponent(IncomingCallModal);
         registry.registerRootComponent(SwitchCallModal);
-        registry.registerRootComponent(ChannelCallToast);
         registry.registerRootComponent(ReconnectingBanner);
         registry.registerRootComponent(ScreenPickerModal);
-        registry.registerRootComponent(NoticeBanner);
-
-        const headerIcon = React.createElement(OpenTalkIcon);
-        registry.registerChannelHeaderButtonAction(
-            headerIcon,
-            startMeetingAction(store),
-            'OpenTalk',
-            t({de: 'OpenTalk-Meeting starten', en: 'Start OpenTalk meeting'}),
-        );
+        registry.registerRootComponent(WaitingRoomPanel);
+        registry.registerRootComponent(ConsentPrompt);
+        registry.registerRootComponent(NoticeStack);
 
         // Re-seed the connection snapshot after a websocket reconnect: the
         // custom WS events deliver deltas, not snapshots, so a network blip or
         // laptop-sleep would otherwise leave a stale connection state.
         const seedConnectionStatus = async () => {
+            const since = selectOAuthChanges(store.getState());
             try {
                 const me = await getConnectionStatus();
-                store.dispatch(setConnected(me.connected, me.email));
+                store.dispatch(connectionSeeded(me.connected, since));
+                if (me.connect_method) {
+                    store.dispatch(connectMethodSet(me.connect_method));
+                }
 
                 // Server snapshot is authoritative; apply without POSTing.
                 if (me.ringtone_enabled != null) {
                     applyRingtoneLocal(me.ringtone_enabled);
                 }
-            } catch {
-                // Non-fatal: the header button falls back to "please connect first".
+            } catch (err) {
+                // The connection stays as it was; starting a meeting surfaces the server's answer.
+                // eslint-disable-next-line no-console
+                console.warn('[opentalk] loading the OpenTalk connection state failed:', err);
             }
         };
         registry.registerReconnectHandler(() => {
@@ -299,8 +321,8 @@ export default class Plugin {
 
     // Mattermost unmounts our components on disable, upgrade or failed init, but module state such as a live call survives.
     public uninitialize(): void {
+        this.stopFollowingLocale?.();
         leaveActiveConference();
-        disposeDeviceCache();
         delete window.opentalk;
     }
 }

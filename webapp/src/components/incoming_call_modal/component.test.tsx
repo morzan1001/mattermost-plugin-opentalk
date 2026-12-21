@@ -2,7 +2,10 @@ import {render, screen, fireEvent, act} from '@testing-library/react';
 import {Provider} from 'react-redux';
 import {createStore} from 'redux';
 
-jest.mock('../../client/rest');
+jest.mock('../../client/rest', () => ({
+    ...jest.requireActual('../../client/rest'),
+    dismissIncomingCall: jest.fn(),
+}));
 jest.mock('../../conference/controller');
 jest.mock('../../hooks/use_ringtone', () => {
     const start = jest.fn();
@@ -193,7 +196,7 @@ describe('IncomingCallModal', () => {
 
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
         const dispatched = (store as any).dispatchedActions as unknown[];
-        const clearedAction = incomingCallCleared({channelID: 'ch-1'});
+        const clearedAction = incomingCallCleared({channelID: 'ch-1', roomID: 'room-1'});
         expect(dispatched).toEqual(
             expect.arrayContaining([
                 expect.objectContaining(clearedAction),
@@ -218,10 +221,54 @@ describe('IncomingCallModal', () => {
 
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
         const dispatched = (store as any).dispatchedActions as unknown[];
-        const clearedAction = incomingCallCleared({channelID: 'ch-1'});
+        const clearedAction = incomingCallCleared({channelID: 'ch-1', roomID: 'room-1'});
         expect(dispatched).not.toContainEqual(
             expect.objectContaining(clearedAction),
         );
+    });
+
+    describe('after a failed accept', () => {
+        afterEach(() => {
+            jest.useRealTimers();
+        });
+
+        it('shows the call again without restarting the ringtone or declining it on timeout', async () => {
+            jest.useFakeTimers();
+            const store = makeStore(
+                {status: 'idle'},
+                {byChannelID: {'ch-1': makeCall()}},
+            );
+            (startConferenceConnection as jest.Mock).mockResolvedValue(undefined);
+            renderModal(store);
+            const {start} = useRingtone();
+            expect(start).toHaveBeenCalledTimes(1);
+
+            await act(async () => {
+                fireEvent.click(screen.getByText('Accept'));
+            });
+            expect(screen.getByTestId('incoming-call-modal')).toBeInTheDocument();
+            expect(start).toHaveBeenCalledTimes(1);
+
+            await act(async () => {
+                jest.advanceTimersByTime(30000);
+            });
+
+            expect(dismissIncomingCall).not.toHaveBeenCalled();
+            // eslint-disable-next-line @typescript-eslint/no-explicit-any
+            expect((store as any).dispatchedActions).toContainEqual(incomingCallCleared({channelID: 'ch-1', roomID: 'room-1'}));
+        });
+    });
+
+    it('starts the countdown bar at the time left, not full', () => {
+        const store = makeStore(
+            {status: 'idle'},
+            {byChannelID: {'ch-1': makeCall({receivedAt: Date.now() - 15000})}},
+        );
+        renderModal(store);
+
+        const width = parseFloat(screen.getByTestId('incoming-call-countdown').style.width);
+        expect(width).toBeLessThanOrEqual(50);
+        expect(width).toBeGreaterThan(45);
     });
 
     it('shows the newest non-dismissed call when several channels ring at once', () => {
@@ -264,7 +311,7 @@ describe('IncomingCallModal', () => {
         const dispatched = (store as any).dispatchedActions as unknown[];
         expect(dispatched).not.toEqual(
             expect.arrayContaining([
-                expect.objectContaining(incomingCallCleared({channelID: 'ch-1'})),
+                expect.objectContaining(incomingCallCleared({channelID: 'ch-1', roomID: 'room-1'})),
             ]),
         );
 
@@ -332,7 +379,7 @@ describe('IncomingCallModal', () => {
             jest.advanceTimersByTime(300);
         });
 
-        const clearedAction = incomingCallCleared({channelID: 'ch-1'});
+        const clearedAction = incomingCallCleared({channelID: 'ch-1', roomID: 'room-1'});
         expect(dispatched).toEqual(
             expect.arrayContaining([
                 expect.objectContaining(clearedAction),
@@ -424,7 +471,7 @@ describe('IncomingCallModal', () => {
             const dispatched = (store as any).dispatchedActions as unknown[];
             expect(dispatched).toEqual(
                 expect.arrayContaining([
-                    expect.objectContaining(incomingCallCleared({channelID: 'ch-1'})),
+                    expect.objectContaining(incomingCallCleared({channelID: 'ch-1', roomID: 'room-1'})),
                 ]),
             );
             expect(dispatched).not.toEqual(
@@ -437,33 +484,74 @@ describe('IncomingCallModal', () => {
     });
 
     describe('keyboard', () => {
-        it('focuses the Accept button when a call rings', () => {
+        it('focuses the dialog rather than Accept when a call rings', () => {
             const store = makeStore(
                 {status: 'idle'},
                 {byChannelID: {'ch-1': makeCall()}},
             );
             renderModal(store);
 
-            expect(document.activeElement).toBe(screen.getByRole('button', {name: 'Accept'}));
+            expect(document.activeElement).toBe(screen.getByRole('dialog'));
         });
 
-        it('Enter accepts the current call', async () => {
+        it('leaves the focus in the text field the user is typing in', () => {
+            const composer = document.createElement('textarea');
+            document.body.appendChild(composer);
+            composer.focus();
+            try {
+                const store = makeStore(
+                    {status: 'idle'},
+                    {byChannelID: {'ch-1': makeCall()}},
+                );
+                renderModal(store);
+
+                expect(screen.getByTestId('incoming-call-modal')).toBeInTheDocument();
+                expect(document.activeElement).toBe(composer);
+            } finally {
+                composer.remove();
+            }
+        });
+
+        it('leaves Enter to the focused button, so Enter in the composer or on Decline never accepts', async () => {
             const store = makeStore(
                 {status: 'idle'},
                 {byChannelID: {'ch-1': makeCall()}},
             );
             renderModal(store);
+            const composer = document.createElement('textarea');
+            document.body.appendChild(composer);
 
-            await act(async () => {
-                fireEvent.keyDown(window, {key: 'Enter'});
-            });
+            try {
+                await act(async () => {
+                    fireEvent.keyDown(composer, {key: 'Enter'});
+                    fireEvent.keyDown(screen.getByRole('button', {name: 'Decline'}), {key: 'Enter'});
+                    fireEvent.keyDown(window, {key: 'Enter'});
+                });
+            } finally {
+                composer.remove();
+            }
 
-            expect(startConferenceConnection).toHaveBeenCalledWith(
-                'room-1',
-                'ch-1',
-                'tester',
-                expect.any(Object),
+            expect(startConferenceConnection).not.toHaveBeenCalled();
+        });
+
+        it('does not decline on Escape typed into a text field', async () => {
+            const store = makeStore(
+                {status: 'idle'},
+                {byChannelID: {'ch-1': makeCall()}},
             );
+            renderModal(store);
+            const composer = document.createElement('textarea');
+            document.body.appendChild(composer);
+
+            try {
+                await act(async () => {
+                    fireEvent.keyDown(composer, {key: 'Escape'});
+                });
+            } finally {
+                composer.remove();
+            }
+
+            expect(dismissIncomingCall).not.toHaveBeenCalled();
         });
 
         it('Escape declines the current call', async () => {
@@ -493,6 +581,22 @@ describe('IncomingCallModal', () => {
     });
 
     describe('avatar fallback', () => {
+        it('loads the host avatar under the Mattermost subpath', () => {
+            window.basename = '/chat';
+            try {
+                const receivedAt = Date.now();
+                const store = makeStore(
+                    {status: 'idle'},
+                    {byChannelID: {'ch-1': makeCall({hostName: 'Alice Tester', receivedAt})}},
+                );
+                renderModal(store);
+
+                expect(screen.getByAltText('Alice Tester')).toHaveAttribute('src', `/chat/api/v4/users/host-user-1/image?_=${receivedAt}`);
+            } finally {
+                delete window.basename;
+            }
+        });
+
         it('swaps the avatar image to host initials on image error', () => {
             const store = makeStore(
                 {status: 'idle'},

@@ -1,16 +1,17 @@
 import type React from 'react';
-import {useEffect, useMemo, useRef, useState} from 'react';
+import {useEffect, useRef, useState} from 'react';
+import ReactDOM from 'react-dom';
 import {useDispatch, useSelector, useStore} from 'react-redux';
 
 import {dismissIncomingCall} from '../../client/rest';
-import {leaveActiveConference, startConferenceConnection} from '../../conference/controller';
-import {
-    incomingCallDismissed,
-    incomingCallCleared,
-    type IncomingCall,
-} from '../../store/slice_incoming_calls';
+import {switchConference} from '../../conference/controller';
+import {useEscapeLayer} from '../../hooks/use_escape_layer';
+import {useOverlayRoot} from '../../hooks/use_overlay_root';
+import {useRingDeadline} from '../../hooks/use_ring_deadline';
+import {incomingCallDismissed, incomingCallCleared} from '../../store/slice_incoming_calls';
+import {isEditableTarget} from '../../util/editable_target';
 import {useT} from '../../util/i18n';
-import {selectCurrentDisplayName, selectSession, selectSessionStatus, selectIncomingCallsByChannelID} from '../../util/selectors';
+import {selectChannelID, selectCurrentDisplayName, selectSession, selectRingingCall} from '../../util/selectors';
 
 const cancelStyle: React.CSSProperties = {
     background: 'transparent',
@@ -40,14 +41,10 @@ const SwitchCallModal: React.FC = () => {
 
     const session = useSelector(selectSession);
 
-    const byChannelID = useSelector(selectIncomingCallsByChannelID);
-    const call = useMemo<IncomingCall | null>(() => {
-        const nonDismissed = Object.values(byChannelID).filter((c) => !c.dismissed);
-        if (nonDismissed.length === 0) {
-            return null;
-        }
-        return nonDismissed.reduce((latest, c) => (c.receivedAt > latest.receivedAt ? c : latest));
-    }, [byChannelID]);
+    // A ring during a fullscreen call must show inside the fullscreen view.
+    const root = useOverlayRoot();
+
+    const call = useSelector(selectRingingCall);
 
     const [busy, setBusy] = useState(false);
 
@@ -59,37 +56,14 @@ const SwitchCallModal: React.FC = () => {
         setBusy(false);
     }, [call?.channelID, call?.roomID]);
 
-    // Keyboard access: focus Switch, Enter switches, Escape cancels. Clicking
-    // the refs runs the current onSwitch/onCancel (defined after this hook).
-    const switchBtnRef = useRef<HTMLButtonElement>(null);
-    const cancelBtnRef = useRef<HTMLButtonElement>(null);
-
     // A ring for the channel the session is connecting to is the very call
     // being accepted, not a switch offer -- Escape would decline it as MISSED.
     const visible = session.status !== 'idle' && call !== null && call.channelID !== session.channelID;
-    useEffect(() => {
-        if (!visible) {
-            return undefined;
-        }
-        switchBtnRef.current?.focus();
-        const onKey = (e: KeyboardEvent) => {
-            if (e.key === 'Enter') {
-                e.preventDefault();
-                switchBtnRef.current?.click();
-            } else if (e.key === 'Escape') {
-                e.preventDefault();
-                cancelBtnRef.current?.click();
-            }
-        };
-        window.addEventListener('keydown', onKey);
-        return () => window.removeEventListener('keydown', onKey);
-    }, [visible, call?.channelID]);
-
-    if (session.status === 'idle' || call === null || call.channelID === session.channelID) {
-        return null;
-    }
 
     const onCancel = async () => {
+        if (!call) {
+            return;
+        }
         setBusy(true);
         dispatch(incomingCallDismissed({channelID: call.channelID}));
         try {
@@ -99,34 +73,52 @@ const SwitchCallModal: React.FC = () => {
             console.warn('[opentalk] switch-cancel dismiss failed:', (e as Error).message);
         }
         setTimeout(() => {
-            dispatch(incomingCallCleared({channelID: call.channelID}));
+            dispatch(incomingCallCleared({channelID: call.channelID, roomID: call.roomID}));
         }, 200);
     };
 
+    // A switch the user tried keeps its timeout from counting as a decline.
+    const callKey = call ? `${call.channelID}:${call.roomID}:${call.receivedAt}` : null;
+    const [answeredKey, setAnsweredKey] = useState<string | null>(null);
+
     const onSwitch = async () => {
-        setBusy(true);
-        try {
-            await leaveActiveConference();
-
-            // Brief settle so the leave-dispatches land before connect starts.
-            await new Promise((r) => setTimeout(r, 50));
-
-            const displayName = selectCurrentDisplayName(store.getState());
-            await startConferenceConnection(call.roomID, call.channelID, displayName, store);
-            if (selectSessionStatus(store.getState()) === 'idle') {
-                // Connect failed and tore down; keep the ring for a retry.
-                setBusy(false);
-                return;
-            }
-            dispatch(incomingCallCleared({channelID: call.channelID}));
-        } catch (e) {
-            // eslint-disable-next-line no-console
-            console.warn('[opentalk] switch-call failed:', (e as Error).message);
-            setBusy(false);
+        if (!call) {
+            return;
         }
+        setBusy(true);
+        setAnsweredKey(callKey);
+        await switchConference(call.roomID, call.channelID, selectCurrentDisplayName(store.getState()), store);
+
+        // A refused switch keeps the current call and a failed join ends idle; either way keep the ring for a retry.
+        if (selectChannelID(store.getState()) !== call.channelID) {
+            setBusy(false);
+            return;
+        }
+        dispatch(incomingCallCleared({channelID: call.channelID, roomID: call.roomID}));
     };
 
-    return (
+    // Focus goes to the dialog, never to Switch, and stays in a text field: Enter or
+    // Space typed as the ring appears must not leave the current meeting.
+    const dialogRef = useRef<HTMLDivElement>(null);
+    useEffect(() => {
+        if (visible && !isEditableTarget(document.activeElement)) {
+            dialogRef.current?.focus();
+        }
+    }, [visible, call?.channelID]);
+    useEscapeLayer(visible, onCancel);
+    useRingDeadline(call, visible, () => {
+        if (call && callKey === answeredKey) {
+            dispatch(incomingCallCleared({channelID: call.channelID, roomID: call.roomID}));
+        } else {
+            onCancel();
+        }
+    });
+
+    if (!visible) {
+        return null;
+    }
+
+    return ReactDOM.createPortal(
         <div
             data-testid='switch-call-modal'
             style={{
@@ -141,10 +133,13 @@ const SwitchCallModal: React.FC = () => {
             }}
         >
             <div
+                ref={dialogRef}
                 role='dialog'
                 aria-modal={true}
                 aria-label={t({de: 'Anruf annehmen und wechseln?', en: 'Switch calls?'})}
+                tabIndex={-1}
                 style={{
+                    outline: 'none',
                     background: '#1c2230',
                     color: 'white',
                     borderRadius: 12,
@@ -161,14 +156,12 @@ const SwitchCallModal: React.FC = () => {
                 </div>
                 <div style={{display: 'flex', gap: 8, justifyContent: 'flex-end'}}>
                     <button
-                        ref={cancelBtnRef}
                         type='button'
                         onClick={onCancel}
                         style={cancelStyle}
                         disabled={busy}
                     >{t({de: 'Abbrechen', en: 'Cancel'})}</button>
                     <button
-                        ref={switchBtnRef}
                         type='button'
                         onClick={onSwitch}
                         style={switchStyle}
@@ -176,7 +169,8 @@ const SwitchCallModal: React.FC = () => {
                     >{busy ? '...' : t({de: 'Wechseln', en: 'Switch'})}</button>
                 </div>
             </div>
-        </div>
+        </div>,
+        root,
     );
 };
 

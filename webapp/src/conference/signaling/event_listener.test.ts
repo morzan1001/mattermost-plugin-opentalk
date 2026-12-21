@@ -32,7 +32,7 @@ function emitRaw(ws: FakeWebSocket, raw: object) {
 
 describe('EventListener', () => {
     it('routes a normalized frame to a (namespace, action) handler', () => {
-        const sock = new SignalingSocket('wss://rs', 't');
+        const sock = new SignalingSocket('wss://rs');
         sock.connect();
         const el = new EventListener(sock);
 
@@ -51,7 +51,7 @@ describe('EventListener', () => {
     });
 
     it('handles outgoing-style frames where payload.action is already set', () => {
-        const sock = new SignalingSocket('wss://rs', 't');
+        const sock = new SignalingSocket('wss://rs');
         sock.connect();
         const el = new EventListener(sock);
         const handler = jest.fn();
@@ -67,7 +67,7 @@ describe('EventListener', () => {
     });
 
     it('does not route a different namespace to the wrong handler', () => {
-        const sock = new SignalingSocket('wss://rs', 't');
+        const sock = new SignalingSocket('wss://rs');
         sock.connect();
         const el = new EventListener(sock);
         const handler = jest.fn();
@@ -82,7 +82,7 @@ describe('EventListener', () => {
     });
 
     it('does not route a different action to the wrong handler', () => {
-        const sock = new SignalingSocket('wss://rs', 't');
+        const sock = new SignalingSocket('wss://rs');
         sock.connect();
         const el = new EventListener(sock);
         const handler = jest.fn();
@@ -97,7 +97,7 @@ describe('EventListener', () => {
     });
 
     it('onAny receives every normalized frame', () => {
-        const sock = new SignalingSocket('wss://rs', 't');
+        const sock = new SignalingSocket('wss://rs');
         sock.connect();
         const el = new EventListener(sock);
         const all = jest.fn();
@@ -110,7 +110,7 @@ describe('EventListener', () => {
     });
 
     it('on() returns an unsubscribe function', () => {
-        const sock = new SignalingSocket('wss://rs', 't');
+        const sock = new SignalingSocket('wss://rs');
         sock.connect();
         const el = new EventListener(sock);
 
@@ -126,7 +126,7 @@ describe('EventListener', () => {
     });
 
     it('dispose() unsubscribes from the socket', () => {
-        const sock = new SignalingSocket('wss://rs', 't');
+        const sock = new SignalingSocket('wss://rs');
         sock.connect();
         const el = new EventListener(sock);
         const handler = jest.fn();
@@ -137,8 +137,52 @@ describe('EventListener', () => {
         expect(handler).not.toHaveBeenCalled();
     });
 
+    it('keys error-namespace frames by their error code and keeps the free-text message', () => {
+        const sock = new SignalingSocket('wss://rs');
+        sock.connect();
+        const el = new EventListener(sock);
+        const unknownNamespace = jest.fn();
+        const invalidJson = jest.fn();
+        el.on('error', 'unknownNamespace', unknownNamespace);
+        el.on('error', 'invalidJson', invalidJson);
+
+        emitRaw(FakeWebSocket.instances[0], {namespace: 'error', payload: {error: 'unknown_namespace', invalid_namespace: 'control'}});
+        emitRaw(FakeWebSocket.instances[0], {namespace: 'error', transaction_id: 3, payload: {error: 'invalid_json', message: 'Failed to deserialize message'}});
+
+        expect(unknownNamespace).toHaveBeenCalledWith({action: 'unknownNamespace', error: 'unknown_namespace', invalidNamespace: 'control'}, undefined);
+        expect(invalidJson).toHaveBeenCalledWith(expect.objectContaining({action: 'invalidJson', message: 'Failed to deserialize message'}), 3);
+    });
+
+    it('hands the echoed transaction id to the handler next to the payload', () => {
+        const sock = new SignalingSocket('wss://rs');
+        sock.connect();
+        const el = new EventListener(sock);
+        const handler = jest.fn();
+        el.on('livekit', 'credentials', handler);
+
+        emitRaw(FakeWebSocket.instances[0], {namespace: 'livekit', transaction_id: 42, payload: {message: 'credentials', token: 't', public_url: 'u'}});
+        emitRaw(FakeWebSocket.instances[0], {namespace: 'livekit', payload: {message: 'credentials', token: 't', public_url: 'u'}});
+
+        expect(handler.mock.calls).toEqual([
+            [{action: 'credentials', token: 't', publicUrl: 'u'}, 42],
+            [{action: 'credentials', token: 't', publicUrl: 'u'}, undefined],
+        ]);
+    });
+
+    it('drops an error-namespace frame without an error code', () => {
+        const sock = new SignalingSocket('wss://rs');
+        sock.connect();
+        const el = new EventListener(sock);
+        const all = jest.fn();
+        el.onAny(all);
+
+        emitRaw(FakeWebSocket.instances[0], {namespace: 'error', payload: {message: 'pong'}});
+
+        expect(all).not.toHaveBeenCalled();
+    });
+
     it('camelCases multi-segment action values (snake_case_with_three_words)', () => {
-        const sock = new SignalingSocket('wss://rs', 't');
+        const sock = new SignalingSocket('wss://rs');
         sock.connect();
         const el = new EventListener(sock);
         const handler = jest.fn();

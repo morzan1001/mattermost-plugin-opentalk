@@ -14,6 +14,10 @@ const PING_INTERVAL_MS = 12 * 1000;
 const ECHO_TIMEOUT_MS = 10 * 1000;
 const HEARTBEAT_CLOSE_CODE = 4999;
 
+// Ids used as map keys must survive the camelCasing. Module ids are map keys
+// too and do get renamed (module_data.raise_hands -> moduleData.raiseHands).
+const UUID_KEY = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 const camelToSnake = (s: string): string => s.replace(/[A-Z]/g, (m) => `_${m.toLowerCase()}`);
 
 /**
@@ -47,9 +51,8 @@ const snakeCaseActionValues = (input: any): any => {
 export type SignalingListener = (data?: any) => void;
 
 export class SignalingSocket {
-    private ws?: WebSocket;
     private readonly url: string;
-    private readonly protocols: string[];
+    private ws?: WebSocket;
     private heartbeat?: ReturnType<typeof setInterval>;
     private lastPingAt = 0;
     private lastEchoAt = 0;
@@ -60,19 +63,14 @@ export class SignalingSocket {
         error: [],
     };
 
-    constructor(roomserverURL: string, ticket: string) {
-        const base = roomserverURL.replace(/\/+$/, '');
-
-        // OpenTalk authenticates the WS upgrade via a Sec-WebSocket-Protocol
-        // entry of the form `ticket#<ticket-id>#<random>` (the # marker stays
-        // unencoded; it is part of the protocol-name token, not a URL
-        // component). The url itself is just /signaling.
-        this.url = `${base}/signaling`;
-        this.protocols = [`ticket#${ticket}`, 'opentalk-signaling-json-v1.0'];
+    // The single-use token is part of the URL; the roomserver selects no
+    // subprotocol, so offering one would fail the handshake.
+    constructor(url: string) {
+        this.url = url;
     }
 
     public connect(): void {
-        const ws = new WebSocket(this.url, this.protocols);
+        const ws = new WebSocket(this.url);
         this.ws = ws;
         ws.onopen = (e) => {
             this.startHeartbeat();
@@ -84,7 +82,7 @@ export class SignalingSocket {
                 if ((raw as {namespace?: string})?.namespace === 'echo') {
                     this.lastEchoAt = Date.now();
                 }
-                const message = camelcaseKeys(raw, {deep: true});
+                const message = camelcaseKeys(raw, {deep: true, exclude: [UUID_KEY]});
                 this.emit('message', message);
             } catch (err) {
                 this.emit('error', err);

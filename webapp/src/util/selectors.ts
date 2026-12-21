@@ -1,9 +1,13 @@
+import {capturesVideo} from '../conference/signaling/modules/consent';
+import manifest from '../manifest';
+import {isConsentPending, type ConsentSliceState} from '../store/slice_consent';
+
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type AnyState = any;
 
 export {selectCurrentDisplayName} from './display_name';
 
-export const PLUGIN_STATE_KEY = 'plugins-com.github.morzan1001.mattermost-plugin-opentalk';
+export const PLUGIN_STATE_KEY = `plugins-${manifest.id}`;
 
 const stateKey = PLUGIN_STATE_KEY;
 
@@ -42,7 +46,7 @@ export function selectJoinedAt(state: AnyState): number | undefined {
 }
 
 export function selectSession(state: AnyState): import('../store/slice_session').SessionState {
-    return state?.[stateKey]?.session ?? {status: 'idle', participantCount: 0, micEnabled: false, camEnabled: false, screenShareEnabled: false, livekitConnected: false, isHost: false, isRoomOwner: false, expanded: false, minimized: false, raiseHandsEnabled: false, reconnectAttempt: 0};
+    return state?.[stateKey]?.session ?? {status: 'idle', participantCount: 0, micEnabled: false, camEnabled: false, screenShareEnabled: false, livekitConnected: false, screenSharePermitted: false, isHost: false, isRoomOwner: false, expanded: false, minimized: false, raiseHandsEnabled: false, reconnectAttempt: 0, audioBlocked: false};
 }
 
 export function selectMicEnabled(state: AnyState): boolean {
@@ -57,8 +61,28 @@ export function selectScreenShareEnabled(state: AnyState): boolean {
     return state?.[stateKey]?.session?.screenShareEnabled === true;
 }
 
+export function selectLivekitConnected(state: AnyState): boolean {
+    return state?.[stateKey]?.session?.livekitConnected === true;
+}
+
+export function selectScreenSharePermitted(state: AnyState): boolean {
+    return state?.[stateKey]?.session?.screenSharePermitted === true;
+}
+
+export function selectRaiseHandsEnabled(state: AnyState): boolean {
+    return state?.[stateKey]?.session?.raiseHandsEnabled === true;
+}
+
 export function selectChannelID(state: AnyState): string | undefined {
     return state?.[stateKey]?.session?.channelID as string | undefined;
+}
+
+export function selectRoomID(state: AnyState): string | undefined {
+    return state?.[stateKey]?.session?.roomID as string | undefined;
+}
+
+export function selectAudioBlocked(state: AnyState): boolean {
+    return state?.[stateKey]?.session?.audioBlocked === true;
 }
 
 export function selectReconnectAttempt(state: AnyState): number {
@@ -85,9 +109,38 @@ export function selectActiveSpeakers(state: AnyState): string[] {
     return state?.[stateKey]?.tracks?.activeSpeakers ?? [];
 }
 
+// Per tile, so a speaker change re-renders only the tiles whose state flips.
+export function selectIsSpeaking(state: AnyState, participantId: string): boolean {
+    return selectActiveSpeakers(state).includes(participantId);
+}
+
 export function selectScreenSharerId(state: AnyState): string | undefined {
     const perParticipant = selectTracksPerParticipant(state);
     return selectParticipantOrder(state).find((id) => Boolean(perParticipant[id]?.screenTrackId));
+}
+
+// Waiting room slice
+
+export function selectWaitingParticipants(state: AnyState): Array<import('../conference/signaling/conference_room').WaitingParticipant> {
+    return state?.[stateKey]?.waitingRoom?.participants ?? [];
+}
+
+// Consent slice
+
+const NO_CONSENT: ConsentSliceState = {features: [], given: false, promptOpen: false, shown: [], agreed: []};
+
+export function selectConsent(state: AnyState): ConsentSliceState {
+    return state?.[stateKey]?.consent ?? NO_CONSENT;
+}
+
+// While consent is pending the mic stays off; recording and streaming also hold back video.
+export function selectMicBlockedByConsent(state: AnyState): boolean {
+    return isConsentPending(selectConsent(state));
+}
+
+export function selectVideoBlockedByConsent(state: AnyState): boolean {
+    const consent = selectConsent(state);
+    return isConsentPending(consent) && capturesVideo(consent.features);
 }
 
 // Incoming calls slice
@@ -96,10 +149,32 @@ export function selectIncomingCallsByChannelID(state: AnyState): Record<string, 
     return state?.[stateKey]?.incomingCalls?.byChannelID ?? {};
 }
 
+export function selectRingingCall(state: AnyState): import('../store/slice_incoming_calls').IncomingCall | null {
+    const ringing = Object.values(selectIncomingCallsByChannelID(state)).filter((c) => !c.dismissed);
+    if (ringing.length === 0) {
+        return null;
+    }
+    return ringing.reduce((latest, c) => (c.receivedAt > latest.receivedAt ? c : latest));
+}
+
+// The idle ring prompt or the switch prompt is up; a ring for the call being joined shows neither.
+export function selectRingPromptShown(state: AnyState): boolean {
+    const call = selectRingingCall(state);
+    return call !== null && (selectSessionStatus(state) === 'idle' || call.channelID !== selectChannelID(state));
+}
+
 // OAuth slice
 
-export function selectOAuthConnected(state: AnyState): boolean {
-    return state?.[stateKey]?.oauth?.connected === true;
+export function selectOAuthConnection(state: AnyState): import('../store/slice_oauth').OAuthConnection {
+    return state?.[stateKey]?.oauth?.connection ?? 'unknown';
+}
+
+export function selectOAuthChanges(state: AnyState): number {
+    return state?.[stateKey]?.oauth?.changes ?? 0;
+}
+
+export function selectConnectMethod(state: AnyState): import('../client/rest').ConnectMethod {
+    return state?.[stateKey]?.oauth?.connectMethod ?? 'browser';
 }
 
 // Notice slice
@@ -132,16 +207,18 @@ export function selectCurrentChannelId(state: AnyState): string | undefined {
     return state?.entities?.channels?.currentChannelId as string | undefined;
 }
 
-export function selectChannelType(state: AnyState, channelId: string | undefined): string | undefined {
-    if (!channelId) {
-        return undefined;
-    }
-    return state?.entities?.channels?.channels?.[channelId]?.type as string | undefined;
+function channelEntity(state: AnyState, channelId: string | undefined): {type?: string; display_name?: string} | undefined {
+    return channelId ? state?.entities?.channels?.channels?.[channelId] : undefined;
 }
 
-export function selectChannelDisplayName(state: AnyState, channelId: string | undefined): string | undefined {
-    if (!channelId) {
-        return undefined;
-    }
-    return state?.entities?.channels?.channels?.[channelId]?.display_name as string | undefined;
+export function selectCurrentChannelType(state: AnyState): string | undefined {
+    return channelEntity(state, selectCurrentChannelId(state))?.type;
+}
+
+export function selectSessionChannelType(state: AnyState): string | undefined {
+    return channelEntity(state, selectChannelID(state))?.type;
+}
+
+export function selectSessionChannelDisplayName(state: AnyState): string | undefined {
+    return channelEntity(state, selectChannelID(state))?.display_name;
 }

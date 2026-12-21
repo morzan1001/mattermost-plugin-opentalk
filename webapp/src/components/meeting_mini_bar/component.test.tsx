@@ -14,11 +14,12 @@ import MeetingMiniBar from './component';
 
 import {leaveActiveConference, endActiveMeeting, toggleMic, toggleCam, toggleScreenShare} from '../../conference/controller';
 
+// Connected sessions have working media unless a test says otherwise.
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 function makeStore(session: any) {
     return createStore(() => ({
         'plugins-com.github.morzan1001.mattermost-plugin-opentalk': {
-            session,
+            session: {livekitConnected: true, screenSharePermitted: true, raiseHandsEnabled: true, ...session},
             participants: {byId: {}, order: []},
             tracks: {perParticipant: {}},
         },
@@ -50,6 +51,29 @@ describe('MeetingMiniBar', () => {
             </Provider>,
         );
         expect(screen.getByText(/Connecting/)).toBeInTheDocument();
+    });
+
+    it('lets the user cancel a join that does not complete', () => {
+        render(
+            <Provider store={makeStore({status: 'connecting', participantCount: 0})}>
+                <MeetingMiniBar/>
+            </Provider>,
+        );
+        fireEvent.click(screen.getByLabelText('Cancel joining'));
+        expect(leaveActiveConference).toHaveBeenCalledTimes(1);
+    });
+
+    it('renders the waiting room with a way out', () => {
+        render(
+            <Provider store={makeStore({status: 'waiting', participantCount: 0})}>
+                <MeetingMiniBar/>
+            </Provider>,
+        );
+        expect(screen.getByTestId('mini-bar-waiting')).toHaveTextContent('Waiting for a moderator to let you in');
+        expect(screen.queryByTitle('Mute microphone')).not.toBeInTheDocument();
+
+        fireEvent.click(screen.getByRole('button', {name: 'Leave the waiting room'}));
+        expect(leaveActiveConference).toHaveBeenCalled();
     });
 
     it('renders connected with mic/cam/screen/leave buttons', () => {
@@ -108,10 +132,50 @@ describe('MeetingMiniBar', () => {
             rowWidth = 460;
             act(() => notifyResize());
             expect(bar.style.width).toBe('460px');
+
+            // Observer callbacks run before paint; outside act, as in a browser, the new
+            // width must be committed by the time the callback returns.
+            const actEnvironment = globalThis as {IS_REACT_ACT_ENVIRONMENT?: boolean};
+            actEnvironment.IS_REACT_ACT_ENVIRONMENT = false;
+            try {
+                rowWidth = 520;
+                notifyResize();
+                expect(bar.style.width).toBe('520px');
+            } finally {
+                actEnvironment.IS_REACT_ACT_ENVIRONMENT = true;
+            }
         } finally {
             globalThis.ResizeObserver = stubResizeObserver;
             scrollWidth.mockRestore();
         }
+    });
+
+    it('keeps the minimized button above the page and clear of the App Bar, naming the meeting', () => {
+        render(
+            <Provider store={makeStore({status: 'connected', participantCount: 3, minimized: true})}>
+                <MeetingMiniBar/>
+            </Provider>,
+        );
+        const restore = screen.getByRole('button', {name: 'Restore OpenTalk meeting (3 participants)'});
+        expect(restore.style.zIndex).toBe('9999');
+        expect(restore.style.right).toBe('60px');
+    });
+
+    it('counts a single participant in the singular', () => {
+        const {unmount} = render(
+            <Provider store={makeStore({status: 'connected', participantCount: 1})}>
+                <MeetingMiniBar/>
+            </Provider>,
+        );
+        expect(screen.getByText('1 participant')).toBeInTheDocument();
+        unmount();
+
+        render(
+            <Provider store={makeStore({status: 'connected', participantCount: 1, minimized: true})}>
+                <MeetingMiniBar/>
+            </Provider>,
+        );
+        expect(screen.getByRole('button', {name: 'Restore OpenTalk meeting (1 participant)'})).toBeInTheDocument();
     });
 
     it('clicking mic button calls toggleMic', () => {

@@ -4,7 +4,7 @@ import ReactDOM from 'react-dom';
 import {useSelector} from 'react-redux';
 
 import {
-    forceMute,
+    mute,
     kick,
     ban,
     grantModerator,
@@ -13,8 +13,10 @@ import {
     grantScreenShare,
     revokeScreenShare,
 } from '../../conference/controller';
+import {useEscapeLayer} from '../../hooks/use_escape_layer';
+import {useOverlayRoot} from '../../hooks/use_overlay_root';
 import {useT} from '../../util/i18n';
-import {selectIsHost, selectLocalParticipantId, selectParticipantsById} from '../../util/selectors';
+import {selectIsHost, selectIsRoomOwner, selectLocalParticipantId, selectParticipantsById} from '../../util/selectors';
 import {MoreVerticalIcon} from '../icons';
 
 const triggerStyle: React.CSSProperties = {
@@ -81,9 +83,13 @@ export interface ParticipantMenuProps {
 export const ParticipantMenu: React.FC<ParticipantMenuProps> = ({participantId}) => {
     const t = useT();
     const isHost = useSelector(selectIsHost);
+    const selfIsRoomOwner = useSelector(selectIsRoomOwner);
     const localParticipantId = useSelector(selectLocalParticipantId);
     const byId = useSelector(selectParticipantsById);
     const [position, setPosition] = useState<MenuPosition | null>(null);
+
+    // In fullscreen the top layer hides the body; the hook follows the change even when the tile does not re-render.
+    const root = useOverlayRoot();
     const triggerRef = useRef<HTMLButtonElement | null>(null);
     const menuRef = useRef<HTMLDivElement | null>(null);
 
@@ -100,18 +106,10 @@ export const ParticipantMenu: React.FC<ParticipantMenuProps> = ({participantId})
             }
             setPosition(null);
         };
-        const onKeyDown = (e: KeyboardEvent) => {
-            if (e.key === 'Escape') {
-                setPosition(null);
-            }
-        };
         window.addEventListener('mousedown', onMouseDown);
-        window.addEventListener('keydown', onKeyDown);
-        return () => {
-            window.removeEventListener('mousedown', onMouseDown);
-            window.removeEventListener('keydown', onKeyDown);
-        };
+        return () => window.removeEventListener('mousedown', onMouseDown);
     }, [open]);
+    useEscapeLayer(open, () => setPosition(null));
 
     if (!isHost || participantId === localParticipantId) {
         return null;
@@ -120,6 +118,17 @@ export const ParticipantMenu: React.FC<ParticipantMenuProps> = ({participantId})
     const participant = byId[participantId];
     const isModerator = participant?.role === 'moderator';
     const handRaised = participant?.handRaised === true;
+
+    // The roomserver protects the owner from role changes, kicks and bans, and
+    // lets only the owner kick moderators.
+    const isOwner = participant?.isRoomOwner === true;
+    const registered = participant?.kind === 'registered';
+    const canKick = !isOwner && (!isModerator || selfIsRoomOwner);
+
+    // Promotion needs a registered account; 3.0 also refuses its guest role (uninvited users).
+    const canPromote = registered && participant?.role === 'user' && !isOwner;
+    const canDemote = isModerator && !isOwner;
+    const canBan = registered && !isOwner;
 
     const toggleMenu = () => {
         if (position) {
@@ -162,7 +171,7 @@ export const ParticipantMenu: React.FC<ParticipantMenuProps> = ({participantId})
                         type='button'
                         data-testid={`participant-menu-mute-${participantId}`}
                         style={itemStyle}
-                        onClick={runAndClose(() => forceMute(participantId))}
+                        onClick={runAndClose(() => mute(participantId))}
                     >
                         {t({de: 'Stummschalten', en: 'Mute'})}
                     </button>
@@ -176,7 +185,7 @@ export const ParticipantMenu: React.FC<ParticipantMenuProps> = ({participantId})
                             {t({de: 'Hand senken', en: 'Lower hand'})}
                         </button>
                     )}
-                    {isModerator ? (
+                    {canDemote && (
                         <button
                             type='button'
                             data-testid={`participant-menu-role-toggle-${participantId}`}
@@ -185,7 +194,8 @@ export const ParticipantMenu: React.FC<ParticipantMenuProps> = ({participantId})
                         >
                             {t({de: 'Moderator entfernen', en: 'Remove moderator'})}
                         </button>
-                    ) : (
+                    )}
+                    {canPromote && (
                         <button
                             type='button'
                             data-testid={`participant-menu-role-toggle-${participantId}`}
@@ -211,31 +221,29 @@ export const ParticipantMenu: React.FC<ParticipantMenuProps> = ({participantId})
                     >
                         {t({de: 'Bildschirmfreigabe entziehen', en: 'Revoke screen share'})}
                     </button>
-                    <button
-                        type='button'
-                        data-testid={`participant-menu-kick-${participantId}`}
-                        style={dangerItemStyle}
-                        onClick={runAndClose(() => kick(participantId))}
-                    >
-                        {t({de: 'Entfernen', en: 'Kick'})}
-                    </button>
-                    <button
-                        type='button'
-                        data-testid={`participant-menu-ban-${participantId}`}
-                        style={dangerItemStyle}
-                        onClick={runAndClose(() => ban(participantId))}
-                    >
-                        {t({de: 'Verbannen', en: 'Ban'})}
-                    </button>
+                    {canKick && (
+                        <button
+                            type='button'
+                            data-testid={`participant-menu-kick-${participantId}`}
+                            style={dangerItemStyle}
+                            onClick={runAndClose(() => kick(participantId))}
+                        >
+                            {t({de: 'Entfernen', en: 'Kick'})}
+                        </button>
+                    )}
+                    {canBan && (
+                        <button
+                            type='button'
+                            data-testid={`participant-menu-ban-${participantId}`}
+                            style={dangerItemStyle}
+                            onClick={runAndClose(() => ban(participantId))}
+                        >
+                            {t({de: 'Verbannen', en: 'Ban'})}
+                        </button>
+                    )}
                 </div>,
-
-                // The fullscreen element is promoted to the top layer, so anything
-                // portaled to the body stays hidden behind its backdrop. Re-read on every
-                // tile render -- memoizing ParticipantTile would freeze it on the body.
-                document.fullscreenElement ?? document.body,
+                root,
             )}
         </>
     );
 };
-
-export default ParticipantMenu;

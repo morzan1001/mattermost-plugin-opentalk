@@ -3,7 +3,9 @@ import {
     incomingCallReceived,
     incomingCallDismissed,
     incomingCallCleared,
+    incomingCallsExpired,
     incomingCallsReset,
+    INCOMING_CALL_FRESHNESS_MS,
 } from './slice_incoming_calls';
 import type {IncomingCall} from './slice_incoming_calls';
 
@@ -73,15 +75,35 @@ describe('incomingCallsReducer', () => {
 
     it('cleared — removes the entry entirely', () => {
         let state = incomingCallsReducer(undefined, incomingCallReceived(call1));
-        state = incomingCallsReducer(state, incomingCallCleared({channelID: call1.channelID}));
+        state = incomingCallsReducer(state, incomingCallCleared({channelID: call1.channelID, roomID: call1.roomID}));
         expect(state.byChannelID[call1.channelID]).toBeUndefined();
+    });
+
+    it('cleared — keeps a newer call that replaced the cleared room in the channel', () => {
+        const before = incomingCallsReducer(undefined, incomingCallReceived(call1));
+        const after = incomingCallsReducer(before, incomingCallCleared({channelID: call1.channelID, roomID: 'an-older-room'}));
+        expect(after).toBe(before);
     });
 
     it('cleared — no-op when channel is absent', () => {
         const before = incomingCallsReducer(undefined, {type: '@@INIT'});
-        const after = incomingCallsReducer(before, incomingCallCleared({channelID: 'nonexistent'}));
+        const after = incomingCallsReducer(before, incomingCallCleared({channelID: 'nonexistent', roomID: 'room'}));
         expect(after).toEqual(before);
         expect(after).toBe(before);
+    });
+
+    it('expired — drops rings past their freshness window and keeps the rest', () => {
+        let state = incomingCallsReducer(undefined, incomingCallReceived(call1));
+        state = incomingCallsReducer(state, incomingCallReceived(call2));
+
+        state = incomingCallsReducer(state, incomingCallsExpired({now: call1.receivedAt + INCOMING_CALL_FRESHNESS_MS}));
+
+        expect(Object.keys(state.byChannelID)).toEqual([call2.channelID]);
+    });
+
+    it('expired — returns the same state when every ring is still fresh', () => {
+        const before = incomingCallsReducer(undefined, incomingCallReceived(call1));
+        expect(incomingCallsReducer(before, incomingCallsExpired({now: call1.receivedAt}))).toBe(before);
     });
 
     it('reset — empties the map', () => {

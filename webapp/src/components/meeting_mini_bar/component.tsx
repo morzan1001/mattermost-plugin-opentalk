@@ -1,18 +1,20 @@
 import type React from 'react';
 import {useCallback, useMemo, useState} from 'react';
+import {flushSync} from 'react-dom';
 import {useSelector, useDispatch} from 'react-redux';
 
 import {SelfPreview} from './self_preview';
 import {TileStrip} from './tile_strip';
 
 import {leaveActiveConference, endActiveMeeting} from '../../conference/controller';
-import {useDraggable} from '../../hooks/use_draggable';
+import {APP_BAR_INSET, MARGIN, useDraggable} from '../../hooks/use_draggable';
 import {useMeetingDuration} from '../../hooks/use_meeting_duration';
 import {useResizable} from '../../hooks/use_resizable';
 import {setMinimized} from '../../store/slice_session';
 import {useT} from '../../util/i18n';
-import {selectChannelType, selectIsRoomOwner, selectIsMinimized, selectLocalParticipantId, selectSession, selectParticipantOrder} from '../../util/selectors';
-import {ControlsBar} from '../controls_bar/component';
+import {selectSessionChannelType, selectIsRoomOwner, selectIsMinimized, selectLocalParticipantId, selectSession, selectParticipantOrder} from '../../util/selectors';
+import {ControlsBar, dangerButtonStyle} from '../controls_bar/component';
+import {HangupIcon} from '../icons';
 import {LeaveCallModal} from '../leave_call_modal';
 
 const MeetingMiniBar: React.FC = () => {
@@ -21,8 +23,7 @@ const MeetingMiniBar: React.FC = () => {
     const session = useSelector(selectSession);
     const isRoomOwner = useSelector(selectIsRoomOwner);
     const isMinimized = useSelector(selectIsMinimized);
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const channelType = useSelector((s: any) => selectChannelType(s, session.channelID));
+    const channelType = useSelector(selectSessionChannelType);
     const isDM = channelType === 'D' || channelType === 'G';
     const [showLeavePrompt, setShowLeavePrompt] = useState(false);
 
@@ -57,7 +58,10 @@ const MeetingMiniBar: React.FC = () => {
 
         // Measure during commit so the first paint already has the final width.
         measure();
-        const observer = new ResizeObserver(measure);
+
+        // Observer callbacks run between layout and paint; a plain state update would
+        // land a frame later and clip the controls that just appeared at the old width.
+        const observer = new ResizeObserver(() => flushSync(measure));
         observer.observe(row);
         return () => observer.disconnect();
     }, []);
@@ -96,17 +100,22 @@ const MeetingMiniBar: React.FC = () => {
         }
     };
 
+    const participantsLabel = `${session.participantCount} ${t({de: 'Teilnehmer', en: session.participantCount === 1 ? 'participant' : 'participants'})}`;
+
     if (session.status === 'connected' && isMinimized) {
+        const restoreLabel = `${t({de: 'OpenTalk-Meeting wiederherstellen', en: 'Restore OpenTalk meeting'})} (${participantsLabel})`;
         return (
             <button
                 type='button'
+                data-testid='mini-bar-restore'
                 onClick={() => dispatch(setMinimized(false))}
-                title={t({de: 'Wiederherstellen', en: 'Restore'})}
-                aria-label={t({de: 'Wiederherstellen', en: 'Restore'})}
+                title={restoreLabel}
+                aria-label={restoreLabel}
                 style={{
                     position: 'fixed',
-                    bottom: 16,
-                    right: 16,
+                    bottom: MARGIN,
+                    right: APP_BAR_INSET,
+                    zIndex: 9999,
                     width: 60,
                     height: 60,
                     borderRadius: '50%',
@@ -184,10 +193,39 @@ const MeetingMiniBar: React.FC = () => {
                     }}
                 >
                     {session.status === 'connecting' && (
-                        <span style={{padding: '0 12px', fontSize: 13}}>{t({de: 'Verbinde mit OpenTalk-Meeting …', en: 'Connecting to OpenTalk meeting …'})}</span>
+                        <>
+                            <span style={{padding: '0 12px', fontSize: 13}}>{t({de: 'Verbinde mit OpenTalk-Meeting …', en: 'Connecting to OpenTalk meeting …'})}</span>
+                            <button
+                                type='button'
+                                data-testid='mini-bar-connecting-cancel'
+                                onClick={() => leaveActiveConference()}
+                                title={t({de: 'Beitritt abbrechen', en: 'Cancel joining'})}
+                                aria-label={t({de: 'Beitritt abbrechen', en: 'Cancel joining'})}
+                                style={dangerButtonStyle}
+                            >
+                                <HangupIcon/>
+                            </button>
+                        </>
                     )}
-                    {session.status === 'leaving' && (
-                        <span style={{padding: '0 12px', fontSize: 13}}>{t({de: 'Trenne …', en: 'Disconnecting …'})}</span>
+                    {session.status === 'waiting' && (
+                        <>
+                            <span
+                                data-testid='mini-bar-waiting'
+                                style={{padding: '0 12px', fontSize: 13}}
+                            >
+                                {t({de: 'Warte darauf, dass ein Moderator dich einlässt …', en: 'Waiting for a moderator to let you in …'})}
+                            </span>
+                            <button
+                                type='button'
+                                data-testid='mini-bar-waiting-leave'
+                                onClick={() => leaveActiveConference()}
+                                title={t({de: 'Warteraum verlassen', en: 'Leave the waiting room'})}
+                                aria-label={t({de: 'Warteraum verlassen', en: 'Leave the waiting room'})}
+                                style={dangerButtonStyle}
+                            >
+                                <HangupIcon/>
+                            </button>
+                        </>
                     )}
                     {session.status === 'connected' && (
                         <>
@@ -202,7 +240,7 @@ const MeetingMiniBar: React.FC = () => {
                                 }}
                             >
                                 <span style={{fontSize: 13, fontWeight: 500}}>
-                                    {`${session.participantCount} ${t({de: 'Teilnehmer', en: 'participants'})}`}
+                                    {participantsLabel}
                                 </span>
                                 {duration && (
                                     <span style={{fontSize: 11, opacity: 0.65}}>{duration}</span>

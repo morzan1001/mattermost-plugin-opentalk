@@ -123,10 +123,10 @@ describe('TileStrip', () => {
 
     it('applies data-speaking="true" for a speaking participant', () => {
         const byId = {
-            sp1: {id: 'sp1', displayName: 'Alice Bob', isSpeaking: true},
-            sp2: {id: 'sp2', displayName: 'Charlie Doe', isSpeaking: false},
+            sp1: {id: 'sp1', displayName: 'Alice Bob'},
+            sp2: {id: 'sp2', displayName: 'Charlie Doe'},
         };
-        const store = makeStore({byId, order: ['sp1', 'sp2']});
+        const store = makeStore({byId, order: ['sp1', 'sp2']}, {activeSpeakers: ['sp1']});
         render(
             <Provider store={store}>
                 <TileStrip/>
@@ -150,6 +150,21 @@ describe('TileStrip', () => {
             </Provider>,
         );
         expect(screen.getByTestId('tile-video-v1')).toBeInTheDocument();
+    });
+
+    it('shows initials for a camera the participant muted but still publishes', () => {
+        const byId = {v1: {id: 'v1', displayName: 'Video User', cameraOff: true}};
+        const store = makeStore(
+            {byId, order: ['v1']},
+            {perParticipant: {v1: {videoTrackId: 'track-v1'}}},
+        );
+        render(
+            <Provider store={store}>
+                <TileStrip/>
+            </Provider>,
+        );
+        expect(screen.queryByTestId('tile-video-v1')).not.toBeInTheDocument();
+        expect(screen.getByText('VU')).toBeInTheDocument();
     });
 
     it('falls back to initials when videoTrackId exists in store but registry has no track', () => {

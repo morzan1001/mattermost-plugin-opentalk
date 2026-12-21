@@ -2,11 +2,12 @@ const ACTION_TYPES = {
     RECEIVED: 'opentalk/incoming_calls/received',
     DISMISSED: 'opentalk/incoming_calls/dismissed',
     CLEARED: 'opentalk/incoming_calls/cleared',
+    EXPIRED: 'opentalk/incoming_calls/expired',
     RESET: 'opentalk/incoming_calls/reset',
 } as const;
 
-// Rings older than this are expired at display time by IncomingCallModal,
-// so client clock skew cannot kill fresh rings at WS-receive time.
+// Rings older than this are expired by the prompts and when a call ends, never
+// at WS-receive time, so client clock skew cannot kill fresh rings.
 export const INCOMING_CALL_FRESHNESS_MS = 30000;
 
 export interface IncomingCall {
@@ -30,8 +31,13 @@ export function incomingCallReceived(call: IncomingCall) {
 export function incomingCallDismissed(payload: {channelID: string}) {
     return {type: ACTION_TYPES.DISMISSED, payload};
 }
-export function incomingCallCleared(payload: {channelID: string}) {
+
+// Removes the ring only while it is still for roomID, so a late clear cannot drop a newer call in the channel.
+export function incomingCallCleared(payload: {channelID: string; roomID: string}) {
     return {type: ACTION_TYPES.CLEARED, payload};
+}
+export function incomingCallsExpired(payload: {now: number}) {
+    return {type: ACTION_TYPES.EXPIRED, payload};
 }
 export function incomingCallsReset() {
     return {type: ACTION_TYPES.RESET};
@@ -67,13 +73,21 @@ export function incomingCallsReducer(state: IncomingCallsState = initial, action
         };
     }
     case ACTION_TYPES.CLEARED: {
-        const {channelID} = action.payload as {channelID: string};
-        if (!state.byChannelID[channelID]) {
+        const {channelID, roomID} = action.payload as {channelID: string; roomID: string};
+        if (state.byChannelID[channelID]?.roomID !== roomID) {
             return state;
         }
         const byChannelID = {...state.byChannelID};
         delete byChannelID[channelID];
         return {...state, byChannelID};
+    }
+    case ACTION_TYPES.EXPIRED: {
+        const {now} = action.payload as {now: number};
+        const live = Object.values(state.byChannelID).filter((c) => c.receivedAt + INCOMING_CALL_FRESHNESS_MS > now);
+        if (live.length === Object.keys(state.byChannelID).length) {
+            return state;
+        }
+        return {...state, byChannelID: Object.fromEntries(live.map((c) => [c.channelID, c]))};
     }
     case ACTION_TYPES.RESET:
         return initial;

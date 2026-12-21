@@ -51,7 +51,7 @@ export const LayoutSwitcher: React.FC<LayoutSwitcherProps> = ({mode, onChange}) 
                         key={btnMode}
                         type='button'
                         data-testid={`layout-switcher-${btnMode}`}
-                        data-active={active ? 'true' : undefined}
+                        aria-pressed={active}
                         style={buttonStyle(active)}
                         onClick={() => onChange(btnMode)}
                     >
@@ -62,5 +62,3 @@ export const LayoutSwitcher: React.FC<LayoutSwitcherProps> = ({mode, onChange}) 
         </div>
     );
 };
-
-export default LayoutSwitcher;

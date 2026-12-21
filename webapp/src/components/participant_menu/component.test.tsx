@@ -3,7 +3,7 @@ import {Provider} from 'react-redux';
 import {createStore} from 'redux';
 
 jest.mock('../../conference/controller', () => ({
-    forceMute: jest.fn(),
+    mute: jest.fn(),
     kick: jest.fn(),
     ban: jest.fn(),
     grantModerator: jest.fn(),
@@ -16,7 +16,7 @@ jest.mock('../../conference/controller', () => ({
 import {ParticipantMenu} from './component';
 
 import {
-    forceMute,
+    mute,
     kick,
     ban,
     grantModerator,
@@ -96,7 +96,7 @@ describe('ParticipantMenu', () => {
         expect(screen.queryByTestId('participant-menu-mute-p1')).not.toBeInTheDocument();
     });
 
-    it('mute item calls forceMute with the participant id and closes the menu', () => {
+    it('mute item calls mute with the participant id and closes the menu', () => {
         const store = makeStore({isHost: true}, {p1: {id: 'p1', displayName: 'Alice'}});
         render(
             <Provider store={store}>
@@ -105,7 +105,7 @@ describe('ParticipantMenu', () => {
         );
         openMenu();
         fireEvent.click(screen.getByTestId('participant-menu-mute-p1'));
-        expect(forceMute).toHaveBeenCalledWith('p1');
+        expect(mute).toHaveBeenCalledWith('p1');
         expect(screen.queryByTestId('participant-menu-mute-p1')).not.toBeInTheDocument();
     });
 
@@ -132,8 +132,8 @@ describe('ParticipantMenu', () => {
         expect(resetHand).toHaveBeenCalledWith('p1');
     });
 
-    it('role-toggle offers "make moderator" for a plain user and calls grantModerator', () => {
-        const store = makeStore({isHost: true}, {p1: {id: 'p1', displayName: 'Alice', role: 'user'}});
+    it('role-toggle offers "make moderator" for a registered user and calls grantModerator', () => {
+        const store = makeStore({isHost: true}, {p1: {id: 'p1', displayName: 'Alice', role: 'user', kind: 'registered'}});
         render(
             <Provider store={store}>
                 <ParticipantMenu participantId='p1'/>
@@ -179,7 +179,7 @@ describe('ParticipantMenu', () => {
     });
 
     it('kick and ban items call the matching controller functions', () => {
-        const store = makeStore({isHost: true}, {p1: {id: 'p1', displayName: 'Alice'}});
+        const store = makeStore({isHost: true}, {p1: {id: 'p1', displayName: 'Alice', role: 'user', kind: 'registered'}});
         render(
             <Provider store={store}>
                 <ParticipantMenu participantId='p1'/>
@@ -221,7 +221,7 @@ describe('ParticipantMenu', () => {
         fireEvent.mouseDown(item);
         expect(screen.getByTestId('participant-menu-mute-p1')).toBeInTheDocument();
         fireEvent.click(item);
-        expect(forceMute).toHaveBeenCalledWith('p1');
+        expect(mute).toHaveBeenCalledWith('p1');
     });
 
     it('closes the menu on outside click', () => {
@@ -249,5 +249,73 @@ describe('ParticipantMenu', () => {
         expect(screen.getByTestId('participant-menu-mute-p1')).toBeInTheDocument();
         fireEvent.keyDown(window, {key: 'Escape'});
         expect(screen.queryByTestId('participant-menu-mute-p1')).not.toBeInTheDocument();
+    });
+
+    // 0.35 reports guests as role user with participation kind guest; 3.0 gives
+    // uninvited registered users the role guest. Neither can be promoted.
+    it.each([
+        ['a 0.35 guest', {role: 'user', kind: 'guest'}],
+        ['a 3.0 guest', {role: 'guest', kind: 'guest'}],
+        ['an uninvited registered user on 3.0', {role: 'guest', kind: 'registered'}],
+        ['a phone participant', {role: 'user', kind: 'phone'}],
+    ] as const)('offers no promotion for %s', (_name, who) => {
+        const store = makeStore({isHost: true}, {p1: {id: 'p1', displayName: 'Alice', ...who}});
+        render(
+            <Provider store={store}>
+                <ParticipantMenu participantId='p1'/>
+            </Provider>,
+        );
+        openMenu();
+        expect(screen.queryByTestId('participant-menu-role-toggle-p1')).not.toBeInTheDocument();
+        expect(screen.getByTestId('participant-menu-mute-p1')).toBeInTheDocument();
+    });
+
+    it.each([
+        ['a 0.35 guest', {role: 'user', kind: 'guest'}],
+        ['a 3.0 guest', {role: 'guest', kind: 'guest'}],
+    ] as const)('lets %s be kicked but not banned', (_name, who) => {
+        const store = makeStore({isHost: true}, {p1: {id: 'p1', displayName: 'Alice', ...who}});
+        render(
+            <Provider store={store}>
+                <ParticipantMenu participantId='p1'/>
+            </Provider>,
+        );
+        openMenu();
+        expect(screen.getByTestId('participant-menu-kick-p1')).toBeInTheDocument();
+        expect(screen.queryByTestId('participant-menu-ban-p1')).not.toBeInTheDocument();
+    });
+
+    it('protects the room owner from role changes, kicks and bans', () => {
+        const store = makeStore({isHost: true}, {p1: {id: 'p1', displayName: 'Olga', role: 'moderator', kind: 'registered', isRoomOwner: true}});
+        render(
+            <Provider store={store}>
+                <ParticipantMenu participantId='p1'/>
+            </Provider>,
+        );
+        openMenu();
+        expect(screen.queryByTestId('participant-menu-role-toggle-p1')).not.toBeInTheDocument();
+        expect(screen.queryByTestId('participant-menu-kick-p1')).not.toBeInTheDocument();
+        expect(screen.queryByTestId('participant-menu-ban-p1')).not.toBeInTheDocument();
+        expect(screen.getByTestId('participant-menu-mute-p1')).toBeInTheDocument();
+    });
+
+    it('lets only the room owner kick another moderator', () => {
+        const moderator: ParticipantInfo = {id: 'p1', displayName: 'Mo', role: 'moderator', kind: 'registered'};
+        const {unmount} = render(
+            <Provider store={makeStore({isHost: true, isRoomOwner: false}, {p1: moderator})}>
+                <ParticipantMenu participantId='p1'/>
+            </Provider>,
+        );
+        openMenu();
+        expect(screen.queryByTestId('participant-menu-kick-p1')).not.toBeInTheDocument();
+        unmount();
+
+        render(
+            <Provider store={makeStore({isHost: true, isRoomOwner: true}, {p1: moderator})}>
+                <ParticipantMenu participantId='p1'/>
+            </Provider>,
+        );
+        openMenu();
+        expect(screen.getByTestId('participant-menu-kick-p1')).toBeInTheDocument();
     });
 });

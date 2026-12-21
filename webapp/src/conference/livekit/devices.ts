@@ -1,68 +1,25 @@
-export interface MediaDevice {
-    deviceId: string;
-    label: string;
-    kind: 'audioinput' | 'videoinput';
-}
+const MIC_DEVICE_KEY = 'opentalk:preferred-mic-id:v1';
+const CAM_DEVICE_KEY = 'opentalk:preferred-cam-id:v1';
+const MUTE_ON_JOIN_KEY = 'opentalk:mute-on-join:v1';
 
-let cachedAudio: MediaDevice[] = [];
-let cachedVideo: MediaDevice[] = [];
-let listenerInstalled = false;
-
-async function refresh(): Promise<void> {
-    if (typeof navigator === 'undefined' || !navigator.mediaDevices?.enumerateDevices) {
-        return;
-    }
-    try {
-        const devices = await navigator.mediaDevices.enumerateDevices();
-        cachedAudio = devices.
-            filter((d) => d.kind === 'audioinput').
-            map((d) => ({deviceId: d.deviceId, label: d.label || 'Unbenannt', kind: 'audioinput' as const}));
-        cachedVideo = devices.
-            filter((d) => d.kind === 'videoinput').
-            map((d) => ({deviceId: d.deviceId, label: d.label || 'Unbenannt', kind: 'videoinput' as const}));
-    } catch {
-        /* swallow — permission may not be granted yet; cache stays empty */
-    }
-}
-
-function onDeviceChange(): void {
-    refresh();
-}
-
-/** Initialize the device cache. Idempotent. Call once at plugin init. */
-export function initDeviceCache(): void {
-    if (listenerInstalled) {
-        return;
-    }
-    listenerInstalled = true;
-    refresh();
-    if (typeof navigator !== 'undefined' && navigator.mediaDevices?.addEventListener) {
-        navigator.mediaDevices.addEventListener('devicechange', onDeviceChange);
-    }
-}
-
-export function disposeDeviceCache(): void {
-    navigator.mediaDevices?.removeEventListener('devicechange', onDeviceChange);
-    cachedAudio = [];
-    cachedVideo = [];
-    listenerInstalled = false;
-}
-
-export function getAudioDevices(): MediaDevice[] {
-    return cachedAudio;
-}
-
-export function getVideoDevices(): MediaDevice[] {
-    return cachedVideo;
-}
-
-const MIC_DEVICE_KEY = 'opentalk:preferred-mic-id';
-const CAM_DEVICE_KEY = 'opentalk:preferred-cam-id';
-const MUTE_ON_JOIN_KEY = 'opentalk:mute-on-join';
+// Values stored before the keys were versioned. Adopted once: losing mute-on-join would open the mic on the next join.
+const UNVERSIONED_KEYS: Record<string, string> = {
+    [MIC_DEVICE_KEY]: 'opentalk:preferred-mic-id',
+    [CAM_DEVICE_KEY]: 'opentalk:preferred-cam-id',
+    [MUTE_ON_JOIN_KEY]: 'opentalk:mute-on-join',
+};
 
 function readSetting(key: string): string | undefined {
     try {
-        return window.localStorage.getItem(key) ?? undefined;
+        const storage = window.localStorage;
+        const unversioned = storage.getItem(UNVERSIONED_KEYS[key]);
+        if (unversioned !== null) {
+            if (storage.getItem(key) === null) {
+                storage.setItem(key, unversioned);
+            }
+            storage.removeItem(UNVERSIONED_KEYS[key]);
+        }
+        return storage.getItem(key) ?? undefined;
     } catch {
         return undefined;
     }

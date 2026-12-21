@@ -1,17 +1,29 @@
-import {oauthReducer, setConnected} from './slice_oauth';
+import {connectionSeeded, connectMethodSet, oauthReducer, setConnected} from './slice_oauth';
 
 describe('oauthReducer', () => {
-    it('starts disconnected', () => {
-        expect(oauthReducer(undefined, {type: '@@INIT'})).toEqual({connected: false});
+    it('starts with an unknown connection and the browser connect flow', () => {
+        expect(oauthReducer(undefined, {type: '@@INIT'})).toEqual({connection: 'unknown', changes: 0, connectMethod: 'browser'});
     });
 
-    it('reflects setConnected(true, email)', () => {
-        const next = oauthReducer(undefined, setConnected(true, 'alice@example.com'));
-        expect(next).toEqual({connected: true, email: 'alice@example.com'});
+    it('applies pushed connection changes and counts them', () => {
+        let state = oauthReducer(undefined, setConnected(true));
+        expect(state).toMatchObject({connection: 'connected', changes: 1});
+
+        state = oauthReducer({...state, connectMethod: 'device'}, setConnected(false));
+        expect(state).toEqual({connection: 'disconnected', changes: 2, connectMethod: 'device'});
     });
 
-    it('reflects setConnected(false)', () => {
-        const next = oauthReducer({connected: true, email: 'a'}, setConnected(false));
-        expect(next).toEqual({connected: false, email: undefined});
+    it('applies a snapshot requested after the last pushed change', () => {
+        const state = oauthReducer(undefined, connectionSeeded(false, 0));
+        expect(state.connection).toBe('disconnected');
+    });
+
+    it('ignores a snapshot that a pushed change overtook', () => {
+        const pushed = oauthReducer(undefined, setConnected(true));
+        expect(oauthReducer(pushed, connectionSeeded(false, 0))).toBe(pushed);
+    });
+
+    it('records the connect method', () => {
+        expect(oauthReducer(undefined, connectMethodSet('both')).connectMethod).toBe('both');
     });
 });

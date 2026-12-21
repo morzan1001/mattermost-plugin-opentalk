@@ -1,81 +1,69 @@
-
-import {ConferenceRoom, type AuthProvider, type RoomState} from './signaling/conference_room';
+import {
+    ConferenceRoom,
+    type AuthProvider,
+    type ClosedEvent,
+    type CommandErrorEvent,
+    type ConnectedEvent,
+    type LivekitAccess,
+    type WaitingParticipant,
+} from './signaling/conference_room';
+import type {ConsentFeature} from './signaling/modules/consent';
 import type {Participant} from './signaling/modules/core';
+import type {ModeratorRole} from './signaling/modules/moderation';
 
 import {joinMeeting} from '../client/rest';
 
-export interface ConnectedEvent {
-    participants: Participant[];
-    livekit?: {url: string; token: string};
-    isHost: boolean;
-}
-
-interface LiveKitCredentialsEvent {
-    url: string;
-    token: string;
-}
-
 type ConferenceEvent =
     | 'connected'
+    | 'waiting'
     | 'participant_joined'
     | 'participant_left'
-    | 'livekit_credentials'
+    | 'waiting_room_changed'
     | 'hand_raised'
     | 'hand_lowered'
     | 'raise_hands_toggled'
-    | 'force_muted'
+    | 'muted'
     | 'role_updated'
-    | 'closed'
-    | 'error';
+    | 'consent_required'
+    | 'consent_given'
+    | 'command_error'
+    | 'closed';
 
 const restAuth: AuthProvider = {
-    async getTicket(roomID, channelID, deviceSecret, resumption) {
-        const r = await joinMeeting(roomID, channelID, deviceSecret, resumption);
-        return {
-            ticket: r.ticket,
-            resumption: r.resumption,
-            roomserverURL: r.roomserver_url,
-        };
+    async getSignalingURL(roomID, channelID, deviceSecret) {
+        return (await joinMeeting(roomID, channelID, deviceSecret)).websocket_url;
     },
 };
 
 export class OpenTalkConferenceClient {
-    private readonly room: ConferenceRoom;
+    private readonly room = new ConferenceRoom(restAuth);
 
-    constructor(defaultRoomserverURL: string) {
-        this.room = new ConferenceRoom(restAuth, defaultRoomserverURL);
-    }
-
-    public connect(roomID: string, channelID: string, displayName: string, deviceSecret: string): Promise<void> {
-        return this.room.connect(roomID, channelID, displayName, deviceSecret);
+    public connect(roomID: string, channelID: string, displayName: string, deviceSecret: string, signalingURL?: string): Promise<void> {
+        return this.room.connect(roomID, channelID, displayName, deviceSecret, signalingURL);
     }
 
     public leave(): Promise<void> {
         return this.room.leave();
     }
 
-    // Flags the next leave() as part of an unexpected-drop teardown so the
-    // resumption token survives for the auto-rejoin.
-    public markUnexpectedDrop(): void {
-        this.room.markUnexpectedDrop();
-    }
-
     public on(event: 'connected', cb: (data: ConnectedEvent) => void): () => void;
+    public on(event: 'waiting', cb: () => void): () => void;
     public on(event: 'participant_joined', cb: (p: Participant) => void): () => void;
     public on(event: 'participant_left', cb: (data: {id: string}) => void): () => void;
-    public on(event: 'livekit_credentials', cb: (data: LiveKitCredentialsEvent) => void): () => void;
+    public on(event: 'waiting_room_changed', cb: (participants: WaitingParticipant[]) => void): () => void;
     public on(event: 'hand_raised', cb: (data: {participantId: string}) => void): () => void;
     public on(event: 'hand_lowered', cb: (data: {participantId: string}) => void): () => void;
     public on(event: 'raise_hands_toggled', cb: (data: {enabled: boolean}) => void): () => void;
-    public on(event: 'force_muted', cb: (data: {moderator: string}) => void): () => void;
-    public on(event: 'role_updated', cb: (data: {participantId: string; newRole: 'user' | 'moderator'}) => void): () => void;
-    public on(event: 'closed', cb: (data: {code: number; recoverable: boolean}) => void): () => void;
-    public on(event: 'error', cb: (err: Error) => void): () => void;
+    public on(event: 'muted', cb: (data: {moderator: string}) => void): () => void;
+    public on(event: 'role_updated', cb: (data: {participantId: string; newRole: ModeratorRole}) => void): () => void;
+    public on(event: 'consent_required', cb: (data: {features: ConsentFeature[]; consentsReset: boolean}) => void): () => void;
+    public on(event: 'consent_given', cb: () => void): () => void;
+    public on(event: 'command_error', cb: (data: CommandErrorEvent) => void): () => void;
+    public on(event: 'closed', cb: (data: ClosedEvent) => void): () => void;
 
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     public on(event: ConferenceEvent, cb: (data: any) => void): () => void {
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        return this.room.on(event as any, cb);
+        return this.room.on(event, cb);
     }
 
     public raiseHand(): void {
@@ -90,12 +78,16 @@ export class OpenTalkConferenceClient {
         this.room.enableRaiseHands();
     }
 
-    public sendDebrief(): void {
-        this.room.sendDebrief('all');
+    public disableRaiseHands(): void {
+        this.room.disableRaiseHands();
     }
 
-    public forceMute(participants: string[]): void {
-        this.room.forceMute(participants);
+    public resetRaisedHands(target?: string): void {
+        this.room.resetRaisedHands(target);
+    }
+
+    public mute(participants: string[]): void {
+        this.room.mute(participants);
     }
 
     public kick(target: string): void {
@@ -106,16 +98,20 @@ export class OpenTalkConferenceClient {
         this.room.ban(target);
     }
 
-    public grantModerator(target: string): void {
-        this.room.grantModerator(target);
+    public updateRole(participantId: string, newRole: ModeratorRole): void {
+        this.room.updateRole(participantId, newRole);
     }
 
-    public revokeModerator(target: string): void {
-        this.room.revokeModerator(target);
+    public accept(target: string): void {
+        this.room.accept(target);
     }
 
-    public resetRaisedHands(target?: string | string[]): void {
-        this.room.resetRaisedHands(target);
+    public admitAll(): void {
+        this.room.admitAll();
+    }
+
+    public debrief(): void {
+        this.room.debrief();
     }
 
     public grantScreenShare(participants: string[]): void {
@@ -126,13 +122,15 @@ export class OpenTalkConferenceClient {
         this.room.revokeScreenShare(participants);
     }
 
-    public getState(): RoomState {
-        return this.room.getState();
+    public requestLivekitAccess(): Promise<LivekitAccess> {
+        return this.room.requestLivekitAccess();
+    }
+
+    public giveConsent(features: ConsentFeature[]): void {
+        this.room.giveConsent(features);
     }
 
     public getParticipants(): Participant[] {
         return this.room.getParticipants();
     }
 }
-
-export type {RoomState, Participant};

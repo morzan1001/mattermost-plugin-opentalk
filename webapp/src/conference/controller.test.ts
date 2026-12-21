@@ -5,7 +5,7 @@ import {createStore} from 'redux';
 // mock factories can use it to hand instances back to tests.
 jest.mock('./controller.test.helpers', () => {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const reg: {client: any; lk: any; livekitConnectError: Error | null; livekitConnectFactory: (() => Promise<void>) | null; clientConnectFactory: (() => Promise<void>) | null} = {client: null, lk: null, livekitConnectError: null, livekitConnectFactory: null, clientConnectFactory: null};
+    const reg: {client: any; lk: any; lks: any[]; livekitConnectError: Error | null; livekitConnectFactory: (() => Promise<void>) | null; clientConnectFactory: (() => Promise<void>) | null; livekitAccessFactory: (() => Promise<unknown>) | null} = {client: null, lk: null, lks: [], livekitConnectError: null, livekitConnectFactory: null, clientConnectFactory: null, livekitAccessFactory: null};
     return {
         reg,
         setClient(c: unknown) {
@@ -13,6 +13,7 @@ jest.mock('./controller.test.helpers', () => {
         },
         setLiveKit(l: unknown) {
             reg.lk = l;
+            reg.lks.push(l);
         },
     };
 }, {virtual: true});
@@ -26,7 +27,7 @@ jest.mock('./client', () => {
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
         private listeners: Record<string, Array<(d: any) => void>> = {};
 
-        constructor(_url: string) { // eslint-disable-line @typescript-eslint/no-unused-vars
+        constructor() {
             helpers.setClient(this);
         }
 
@@ -49,21 +50,28 @@ jest.mock('./client', () => {
             return Promise.resolve();
         });
         leave = jest.fn().mockResolvedValue(undefined);
-        markUnexpectedDrop = jest.fn();
         raiseHand = jest.fn();
         lowerHand = jest.fn();
         enableRaiseHands = jest.fn();
-        sendDebrief = jest.fn();
-        forceMute = jest.fn();
+        disableRaiseHands = jest.fn();
+        resetRaisedHands = jest.fn();
+        debrief = jest.fn();
+        mute = jest.fn();
         kick = jest.fn();
         ban = jest.fn();
-        grantModerator = jest.fn();
-        revokeModerator = jest.fn();
-        resetRaisedHands = jest.fn();
+        updateRole = jest.fn();
+        accept = jest.fn();
+        admitAll = jest.fn();
         grantScreenShare = jest.fn();
         revokeScreenShare = jest.fn();
+        giveConsent = jest.fn();
+        requestLivekitAccess = jest.fn().mockImplementation(() => {
+            if (helpers.reg.livekitAccessFactory) {
+                return helpers.reg.livekitAccessFactory();
+            }
+            return Promise.resolve({url: 'wss://lk.example', token: 'fresh-tok'});
+        });
         getParticipants = jest.fn().mockReturnValue([]);
-        getState = jest.fn().mockReturnValue('connected');
     }
 
     return {OpenTalkConferenceClient: MockClient};
@@ -110,6 +118,8 @@ jest.mock('./livekit/room', () => {
         isScreenShareEnabled = jest.fn().mockReturnValue(false);
         getLocalIdentity = jest.fn().mockReturnValue('local-id');
         getLocalScreenTrack = jest.fn().mockReturnValue(undefined);
+        canShareScreen = jest.fn().mockReturnValue(false);
+        startAudio = jest.fn().mockResolvedValue(undefined);
         camTrack: unknown = undefined;
     }
 
@@ -125,6 +135,7 @@ jest.mock('../client/rest', () => ({
     getOrCreateDeviceSecret: jest.fn().mockReturnValue('device-secret-xyz'),
     heartbeat: jest.fn().mockResolvedValue(undefined),
     endMeeting: jest.fn().mockResolvedValue(undefined),
+    joinMeeting: jest.fn().mockResolvedValue({websocket_url: 'wss://ot.example/v1/signaling/switch-tok'}),
 }));
 
 jest.mock('./livekit/desktop_capturer', () => ({
@@ -153,6 +164,8 @@ jest.mock('./livekit/track_registry', () => ({
 // ── module under test ─────────────────────────────────────────────────────
 import {
     activeConferenceChannelID,
+    activeConferenceRoomID,
+    resumeRemoteAudio,
     setActiveStore,
     startConferenceConnection,
     leaveActiveConference,
@@ -162,25 +175,36 @@ import {
     toggleScreenShare,
     raiseLocalHand,
     lowerLocalHand,
-    forceMute,
+    mute,
     muteAll,
     kick,
     ban,
     grantModerator,
     revokeModerator,
     resetHand,
+    lowerAllHands,
+    setRaiseHandsAllowed,
+    admitParticipant,
+    admitAllWaiting,
+    agreeToConsent,
+    declineConsent,
     grantScreenShare,
     revokeScreenShare,
+    switchConference,
     _reset,
 } from './controller';
 import {isElectron, getDesktopSources, captureDesktopStream} from './livekit/desktop_capturer';
+import {getMuteOnJoin} from './livekit/devices';
 import {pickScreenSource} from './livekit/screen_picker';
 import * as trackRegistryMock from './livekit/track_registry';
-import {JoinCancelledError} from './signaling/conference_room';
+import {JoinCancelledError, SessionEndedError, type ConnectedEvent} from './signaling/conference_room';
 
-import {endMeeting} from '../client/rest';
-import {sessionReducer, setCamEnabled} from '../store/slice_session';
-import {selectSession} from '../util/selectors';
+import {endMeeting, getOrCreateDeviceSecret, heartbeat, joinMeeting, RestError} from '../client/rest';
+import pluginReducer from '../store/reducer';
+import {activeMeetingStarted} from '../store/slice_active_meetings';
+import {incomingCallReceived, INCOMING_CALL_FRESHNESS_MS} from '../store/slice_incoming_calls';
+import {sessionReducer, setAudioBlocked, setCamEnabled, setExpanded, setPinnedParticipant} from '../store/slice_session';
+import {selectActiveMeetingsByChannelID, selectIncomingCallsByChannelID, selectSession} from '../util/selectors';
 
 const helpers = require('./controller.test.helpers');
 
@@ -193,6 +217,19 @@ function c(): any {
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 function lkRoom(): any {
     return helpers.reg.lk;
+}
+
+// The client's 'connected' payload for a plain join as a non-owner.
+function joinedEvent(overrides: Partial<ConnectedEvent> = {}): ConnectedEvent {
+    return {
+        self: {id: 'self', displayName: 'Alice'},
+        peers: [],
+        isRoomOwner: false,
+        raiseHandsEnabled: true,
+        joinMutedAndCameraOff: false,
+        waitingRoom: [],
+        ...overrides,
+    };
 }
 
 // ── store helper ──────────────────────────────────────────────────────────
@@ -237,6 +274,18 @@ function makeTestStoreWithSession(session: Record<string, unknown>) {
     return store;
 }
 
+// Runs the real plugin reducer, for flows that read slices besides the session.
+function makePluginStore() {
+    dispatched = [];
+    return createStore(
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        (state: any = {[PLUGIN_KEY]: pluginReducer(undefined, {type: '@@INIT'})}, action: AnyAction) => {
+            dispatched.push(action);
+            return {...state, [PLUGIN_KEY]: pluginReducer(state[PLUGIN_KEY], action)};
+        },
+    );
+}
+
 function reconnectAttemptsIn(actions: AnyAction[]): number[] {
     return actions.
         filter((a) => a.type === 'opentalk/session/set_reconnect_attempt').
@@ -256,9 +305,11 @@ beforeEach(() => {
     _reset();
     helpers.reg.client = null;
     helpers.reg.lk = null;
+    helpers.reg.lks = [];
     helpers.reg.livekitConnectError = null;
     helpers.reg.livekitConnectFactory = null;
     helpers.reg.clientConnectFactory = null;
+    helpers.reg.livekitAccessFactory = null;
     dispatched = [];
     mockFetch.mockReset();
     mockFetch.mockResolvedValue({ok: true, json: async () => ({})});
@@ -290,7 +341,19 @@ describe('startConferenceConnection', () => {
     it('instantiates client and calls client.connect()', async () => {
         const store = makeTestStore();
         await startConferenceConnection('room-1', 'ch-1', 'Alice', store);
-        expect(c().connect).toHaveBeenCalledWith('room-1', 'ch-1', 'Alice', 'device-secret-xyz');
+        expect(c().connect).toHaveBeenCalledWith('room-1', 'ch-1', 'Alice', 'device-secret-xyz', undefined);
+    });
+
+    it('opens a signaling URL the caller already holds', async () => {
+        const store = makeTestStore();
+        await startConferenceConnection('room-1', 'ch-1', 'Alice', store, 'wss://ot.example/v1/signaling/host-tok');
+        expect(c().connect).toHaveBeenCalledWith('room-1', 'ch-1', 'Alice', 'device-secret-xyz', 'wss://ot.example/v1/signaling/host-tok');
+    });
+
+    it("joins with the current Mattermost account's device secret", async () => {
+        const store = createStore(() => ({entities: {users: {currentUserId: 'user-9'}}}));
+        await startConferenceConnection('room-1', 'ch-1', 'Alice', store);
+        expect(getOrCreateDeviceSecret).toHaveBeenCalledWith('user-9');
     });
 
     it('is a no-op when already connected (duplicate call)', async () => {
@@ -306,14 +369,14 @@ describe('startConferenceConnection', () => {
     });
 });
 
-describe('"livekit_credentials" client event', () => {
+describe('media connection from the inline join credentials', () => {
     it('surfaces a notice when the media connection cannot be established', async () => {
         const store = makeTestStore();
         startConferenceConnection('room-1', 'ch-1', 'Alice', store);
         await Promise.resolve();
 
         helpers.reg.livekitConnectError = new Error('could not establish pc connection');
-        c().trigger('livekit_credentials', {url: 'wss://livekit.example', token: 'tok'});
+        c().trigger('connected', joinedEvent({livekit: {url: 'wss://livekit.example', token: 'tok'}}));
         await Promise.resolve();
         await Promise.resolve();
 
@@ -328,7 +391,7 @@ describe('"livekit_credentials" client event', () => {
         startConferenceConnection('room-1', 'ch-1', 'Alice', store);
         await Promise.resolve();
 
-        c().trigger('livekit_credentials', {url: 'wss://livekit.example', token: 'tok'});
+        c().trigger('connected', joinedEvent({livekit: {url: 'wss://livekit.example', token: 'tok'}}));
         await Promise.resolve();
         await Promise.resolve();
 
@@ -337,16 +400,34 @@ describe('"livekit_credentials" client event', () => {
 });
 
 describe('"connected" client event', () => {
+    it('tells the user when Mattermost refuses the heartbeat that keeps the meeting alive', async () => {
+        jest.mocked(heartbeat).mockRejectedValueOnce(new RestError(401, 'unauthorized'));
+        const store = makeTestStore();
+        startConferenceConnection('room-1', 'ch-1', 'Alice', store);
+        await Promise.resolve();
+        dispatched = [];
+
+        c().trigger('connected', joinedEvent());
+        for (let i = 0; i < 5; i++) {
+            // eslint-disable-next-line no-await-in-loop
+            await Promise.resolve();
+        }
+
+        expect(dispatched.find((a) => a.type === 'opentalk/notice/set')?.payload?.message).toBe(
+            'Mattermost can no longer keep the meeting alive: Your Mattermost session is no longer valid. Reload the page and sign in again.',
+        );
+    });
+
     it('dispatches connected + participantsBulkSet and starts heartbeat', async () => {
         const store = makeTestStore();
         startConferenceConnection('room-1', 'ch-1', 'Alice', store);
         await Promise.resolve();
 
-        c().trigger('connected', {
-            participants: [{id: 'p-self', displayName: 'Alice'}, {id: 'p-other', displayName: 'Bob'}],
-            isHost: true,
-            livekit: undefined,
-        });
+        c().trigger('connected', joinedEvent({
+            self: {id: 'p-self', displayName: 'Alice'},
+            peers: [{id: 'p-other', displayName: 'Bob'}],
+            isRoomOwner: true,
+        }));
 
         const connectedAction = dispatched.find((a) => a.type === 'opentalk/session/connected');
         expect(connectedAction?.payload).toMatchObject({
@@ -378,11 +459,10 @@ describe('"connected" client event', () => {
         startConferenceConnection('room-1', 'ch-1', 'Alice', store);
         await Promise.resolve();
 
-        c().trigger('connected', {
-            participants: [{id: 'p-self', displayName: 'Alice'}],
-            isHost: false,
+        c().trigger('connected', joinedEvent({
+            self: {id: 'p-self', displayName: 'Alice'},
             livekit: {url: 'wss://lk.example', token: 'tok-123'},
-        });
+        }));
         await Promise.resolve();
 
         expect(lkRoom().connect).toHaveBeenCalledWith('wss://lk.example', 'tok-123');
@@ -393,15 +473,42 @@ describe('"connected" client event', () => {
         startConferenceConnection('room-1', 'ch-1', 'Alice', store);
         await Promise.resolve();
 
-        c().trigger('connected', {
-            participants: [{id: 'p-self', displayName: 'Alice', role: 'moderator'}],
-            isHost: false,
-        });
+        c().trigger('connected', joinedEvent({self: {id: 'p-self', displayName: 'Alice', role: 'moderator'}}));
 
         const session = (store.getState() as Record<string, Record<string, Record<string, unknown>>>)[PLUGIN_KEY].session;
         expect(session.isHost).toBe(true);
         expect(session.isRoomOwner).toBe(false);
-        expect(c().enableRaiseHands).toHaveBeenCalled();
+    });
+
+    it('takes raise hands as the room reports it and never toggles it on join', async () => {
+        const store = makeTestStoreWithSession({});
+        startConferenceConnection('room-1', 'ch-1', 'Alice', store);
+        await Promise.resolve();
+
+        c().trigger('connected', joinedEvent({self: {id: 'p-self', displayName: 'Alice', role: 'moderator'}, isRoomOwner: true, raiseHandsEnabled: false}));
+
+        const session = (store.getState() as Record<string, Record<string, Record<string, unknown>>>)[PLUGIN_KEY].session;
+        expect(session.raiseHandsEnabled).toBe(false);
+        expect(c().enableRaiseHands).not.toHaveBeenCalled();
+    });
+
+    it('carries kind, ownership and raised hands of every participant into the store', async () => {
+        const store = makeTestStore();
+        startConferenceConnection('room-1', 'ch-1', 'Alice', store);
+        await Promise.resolve();
+
+        c().trigger('connected', joinedEvent({
+            self: {id: 'p-self', displayName: 'Alice', role: 'guest', kind: 'guest', isRoomOwner: false, handRaised: true},
+            peers: [{id: 'owner', displayName: 'Olga', role: 'moderator', kind: 'registered', isRoomOwner: true, handRaised: false}],
+            waitingRoom: [{id: 'g1', displayName: 'Guest', joinedAt: 't'}],
+        }));
+
+        const bulkSet = dispatched.find((a) => a.type === 'opentalk/participants/bulk_set');
+        expect(bulkSet?.payload?.participants).toEqual([
+            {id: 'p-self', displayName: 'Alice', role: 'guest', kind: 'guest', isRoomOwner: false, handRaised: true},
+            {id: 'owner', displayName: 'Olga', role: 'moderator', kind: 'registered', isRoomOwner: true, handRaised: false},
+        ]);
+        expect(dispatched.find((a) => a.type === 'opentalk/waiting_room/set')?.payload).toEqual({participants: [{id: 'g1', displayName: 'Guest', joinedAt: 't'}]});
     });
 });
 
@@ -411,16 +518,13 @@ describe('"closed" client event', () => {
         startConferenceConnection('room-1', 'ch-1', 'Alice', store);
         await Promise.resolve();
 
-        c().trigger('connected', {
-            participants: [{id: 'p-self', displayName: 'Alice'}],
-            isHost: false,
-        });
+        c().trigger('connected', joinedEvent({self: {id: 'p-self', displayName: 'Alice'}}));
 
         dispatched = [];
         mockFetch.mockReset();
         mockFetch.mockResolvedValue({ok: true});
 
-        c().trigger('closed', {code: 1000});
+        c().trigger('closed', {recoverable: false, reason: 'room_deleted'});
 
         const types = dispatched.map((a) => a.type);
         expect(types).toContain('opentalk/session/disconnected');
@@ -433,7 +537,7 @@ describe('"closed" client event', () => {
     });
 });
 
-describe('"error" client event', () => {
+describe('join failures', () => {
     const flush = async () => {
         for (let i = 0; i < 5; i++) {
             // eslint-disable-next-line no-await-in-loop
@@ -441,34 +545,7 @@ describe('"error" client event', () => {
         }
     };
 
-    it('waits for the classified close event on a mid-call socket error', async () => {
-        const store = makeTestStore();
-        startConferenceConnection('room-1', 'ch-1', 'Alice', store);
-        await Promise.resolve();
-
-        c().trigger('connected', {participants: [{id: 'self', displayName: 'Alice'}], isHost: false});
-        await Promise.resolve();
-        dispatched = [];
-        mockFetch.mockReset();
-        mockFetch.mockResolvedValue({ok: true});
-
-        c().trigger('error', new Error('signaling connection lost'));
-        await flush();
-
-        // Every socket error is followed by a close carrying the code;
-        // reporting here would mislabel the drop as a failed join.
-        expect(dispatched.find((a) => a.type === 'opentalk/session/connect_error')).toBeUndefined();
-        expect(dispatched.find((a) => a.type === 'opentalk/notice/set')).toBeUndefined();
-
-        c().trigger('closed', {code: 1006, recoverable: true});
-        await flush();
-
-        // The recoverable close hands over to the auto-rejoin loop.
-        expect(reconnectAttemptsIn(dispatched)).toEqual([1]);
-        expect(dispatched.find((a) => a.type === 'opentalk/notice/set')).toBeUndefined();
-    });
-
-    it('reports a join-phase socket error immediately as a join failure', async () => {
+    it('reports a join-phase socket failure once, through the connect rejection', async () => {
         const store = makeTestStore();
         let rejectConnect!: (e: Error) => void;
 
@@ -478,17 +555,11 @@ describe('"error" client event', () => {
         startConferenceConnection('room-1', 'ch-1', 'Alice', store);
         await Promise.resolve();
 
-        c().trigger('error', new Error('could not reach the signaling server'));
+        rejectConnect(new Error('could not connect to the signaling server'));
         await flush();
 
-        const errAction = dispatched.find((a) => a.type === 'opentalk/session/connect_error');
-        expect(errAction?.payload?.error).toBe('could not reach the signaling server');
-        expect(dispatched.filter((a) => a.type === 'opentalk/notice/set')).toHaveLength(1);
-
-        // The eventual close of the aborted socket must not add a second toast.
-        rejectConnect(new Error('socket closed before joinSuccess'));
-        await flush();
-        expect(dispatched.filter((a) => a.type === 'opentalk/notice/set')).toHaveLength(1);
+        expect(dispatched.map((a) => a.type)).toContain('opentalk/session/disconnected');
+        expect(dispatched.filter((a) => a.type === 'opentalk/notice/set').map((a) => a.payload.message)).toEqual(['Could not join the meeting: The connection to OpenTalk failed']);
     });
 });
 
@@ -504,11 +575,9 @@ describe('classified drop notices', () => {
         const store = makeTestStore();
         startConferenceConnection('room-1', 'ch-1', 'Alice', store);
         await Promise.resolve();
-        c().trigger('connected', {
-            participants: [{id: 'self', displayName: 'Alice'}],
-            isHost: false,
+        c().trigger('connected', joinedEvent({
             ...(withLiveKit && {livekit: {url: 'wss://lk.example', token: 'tok'}}),
-        });
+        }));
         await Promise.resolve();
     }
 
@@ -516,15 +585,43 @@ describe('classified drop notices', () => {
         return dispatched.filter((a) => a.type === 'opentalk/notice/set');
     }
 
-    it('shows a neutral notice on a terminal remote close', async () => {
+    it.each([
+        ['kicked', 'error', 'A moderator removed you from the meeting'],
+        ['banned', 'error', 'A moderator banned you from the meeting'],
+        ['guest_access_disabled', 'error', 'Guest access to the meeting was turned off'],
+        ['debriefed', 'info', 'A moderator ended the meeting'],
+        ['room_deleted', 'info', 'The meeting has ended'],
+        ['idle_timeout_reached', 'info', 'The meeting has ended'],
+        ['time_limit_reached', 'info', 'The meeting reached its time limit'],
+    ])('names the reason when the server ends the session with %s', async (reason, kind, message) => {
         await connectActive();
         dispatched = [];
 
-        c().trigger('closed', {code: 1000, recoverable: false});
+        c().trigger('closed', {recoverable: false, reason});
         await flush();
 
         expect(notices()).toHaveLength(1);
-        expect(notices()[0].payload?.message).toBe('The meeting connection was closed');
+        expect(notices()[0].payload).toEqual({kind, message});
+        expect(dispatched.map((a) => a.type)).toContain('opentalk/session/disconnected');
+    });
+
+    it('explains that an end-to-end encrypted room cannot be joined from Mattermost', async () => {
+        helpers.reg.clientConnectFactory = () => Promise.reject(new SessionEndedError('encrypted'));
+        const store = makeTestStore();
+        await startConferenceConnection('room-1', 'ch-1', 'Alice', store);
+
+        expect(notices()).toHaveLength(1);
+        expect(notices()[0].payload.message).toContain('end-to-end encrypted');
+        expect(lkRoom()).toBeNull();
+    });
+
+    it('reports a join the server refuses as full without the join-failure prefix', async () => {
+        helpers.reg.clientConnectFactory = () => Promise.reject(new SessionEndedError('room_full'));
+        const store = makeTestStore();
+        await startConferenceConnection('room-1', 'ch-1', 'Alice', store);
+
+        expect(notices()).toHaveLength(1);
+        expect(notices()[0].payload).toEqual({kind: 'error', message: 'The meeting is full'});
     });
 
     it('defers a close during the join to the connect rejection path', async () => {
@@ -537,7 +634,7 @@ describe('classified drop notices', () => {
         startConferenceConnection('room-1', 'ch-1', 'Alice', store);
         await Promise.resolve();
 
-        c().trigger('closed', {code: 1006, recoverable: true});
+        c().trigger('closed', {recoverable: true});
         await flush();
 
         // The rejection path owns join-phase reporting; reporting here too
@@ -549,7 +646,7 @@ describe('classified drop notices', () => {
         await flush();
 
         expect(notices()).toHaveLength(1);
-        expect(dispatched.find((a) => a.type === 'opentalk/session/connect_error')).toBeDefined();
+        expect(dispatched.map((a) => a.type)).toContain('opentalk/session/disconnected');
     });
 });
 
@@ -570,11 +667,9 @@ describe('auto rejoin', () => {
         const store = makeTestStore();
         startConferenceConnection('room-1', 'ch-1', 'Alice', store);
         await Promise.resolve();
-        c().trigger('connected', {
-            participants: [{id: 'self', displayName: 'Alice'}],
-            isHost: false,
+        c().trigger('connected', joinedEvent({
             ...(withLiveKit && {livekit: {url: 'wss://lk.example', token: 'tok'}}),
-        });
+        }));
         await Promise.resolve();
         return store;
     }
@@ -592,18 +687,75 @@ describe('auto rejoin', () => {
         const firstClient = c();
         dispatched = [];
 
-        c().trigger('closed', {code: 1006, recoverable: true});
+        c().trigger('closed', {recoverable: true});
         await flush();
 
         expect(reconnectAttempts()).toEqual([1]);
         expect(c()).not.toBe(firstClient);
 
-        c().trigger('connected', {participants: [{id: 'self', displayName: 'Alice'}], isHost: false});
+        c().trigger('connected', joinedEvent());
         await flush();
 
         expect(dispatched.map((a) => a.type)).toContain('opentalk/session/connected');
         expect(jest.getTimerCount()).toBeGreaterThan(0);
         expect(notices()).toHaveLength(0);
+    });
+
+    it('restores the layout, pin and call timer after rejoining', async () => {
+        const store = makeTestStoreWithSession({});
+        startConferenceConnection('room-1', 'ch-1', 'Alice', store);
+        await Promise.resolve();
+        c().trigger('connected', joinedEvent({peers: [{id: 'p1', displayName: 'Bob'}, {id: 'p2', displayName: 'Cleo'}]}));
+        await Promise.resolve();
+        const joinedAt = selectSession(store.getState()).joinedAt;
+        store.dispatch(setExpanded(true));
+        store.dispatch(setPinnedParticipant('p1'));
+
+        c().trigger('closed', {recoverable: true});
+        await flush();
+        expect(selectSession(store.getState())).toMatchObject({status: 'connecting', expanded: false});
+
+        jest.spyOn(Date, 'now').mockReturnValue((joinedAt ?? 0) + 60000);
+        try {
+            c().trigger('connected', joinedEvent({peers: [{id: 'p1', displayName: 'Bob'}]}));
+        } finally {
+            jest.mocked(Date.now).mockRestore();
+        }
+
+        expect(selectSession(store.getState())).toMatchObject({status: 'connected', expanded: true, pinnedParticipantId: 'p1', joinedAt});
+    });
+
+    it('drops a pin on someone who left while the call was rejoining', async () => {
+        const store = makeTestStoreWithSession({});
+        startConferenceConnection('room-1', 'ch-1', 'Alice', store);
+        await Promise.resolve();
+        c().trigger('connected', joinedEvent({peers: [{id: 'p1', displayName: 'Bob'}]}));
+        await Promise.resolve();
+        store.dispatch(setPinnedParticipant('p1'));
+
+        c().trigger('closed', {recoverable: true});
+        await flush();
+        c().trigger('connected', joinedEvent());
+
+        expect(selectSession(store.getState()).pinnedParticipantId).toBeUndefined();
+    });
+
+    it('starts a fresh join with a fresh view and timer', async () => {
+        const store = makeTestStoreWithSession({});
+        startConferenceConnection('room-1', 'ch-1', 'Alice', store);
+        await Promise.resolve();
+        c().trigger('connected', joinedEvent());
+        await Promise.resolve();
+        store.dispatch(setExpanded(true));
+        c().trigger('closed', {recoverable: true});
+        await flush();
+        await leaveActiveConference();
+
+        startConferenceConnection('room-2', 'ch-2', 'Alice', store);
+        await Promise.resolve();
+        c().trigger('connected', joinedEvent());
+
+        expect(selectSession(store.getState()).expanded).toBe(false);
     });
 
     it('retries every 5s and reports once after five failed attempts', async () => {
@@ -616,7 +768,7 @@ describe('auto rejoin', () => {
         };
         dispatched = [];
 
-        c().trigger('closed', {code: 1006, recoverable: true});
+        c().trigger('closed', {recoverable: true});
         await flush();
         for (let i = 2; i <= 5; i++) {
             // eslint-disable-next-line no-await-in-loop
@@ -626,11 +778,112 @@ describe('auto rejoin', () => {
 
         expect(failures).toBe(5);
         expect(notices()).toHaveLength(1);
-        expect(notices()[0].payload?.message).toBe('Could not restore the meeting connection');
+        expect(notices()[0].payload?.message).toBe('Could not restore the meeting connection: The connection to OpenTalk failed');
 
         await advanceAndFlush(30 * 1000);
         expect(failures).toBe(5);
         expect(jest.getTimerCount()).toBe(0);
+    });
+
+    it('stops at once and names the reason when the server refuses the rejoin', async () => {
+        await connectActive();
+        let attempts = 0;
+        helpers.reg.clientConnectFactory = (): Promise<void> => {
+            attempts += 1;
+            return Promise.reject(new RestError(404, 'not_found'));
+        };
+        dispatched = [];
+
+        c().trigger('closed', {recoverable: true});
+        await flush();
+        await advanceAndFlush(30 * 1000);
+
+        expect(attempts).toBe(1);
+        expect(reconnectAttempts()).toEqual([1, 0]);
+        expect(notices().map((n) => n.payload?.message)).toEqual(['Could not restore the meeting connection: This meeting is no longer running']);
+        expect(jest.getTimerCount()).toBe(0);
+    });
+
+    it('offers to reconnect the account when the host rejoin finds the OpenTalk connection dead', async () => {
+        await connectActive();
+        helpers.reg.clientConnectFactory = () => Promise.reject(new RestError(401, 'reauth_required'));
+        dispatched = [];
+
+        c().trigger('closed', {recoverable: true});
+        await flush();
+
+        expect(dispatched).toContainEqual({type: 'opentalk/oauth/set_connected', connected: false});
+        expect(notices()[0]?.payload?.action).toBe('connect');
+    });
+
+    it('keeps retrying while OpenTalk is temporarily unavailable', async () => {
+        await connectActive();
+        let attempts = 0;
+        helpers.reg.clientConnectFactory = (): Promise<void> => {
+            attempts += 1;
+            return attempts < 3 ? Promise.reject(new RestError(503, 'opentalk_unavailable')) : Promise.resolve();
+        };
+        dispatched = [];
+
+        c().trigger('closed', {recoverable: true});
+        await flush();
+        await advanceAndFlush(5000);
+        await advanceAndFlush(5000);
+
+        expect(attempts).toBe(3);
+        expect(notices()).toHaveLength(0);
+    });
+
+    async function dropAndRejoin() {
+        c().trigger('closed', {recoverable: true});
+        await flush();
+        c().trigger('connected', joinedEvent());
+        await flush();
+    }
+
+    it('gives up on a call that keeps dropping right after every rejoin', async () => {
+        await connectActive();
+        for (let i = 0; i < 5; i++) {
+            // eslint-disable-next-line no-await-in-loop
+            await dropAndRejoin();
+        }
+        expect(notices()).toHaveLength(0);
+        const last = c();
+        dispatched = [];
+
+        last.trigger('closed', {recoverable: true});
+        await flush();
+
+        expect(c()).toBe(last);
+        expect(reconnectAttempts()).toHaveLength(0);
+        expect(notices().map((n) => n.payload?.message)).toEqual(['The meeting connection keeps dropping. Join again once it is stable.']);
+        expect(dispatched.map((a) => a.type)).toContain('opentalk/session/disconnected');
+    });
+
+    it('allows drops that are spread out over time', async () => {
+        await connectActive();
+        for (let i = 0; i < 8; i++) {
+            // eslint-disable-next-line no-await-in-loop
+            await dropAndRejoin();
+            jest.setSystemTime(Date.now() + (2 * 60 * 1000));
+        }
+        expect(notices()).toHaveLength(0);
+    });
+
+    it('a fresh join by the user starts with a fresh drop budget', async () => {
+        await connectActive();
+        for (let i = 0; i < 5; i++) {
+            // eslint-disable-next-line no-await-in-loop
+            await dropAndRejoin();
+        }
+        await leaveActiveConference();
+        await connectActive();
+        dispatched = [];
+
+        await dropAndRejoin();
+
+        expect(notices()).toHaveLength(0);
+        expect(reconnectAttempts()).toEqual([1]);
     });
 
     it('an explicit leave cancels a pending rejoin', async () => {
@@ -641,7 +894,7 @@ describe('auto rejoin', () => {
             failures += 1;
             return Promise.reject(new Error('server down'));
         };
-        c().trigger('closed', {code: 1006, recoverable: true});
+        c().trigger('closed', {recoverable: true});
         await flush();
         expect(failures).toBe(1);
 
@@ -667,7 +920,7 @@ describe('auto rejoin', () => {
             failures += 1;
             return Promise.reject(new Error('server down'));
         };
-        c().trigger('closed', {code: 1006, recoverable: true});
+        c().trigger('closed', {recoverable: true});
         await flush();
         expect(failures).toBe(1);
 
@@ -680,7 +933,7 @@ describe('auto rejoin', () => {
         await advanceAndFlush(60 * 1000);
 
         expect(failures).toBe(1);
-        c().trigger('connected', {participants: [{id: 'self', displayName: 'Bob'}], isHost: false});
+        c().trigger('connected', joinedEvent({self: {id: 'self', displayName: 'Bob'}}));
         await flush();
         expect(dispatched.map((a) => a.type)).toContain('opentalk/session/connected');
         expect(reconnectAttempts()).toHaveLength(0);
@@ -696,54 +949,31 @@ describe('auto rejoin', () => {
         };
         dispatched = [];
 
-        c().trigger('closed', {code: 1000, recoverable: false});
+        c().trigger('closed', {recoverable: false, reason: 'kicked'});
         await flush();
         await advanceAndFlush(30 * 1000);
 
         expect(failures).toBe(0);
         expect(reconnectAttempts()).toHaveLength(0);
-        expect(notices()[0]?.payload?.message).toBe('The meeting connection was closed');
+        expect(notices()[0]?.payload?.message).toBe('A moderator removed you from the meeting');
     });
 
-    it('a LiveKit-only drop rejoins and restores the pre-drop camera', async () => {
+    async function connectWithLiveCamera() {
         const store = makeTestStoreWithSession({channelID: 'ch-1', micEnabled: true, camEnabled: true});
         startConferenceConnection('room-1', 'ch-1', 'Alice', store);
         await Promise.resolve();
-        c().trigger('connected', {
-            participants: [{id: 'self', displayName: 'Alice'}],
-            isHost: false,
+        c().trigger('connected', joinedEvent({
             livekit: {url: 'wss://lk.example', token: 'tok'},
-        });
+        }));
         await Promise.resolve();
         lkRoom().trigger('connected');
 
         // The camera went live during the call, as the slice would reflect.
         store.dispatch(setCamEnabled(true));
+        return store;
+    }
 
-        const droppedLk = lkRoom();
-        const signalingBeforeDrop = c();
-
-        dispatched = [];
-        droppedLk.trigger('disconnected');
-        await flush();
-
-        expect(signalingBeforeDrop.markUnexpectedDrop).toHaveBeenCalled();
-        expect(reconnectAttempts()).toEqual([1]);
-
-        c().trigger('connected', {
-            participants: [{id: 'self', displayName: 'Alice'}],
-            isHost: false,
-            livekit: {url: 'wss://lk.example', token: 'tok'},
-        });
-        await flush();
-        const restoredLk = lkRoom();
-        expect(restoredLk).not.toBe(droppedLk);
-
-        restoredLk.camTrack = {kind: 'video'};
-        jest.mocked(trackRegistryMock.register).mockClear();
-        restoredLk.trigger('connected');
-        await flush();
-
+    function expectCameraRestored(restoredLk: {enableCam: jest.Mock}) {
         expect(restoredLk.enableCam).toHaveBeenCalled();
         expect(trackRegistryMock.register).toHaveBeenCalled();
         expect(dispatched.some((a) => a.type === 'opentalk/tracks/subscribed' && a.payload?.kind === 'video' && a.payload?.participantId === 'local-id')).toBe(true);
@@ -751,6 +981,93 @@ describe('auto rejoin', () => {
 
         // Mute-on-join stays authoritative for the mic even when it was live before the drop.
         expect(dispatched.find((a) => a.type === 'opentalk/session/set_mic_enabled' && a.payload?.value === true)).toBeUndefined();
+    }
+
+    it('a LiveKit-only drop reconnects media with fresh credentials and keeps the signaling session', async () => {
+        await connectWithLiveCamera();
+        const droppedLk = lkRoom();
+        const signaling = c();
+
+        dispatched = [];
+        droppedLk.trigger('disconnected', {recoverable: true});
+        await flush();
+
+        expect(signaling.requestLivekitAccess).toHaveBeenCalledTimes(1);
+        expect(signaling.leave).not.toHaveBeenCalled();
+        expect(c()).toBe(signaling);
+        expect(reconnectAttempts()).toEqual([]);
+        expect(dispatched.some((a) => a.type === 'opentalk/session/set_livekit_connected' && a.payload?.value === false)).toBe(true);
+
+        const restoredLk = lkRoom();
+        expect(restoredLk).not.toBe(droppedLk);
+        expect(restoredLk.connect).toHaveBeenCalledWith('wss://lk.example', 'fresh-tok');
+
+        restoredLk.camTrack = {kind: 'video'};
+        jest.mocked(trackRegistryMock.register).mockClear();
+        restoredLk.trigger('connected');
+        await flush();
+
+        expectCameraRestored(restoredLk);
+    });
+
+    it('stops recovering media that keeps dropping and leaves the call', async () => {
+        await connectWithLiveCamera();
+        const signaling = c();
+        for (let i = 0; i < 5; i++) {
+            lkRoom().trigger('disconnected', {recoverable: true});
+            // eslint-disable-next-line no-await-in-loop
+            await flush();
+            lkRoom().trigger('connected');
+        }
+        expect(signaling.requestLivekitAccess).toHaveBeenCalledTimes(5);
+        dispatched = [];
+
+        lkRoom().trigger('disconnected', {recoverable: true});
+        await flush();
+
+        expect(signaling.requestLivekitAccess).toHaveBeenCalledTimes(5);
+        expect(signaling.leave).toHaveBeenCalled();
+        expect(notices().map((n) => n.payload?.message)).toEqual(['The meeting connection keeps dropping. Join again once it is stable.']);
+    });
+
+    it('falls back to a full rejoin when no fresh media credentials arrive', async () => {
+        await connectWithLiveCamera();
+        const droppedLk = lkRoom();
+        const signalingBeforeDrop = c();
+        helpers.reg.livekitAccessFactory = () => Promise.reject(new Error('no livekit credentials from the signaling server'));
+
+        dispatched = [];
+        droppedLk.trigger('disconnected', {recoverable: true});
+        await flush();
+
+        expect(signalingBeforeDrop.leave).toHaveBeenCalled();
+        expect(reconnectAttempts()).toEqual([1]);
+
+        c().trigger('connected', joinedEvent({
+            livekit: {url: 'wss://lk.example', token: 'tok'},
+        }));
+        await flush();
+        const restoredLk = lkRoom();
+        restoredLk.camTrack = {kind: 'video'};
+        jest.mocked(trackRegistryMock.register).mockClear();
+        restoredLk.trigger('connected');
+        await flush();
+
+        expectCameraRestored(restoredLk);
+    });
+
+    it('falls back to a full rejoin when media cannot reconnect with the fresh credentials', async () => {
+        await connectWithLiveCamera();
+        const signalingBeforeDrop = c();
+        dispatched = [];
+
+        helpers.reg.livekitConnectError = new Error('lk down');
+        lkRoom().trigger('disconnected', {recoverable: true});
+        await flush();
+
+        expect(signalingBeforeDrop.requestLivekitAccess).toHaveBeenCalled();
+        expect(signalingBeforeDrop.leave).toHaveBeenCalled();
+        expect(reconnectAttempts()).toEqual([1]);
     });
 
     it('starts exactly one rejoin when signaling and media both drop', async () => {
@@ -764,8 +1081,8 @@ describe('auto rejoin', () => {
         };
         dispatched = [];
 
-        c().trigger('closed', {code: 1006, recoverable: true});
-        droppedLk.trigger('disconnected');
+        c().trigger('closed', {recoverable: true});
+        droppedLk.trigger('disconnected', {recoverable: true});
         await flush();
 
         expect(joins).toBe(1);
@@ -787,7 +1104,7 @@ describe('auto rejoin', () => {
             });
         };
 
-        c().trigger('closed', {code: 1006, recoverable: true});
+        c().trigger('closed', {recoverable: true});
         await flush();
         expect(failures).toBe(1);
 
@@ -821,7 +1138,7 @@ describe('auto rejoin', () => {
             sink.resolve = resolve;
         }));
 
-        droppedLk.trigger('disconnected');
+        droppedLk.trigger('disconnected', {recoverable: true});
         await leaveActiveConference();
         sink.resolve?.();
         await flush();
@@ -849,21 +1166,21 @@ describe('auto rejoin', () => {
         };
         dispatched = [];
 
-        c().trigger('closed', {code: 1006, recoverable: true});
+        c().trigger('closed', {recoverable: true});
         await flush();
         expect(failures).toBe(1);
 
         await advanceAndFlush(5 * 1000);
         expect(failures).toBe(2);
 
-        // The retry's socket closes terminally before its join settles.
-        c().trigger('closed', {code: 1000, recoverable: false});
-        attemptSink.reject?.(new Error('socket closed before joinSuccess'));
+        // The room was deleted while the retry was still joining.
+        c().trigger('closed', {recoverable: false, reason: 'room_deleted'});
+        attemptSink.reject?.(new SessionEndedError('room_deleted'));
         await flush();
 
         expect(failures).toBe(2);
         expect(notices()).toHaveLength(1);
-        expect(notices()[0].payload?.message).toBe('The meeting connection was closed');
+        expect(notices()[0].payload?.message).toBe('The meeting has ended');
 
         await advanceAndFlush(60 * 1000);
         expect(failures).toBe(2);
@@ -874,7 +1191,7 @@ describe('auto rejoin', () => {
         const store = makeTestStoreWithSession({channelID: 'ch-1'});
         startConferenceConnection('room-1', 'ch-1', 'Alice', store);
         await Promise.resolve();
-        c().trigger('connected', {participants: [{id: 'self', displayName: 'Alice'}], isHost: false});
+        c().trigger('connected', joinedEvent());
         await Promise.resolve();
 
         let failures = 0;
@@ -891,7 +1208,7 @@ describe('auto rejoin', () => {
         };
         dispatched = [];
 
-        c().trigger('closed', {code: 1006, recoverable: true});
+        c().trigger('closed', {recoverable: true});
         await flush();
         expect(failures).toBe(1);
 
@@ -903,17 +1220,16 @@ describe('auto rejoin', () => {
         startConferenceConnection('room-2', 'ch-2', 'Bob', store);
         await flush();
 
-        expect(c().connect).toHaveBeenLastCalledWith('room-2', 'ch-2', 'Bob', 'device-secret-xyz');
+        expect(c().connect).toHaveBeenLastCalledWith('room-2', 'ch-2', 'Bob', 'device-secret-xyz', undefined);
 
         // The superseded attempt's rejection must stay fully inert.
         attemptSink.reject?.(new Error('server down'));
         await flush();
 
-        c().trigger('connected', {participants: [{id: 'self', displayName: 'Bob'}], isHost: false});
+        c().trigger('connected', joinedEvent({self: {id: 'self', displayName: 'Bob'}}));
         await flush();
 
         expect(dispatched.some((a) => a.type === 'opentalk/session/connected' && a.payload?.localParticipantId === 'self')).toBe(true);
-        expect(dispatched.filter((a) => a.type === 'opentalk/session/connect_error')).toHaveLength(1);
         expect(reconnectAttempts()).toEqual([1, 2, 0]);
         expect(notices()).toHaveLength(0);
     });
@@ -923,14 +1239,12 @@ describe('auto rejoin', () => {
         helpers.reg.livekitConnectError = new Error('lk down');
         dispatched = [];
 
-        lkRoom().trigger('disconnected');
+        lkRoom().trigger('disconnected', {recoverable: true});
         await flush();
 
-        c().trigger('connected', {
-            participants: [{id: 'self', displayName: 'Alice'}],
-            isHost: false,
+        c().trigger('connected', joinedEvent({
             livekit: {url: 'wss://lk.example', token: 'tok'},
-        });
+        }));
         await flush();
 
         expect(lkRoom().connect).toHaveBeenCalled();
@@ -946,39 +1260,62 @@ describe('stale session events after teardown', () => {
         }
     };
 
-    it('a late socket error after an intentional leave dispatches nothing', async () => {
+    it('closes signaling before waiting on the media disconnect', async () => {
         const store = makeTestStore();
         startConferenceConnection('room-1', 'ch-1', 'Alice', store);
         await Promise.resolve();
-        c().trigger('connected', {participants: [{id: 'self', displayName: 'Alice'}], isHost: false});
-        await leaveActiveConference();
+        c().trigger('connected', joinedEvent({livekit: {url: 'wss://lk.example', token: 'tok'}}));
+        await Promise.resolve();
+        const client = c();
+        const lk = lkRoom();
+        lk.disconnect.mockReturnValue(new Promise(() => { /* never settles */ }));
 
-        dispatched = [];
-        c().trigger('error', new Error('ws gone'));
+        leaveActiveConference();
         await flush();
 
-        expect(dispatched.find((a) => a.type === 'opentalk/notice/set')).toBeUndefined();
-        expect(dispatched.find((a) => a.type === 'opentalk/session/connect_error')).toBeUndefined();
-        expect(dispatched.find((a) => a.type === 'opentalk/session/disconnected')).toBeUndefined();
+        expect(client.leave).toHaveBeenCalled();
+        expect(client.leave.mock.invocationCallOrder[0]).toBeLessThan(lk.disconnect.mock.invocationCallOrder[0]);
     });
 
-    it("a stale client's late closed/error cannot tear down a newer call", async () => {
+    it('a join that fails while an earlier call is still disconnecting does not block later joins', async () => {
+        const store = makeTestStore();
+        startConferenceConnection('room-1', 'ch-1', 'Alice', store);
+        await Promise.resolve();
+        c().trigger('connected', joinedEvent({livekit: {url: 'wss://lk.example', token: 'tok'}}));
+        await Promise.resolve();
+        lkRoom().disconnect.mockReturnValue(new Promise(() => { /* never settles */ }));
+        leaveActiveConference();
+
+        helpers.reg.clientConnectFactory = () => Promise.reject(new RestError(404, 'not_found'));
+        await startConferenceConnection('room-2', 'ch-2', 'Alice', store);
+        const failed = c();
+
+        helpers.reg.clientConnectFactory = null;
+        dispatched = [];
+        startConferenceConnection('room-3', 'ch-3', 'Alice', store);
+        await Promise.resolve();
+
+        expect(c()).not.toBe(failed);
+        expect(c().connect).toHaveBeenCalledWith('room-3', 'ch-3', 'Alice', 'device-secret-xyz', undefined);
+        expect(dispatched.find((a) => a.type === 'opentalk/session/connect_started')?.payload).toEqual({channelID: 'ch-3', roomID: 'room-3'});
+    });
+
+    it("a stale client's late close cannot tear down a newer call", async () => {
         const store1 = makeTestStore();
         startConferenceConnection('room-1', 'ch-1', 'Alice', store1);
         await Promise.resolve();
         const stale = c();
-        stale.trigger('connected', {participants: [{id: 'self', displayName: 'Alice'}], isHost: false});
+        stale.trigger('connected', joinedEvent());
         await leaveActiveConference();
 
         const store2 = makeTestStore();
         startConferenceConnection('room-2', 'ch-2', 'Bob', store2);
         await Promise.resolve();
-        c().trigger('connected', {participants: [{id: 'self', displayName: 'Bob'}], isHost: false});
+        c().trigger('connected', joinedEvent({self: {id: 'self', displayName: 'Bob'}}));
         await Promise.resolve();
 
         dispatched = [];
-        stale.trigger('closed', {code: 1000});
-        stale.trigger('error', new Error('ws gone'));
+        stale.trigger('closed', {recoverable: false, reason: 'room_deleted'});
         await flush();
 
         expect(dispatched.find((a) => a.type === 'opentalk/session/disconnected')).toBeUndefined();
@@ -993,11 +1330,9 @@ describe('stale session events after teardown', () => {
         const store1 = makeTestStore();
         startConferenceConnection('room-1', 'ch-1', 'Alice', store1);
         await Promise.resolve();
-        c().trigger('connected', {
-            participants: [{id: 'self', displayName: 'Alice'}],
-            isHost: false,
+        c().trigger('connected', joinedEvent({
             livekit: {url: 'wss://lk.example', token: 'tok'},
-        });
+        }));
         await Promise.resolve();
         const staleLk = lkRoom();
         await leaveActiveConference();
@@ -1005,15 +1340,14 @@ describe('stale session events after teardown', () => {
         const store2 = makeTestStore();
         startConferenceConnection('room-2', 'ch-2', 'Bob', store2);
         await Promise.resolve();
-        c().trigger('connected', {
-            participants: [{id: 'self', displayName: 'Bob'}],
-            isHost: false,
+        c().trigger('connected', joinedEvent({
+            self: {id: 'self', displayName: 'Bob'},
             livekit: {url: 'wss://lk.example', token: 'tok'},
-        });
+        }));
         await Promise.resolve();
 
         dispatched = [];
-        staleLk.trigger('disconnected');
+        staleLk.trigger('disconnected', {recoverable: true});
         await flush();
 
         expect(dispatched.find((a) => a.type === 'opentalk/session/disconnected')).toBeUndefined();
@@ -1031,8 +1365,7 @@ describe('stale session events after teardown', () => {
         const store1 = makeTestStore();
         startConferenceConnection('room-1', 'ch-1', 'Alice', store1);
         await Promise.resolve();
-        c().trigger('connected', {participants: [{id: 'self', displayName: 'Alice'}], isHost: false});
-        c().trigger('livekit_credentials', {url: 'wss://lk.example', token: 'tok'});
+        c().trigger('connected', joinedEvent({livekit: {url: 'wss://lk.example', token: 'tok'}}));
         await Promise.resolve();
         await leaveActiveConference();
 
@@ -1040,8 +1373,7 @@ describe('stale session events after teardown', () => {
         const store2 = makeTestStore();
         startConferenceConnection('room-2', 'ch-2', 'Bob', store2);
         await Promise.resolve();
-        c().trigger('connected', {participants: [{id: 'self', displayName: 'Bob'}], isHost: false});
-        c().trigger('livekit_credentials', {url: 'wss://lk.example', token: 'tok'});
+        c().trigger('connected', joinedEvent({self: {id: 'self', displayName: 'Bob'}, livekit: {url: 'wss://lk.example', token: 'tok'}}));
         await Promise.resolve();
 
         dispatched = [];
@@ -1065,7 +1397,6 @@ describe('stale session events after teardown', () => {
         await startConferenceConnection('room-1', 'ch-1', 'Alice', store);
 
         expect(dispatched.find((a) => a.type === 'opentalk/notice/set')).toBeUndefined();
-        expect(dispatched.find((a) => a.type === 'opentalk/session/connect_error')).toBeUndefined();
     });
 
     it('still reports a genuine join failure through the connect rejection path', async () => {
@@ -1073,8 +1404,24 @@ describe('stale session events after teardown', () => {
         const store = makeTestStore();
         await startConferenceConnection('room-1', 'ch-1', 'Alice', store);
 
-        expect(dispatched.find((a) => a.type === 'opentalk/session/connect_error')?.payload?.error).toBe('boom');
         expect(dispatched.find((a) => a.type === 'opentalk/notice/set')).toBeDefined();
+    });
+
+    it('names the server reason of a refused join instead of its raw status', async () => {
+        helpers.reg.clientConnectFactory = () => Promise.reject(new RestError(404, 'not_found'));
+        const store = makeTestStore();
+        await startConferenceConnection('room-1', 'ch-1', 'Alice', store);
+
+        expect(dispatched.find((a) => a.type === 'opentalk/notice/set')?.payload?.message).toBe('Could not join the meeting: This meeting is no longer running');
+    });
+
+    it('turns a dead OpenTalk connection of the host into a reconnect offer', async () => {
+        helpers.reg.clientConnectFactory = () => Promise.reject(new RestError(401, 'reauth_required'));
+        const store = makeTestStore();
+        await startConferenceConnection('room-1', 'ch-1', 'Alice', store);
+
+        expect(dispatched).toContainEqual({type: 'opentalk/oauth/set_connected', connected: false});
+        expect(dispatched.find((a) => a.type === 'opentalk/notice/set')?.payload?.action).toBe('connect');
     });
 });
 
@@ -1090,39 +1437,42 @@ describe('activeConferenceChannelID', () => {
         const store = makeTestStoreWithSession({});
         startConferenceConnection('room-1', 'ch-1', 'Alice', store);
         await Promise.resolve();
-        c().trigger('connected', {participants: [{id: 'self', displayName: 'Alice'}], isHost: false});
+        c().trigger('connected', joinedEvent());
         await Promise.resolve();
         return store;
     }
 
-    it('reports the channel of the connected conference', async () => {
+    it('reports the channel and room of the connected conference', async () => {
         await connectActive();
 
         expect(activeConferenceChannelID()).toBe('ch-1');
+        expect(activeConferenceRoomID()).toBe('room-1');
     });
 
     it('keeps reporting the channel while a rejoin waits for its next attempt', async () => {
         const store = await connectActive();
         helpers.reg.clientConnectFactory = (): Promise<void> => Promise.reject(new Error('server down'));
 
-        c().trigger('closed', {code: 1006, recoverable: true});
+        c().trigger('closed', {recoverable: true});
         await flush();
 
         const session = selectSession(store.getState());
         expect(session).toMatchObject({status: 'idle', reconnectAttempt: 1});
         expect(session.channelID).toBeUndefined();
         expect(activeConferenceChannelID()).toBe('ch-1');
+        expect(activeConferenceRoomID()).toBe('room-1');
     });
 
     it('reports no channel once the conference is left', async () => {
         await connectActive();
         helpers.reg.clientConnectFactory = (): Promise<void> => Promise.reject(new Error('server down'));
-        c().trigger('closed', {code: 1006, recoverable: true});
+        c().trigger('closed', {recoverable: true});
         await flush();
 
         await leaveActiveConference();
 
         expect(activeConferenceChannelID()).toBeUndefined();
+        expect(activeConferenceRoomID()).toBeUndefined();
     });
 });
 
@@ -1131,7 +1481,7 @@ describe('"participant_joined" / "participant_left" client events', () => {
         const store = makeTestStore();
         startConferenceConnection('room-1', 'ch-1', 'Alice', store);
         await Promise.resolve();
-        c().trigger('connected', {participants: [{id: 'self', displayName: 'Alice'}], isHost: false});
+        c().trigger('connected', joinedEvent());
 
         dispatched = [];
         c().getParticipants.mockReturnValue([{id: 'self'}, {id: 'other'}]);
@@ -1146,10 +1496,7 @@ describe('"participant_joined" / "participant_left" client events', () => {
         const store = makeTestStore();
         startConferenceConnection('room-1', 'ch-1', 'Alice', store);
         await Promise.resolve();
-        c().trigger('connected', {
-            participants: [{id: 'self', displayName: 'Alice'}, {id: 'other', displayName: 'Bob'}],
-            isHost: false,
-        });
+        c().trigger('connected', joinedEvent({peers: [{id: 'other', displayName: 'Bob'}]}));
 
         dispatched = [];
         c().getParticipants.mockReturnValue([{id: 'self'}]);
@@ -1166,7 +1513,7 @@ describe('leaveActiveConference', () => {
         const store = makeTestStore();
         startConferenceConnection('room-1', 'ch-1', 'Alice', store);
         await Promise.resolve();
-        c().trigger('connected', {participants: [{id: 'self', displayName: 'Alice'}], isHost: false});
+        c().trigger('connected', joinedEvent());
 
         const clientRef = c();
         await leaveActiveConference();
@@ -1176,21 +1523,106 @@ describe('leaveActiveConference', () => {
     });
 });
 
+describe('switchConference', () => {
+    async function inCall() {
+        const store = makeTestStoreWithSession({});
+        startConferenceConnection('room-1', 'ch-1', 'Alice', store);
+        await Promise.resolve();
+        c().trigger('connected', joinedEvent());
+        await Promise.resolve();
+        return store;
+    }
+
+    it('keeps the current call when the new meeting refuses the join', async () => {
+        const store = await inCall();
+        const current = c();
+        jest.mocked(joinMeeting).mockRejectedValueOnce(new RestError(404, 'not_found'));
+        dispatched = [];
+
+        await switchConference('room-2', 'ch-2', 'Alice', store);
+
+        expect(current.leave).not.toHaveBeenCalled();
+        expect(c()).toBe(current);
+        expect(dispatched.find((a) => a.type === 'opentalk/session/disconnected')).toBeUndefined();
+        expect(dispatched.find((a) => a.type === 'opentalk/notice/set')?.payload?.message).toBe('Could not switch, you stay in the current meeting: This meeting is no longer running');
+    });
+
+    it('leaves the current call only after the new join is authorised, then opens it', async () => {
+        const store = await inCall();
+        const current = c();
+
+        await switchConference('room-2', 'ch-2', 'Alice', store);
+
+        expect(jest.mocked(joinMeeting).mock.invocationCallOrder[0]).toBeLessThan(current.leave.mock.invocationCallOrder[0]);
+        expect(c()).not.toBe(current);
+        expect(c().connect).toHaveBeenCalledWith('room-2', 'ch-2', 'Alice', 'device-secret-xyz', 'wss://ot.example/v1/signaling/switch-tok');
+    });
+
+    it('goes from the old call straight to connecting the new one, never through idle', async () => {
+        const store = await inCall();
+        const statuses: string[] = [];
+        const unsubscribe = store.subscribe(() => statuses.push(selectSession(store.getState()).status));
+
+        await switchConference('room-2', 'ch-2', 'Alice', store);
+        unsubscribe();
+
+        expect(statuses).not.toContain('idle');
+        expect(selectSession(store.getState())).toMatchObject({status: 'connecting', channelID: 'ch-2', roomID: 'room-2'});
+    });
+
+    it('stays out of the new call when the user leaves while the old one shuts down', async () => {
+        const store = await inCall();
+        const current = c();
+        let finishLeave: () => void = () => undefined;
+        current.leave.mockReturnValueOnce(new Promise<void>((resolve) => {
+            finishLeave = resolve;
+        }));
+
+        const switching = switchConference('room-2', 'ch-2', 'Alice', store);
+        await Promise.resolve();
+        await Promise.resolve();
+        expect(current.leave).toHaveBeenCalled();
+
+        await leaveActiveConference();
+        finishLeave();
+        await switching;
+
+        expect(c()).toBe(current);
+        expect(selectSession(store.getState()).status).toBe('idle');
+    });
+});
+
 describe('endActiveMeeting', () => {
-    it('leaves, then ends the meeting of the session channel', async () => {
+    it('ends the meeting through the server while still connected, then leaves, without a debrief', async () => {
         const store = makeTestStore('ch-end');
         setActiveStore(store);
 
         startConferenceConnection('room-1', 'ch-end', 'Alice', store);
         await Promise.resolve();
-        c().trigger('connected', {participants: [{id: 'self', displayName: 'Alice'}], isHost: false});
+        c().trigger('connected', joinedEvent());
         const clientRef = c();
 
         await endActiveMeeting();
 
         expect(endMeeting).toHaveBeenCalledTimes(1);
         expect(endMeeting).toHaveBeenCalledWith('ch-end');
-        expect(clientRef.leave.mock.invocationCallOrder[0]).toBeLessThan(jest.mocked(endMeeting).mock.invocationCallOrder[0]);
+        expect(jest.mocked(endMeeting).mock.invocationCallOrder[0]).toBeLessThan(clientRef.leave.mock.invocationCallOrder[0]);
+        expect(clientRef.debrief).not.toHaveBeenCalled();
+    });
+
+    it('debriefs everyone in-band before leaving when the server cannot end the meeting', async () => {
+        const store = makeTestStore('ch-end');
+        setActiveStore(store);
+        startConferenceConnection('room-1', 'ch-end', 'Alice', store);
+        await Promise.resolve();
+        c().trigger('connected', joinedEvent({isRoomOwner: true}));
+        const clientRef = c();
+        jest.mocked(endMeeting).mockRejectedValueOnce(new RestError(502, 'opentalk_error'));
+
+        await endActiveMeeting();
+
+        expect(clientRef.debrief).toHaveBeenCalledTimes(1);
+        expect(clientRef.debrief.mock.invocationCallOrder[0]).toBeLessThan(clientRef.leave.mock.invocationCallOrder[0]);
     });
 
     it('surfaces a notice and still leaves when the end REST call fails', async () => {
@@ -1199,10 +1631,10 @@ describe('endActiveMeeting', () => {
 
         startConferenceConnection('room-1', 'ch-end', 'Alice', store);
         await Promise.resolve();
-        c().trigger('connected', {participants: [{id: 'self', displayName: 'Alice'}], isHost: true});
+        c().trigger('connected', joinedEvent({isRoomOwner: true}));
 
         const clientRef = c();
-        jest.mocked(endMeeting).mockRejectedValueOnce(new Error('endMeeting failed: 403'));
+        jest.mocked(endMeeting).mockRejectedValueOnce(new RestError(403, 'forbidden'));
         dispatched = [];
 
         await endActiveMeeting();
@@ -1214,7 +1646,26 @@ describe('endActiveMeeting', () => {
         const notice = dispatched.find((a) => a.type === 'opentalk/notice/set');
         expect(notice).toBeDefined();
         expect(notice?.payload?.kind).toBe('error');
-        expect(notice?.payload?.message).toBe('Failed to end the meeting');
+        expect(notice?.payload?.message).toBe('Failed to end the meeting: You are not allowed to do this in this channel');
+    });
+
+    it('marks the account disconnected and offers to reconnect when the host token is gone', async () => {
+        const store = makeTestStore('ch-end');
+        setActiveStore(store);
+        startConferenceConnection('room-1', 'ch-end', 'Alice', store);
+        await Promise.resolve();
+        c().trigger('connected', joinedEvent({isRoomOwner: true}));
+        jest.mocked(endMeeting).mockRejectedValueOnce(new RestError(401, 'reauth_required'));
+        dispatched = [];
+
+        await endActiveMeeting();
+
+        expect(dispatched).toContainEqual({type: 'opentalk/oauth/set_connected', connected: false});
+        expect(dispatched.find((a) => a.type === 'opentalk/notice/set')?.payload).toEqual({
+            kind: 'error',
+            message: 'Failed to end the meeting: The connection to your OpenTalk account has expired',
+            action: 'connect',
+        });
     });
 });
 
@@ -1231,11 +1682,9 @@ describe('toggleMic', () => {
         const store = makeTestStore();
         startConferenceConnection('room-1', 'ch-1', 'Alice', store);
         await Promise.resolve();
-        c().trigger('connected', {
-            participants: [{id: 'self', displayName: 'Alice'}],
-            isHost: false,
+        c().trigger('connected', joinedEvent({
             livekit: {url: 'wss://lk.example', token: 'tok'},
-        });
+        }));
         await Promise.resolve();
 
         setActiveStore(store);
@@ -1252,11 +1701,9 @@ describe('toggleMic', () => {
         const store = makeTestStore();
         startConferenceConnection('room-1', 'ch-1', 'Alice', store);
         await Promise.resolve();
-        c().trigger('connected', {
-            participants: [{id: 'self', displayName: 'Alice'}],
-            isHost: false,
+        c().trigger('connected', joinedEvent({
             livekit: {url: 'wss://lk.example', token: 'tok'},
-        });
+        }));
         await Promise.resolve();
 
         setActiveStore(store);
@@ -1283,11 +1730,9 @@ describe('toggleCam', () => {
         const store = makeTestStore();
         startConferenceConnection('room-1', 'ch-1', 'Alice', store);
         await Promise.resolve();
-        c().trigger('connected', {
-            participants: [{id: 'self', displayName: 'Alice'}],
-            isHost: false,
+        c().trigger('connected', joinedEvent({
             livekit: {url: 'wss://lk.example', token: 'tok'},
-        });
+        }));
         await Promise.resolve();
 
         setActiveStore(store);
@@ -1299,6 +1744,54 @@ describe('toggleCam', () => {
 
         expect(lkRoom().enableCam).toHaveBeenCalled();
         expect(dispatched.find((a) => a.type === 'opentalk/session/set_cam_enabled')?.payload?.value).toBe(true);
+    });
+});
+
+describe('device failures', () => {
+    async function connectWithMedia() {
+        const store = makeTestStore();
+        startConferenceConnection('room-1', 'ch-1', 'Alice', store);
+        await Promise.resolve();
+        c().trigger('connected', joinedEvent({livekit: {url: 'wss://lk.example', token: 'tok'}}));
+        await Promise.resolve();
+        dispatched = [];
+        return store;
+    }
+
+    const notices = () => dispatched.filter((a) => a.type === 'opentalk/notice/set').map((a) => a.payload?.message);
+
+    it('tells a busy microphone apart from a denied one and leaves the button off', async () => {
+        await connectWithMedia();
+        lkRoom().enableMic.mockRejectedValueOnce(new DOMException('Could not start audio source', 'NotReadableError'));
+
+        await expect(toggleMic()).resolves.toBeUndefined();
+
+        expect(notices()).toEqual(['The microphone is in use by another application']);
+        expect(dispatched.find((a) => a.type === 'opentalk/session/set_mic_enabled')).toBeUndefined();
+    });
+
+    it('explains a denied camera', async () => {
+        await connectWithMedia();
+        lkRoom().enableCam.mockRejectedValueOnce(new DOMException('Permission denied', 'NotAllowedError'));
+
+        await expect(toggleCam()).resolves.toBeUndefined();
+
+        expect(notices()).toEqual(['The browser denies access to the camera. Allow it in the site settings.']);
+    });
+
+    it('reports a missing microphone when the join tries to open it', async () => {
+        jest.mocked(getMuteOnJoin).mockReturnValueOnce(false);
+        await connectWithMedia();
+        lkRoom().enableMic.mockRejectedValueOnce(new DOMException('Requested device not found', 'NotFoundError'));
+
+        lkRoom().trigger('connected');
+        for (let i = 0; i < 5; i++) {
+            // eslint-disable-next-line no-await-in-loop
+            await Promise.resolve();
+        }
+
+        expect(notices()).toEqual(['No microphone found']);
+        expect(dispatched.find((a) => a.type === 'opentalk/session/set_livekit_connected')?.payload?.value).toBe(true);
     });
 });
 
@@ -1322,11 +1815,9 @@ describe('toggleScreenShare', () => {
         const store = makeTestStore();
         startConferenceConnection('room-1', 'ch-1', 'Alice', store);
         await Promise.resolve();
-        c().trigger('connected', {
-            participants: [{id: 'self', displayName: 'Alice'}],
-            isHost: false,
+        c().trigger('connected', joinedEvent({
             livekit: {url: 'wss://lk.example', token: 'tok'},
-        });
+        }));
         await Promise.resolve();
 
         setActiveStore(store);
@@ -1354,11 +1845,9 @@ describe('toggleScreenShare', () => {
         const store = makeTestStore();
         startConferenceConnection('room-1', 'ch-1', 'Alice', store);
         await Promise.resolve();
-        c().trigger('connected', {
-            participants: [{id: 'self', displayName: 'Alice'}],
-            isHost: false,
+        c().trigger('connected', joinedEvent({
             livekit: {url: 'wss://lk.example', token: 'tok'},
-        });
+        }));
         await Promise.resolve();
 
         setActiveStore(store);
@@ -1376,12 +1865,23 @@ describe('toggleScreenShare', () => {
 
 describe('raiseLocalHand / lowerLocalHand', () => {
     it('proxies raiseLocalHand() to client.raiseHand()', async () => {
-        const store = makeTestStore();
+        const store = makeTestStoreWithSession({});
         startConferenceConnection('room-1', 'ch-1', 'Alice', store);
         await Promise.resolve();
+        c().trigger('connected', joinedEvent({raiseHandsEnabled: true}));
 
         raiseLocalHand();
         expect(c().raiseHand).toHaveBeenCalled();
+    });
+
+    it('raiseLocalHand sends nothing while the room has raising hands turned off', async () => {
+        const store = makeTestStoreWithSession({});
+        startConferenceConnection('room-1', 'ch-1', 'Alice', store);
+        await Promise.resolve();
+        c().trigger('connected', joinedEvent({raiseHandsEnabled: false}));
+
+        raiseLocalHand();
+        expect(c().raiseHand).not.toHaveBeenCalled();
     });
 
     it('proxies lowerLocalHand() to client.lowerHand()', async () => {
@@ -1399,20 +1899,18 @@ describe('raiseLocalHand / lowerLocalHand', () => {
     });
 });
 
-describe('LiveKit "disconnected" event (recently-fixed: activeLiveKit nulled)', () => {
+describe('LiveKit "disconnected" event', () => {
     it('dispatches setLivekitConnected(false) + tracksReset and nulls activeLiveKit', async () => {
         const store = makeTestStore();
         startConferenceConnection('room-1', 'ch-1', 'Alice', store);
         await Promise.resolve();
-        c().trigger('connected', {
-            participants: [{id: 'self', displayName: 'Alice'}],
-            isHost: false,
+        c().trigger('connected', joinedEvent({
             livekit: {url: 'wss://lk.example', token: 'tok'},
-        });
+        }));
         await Promise.resolve();
 
         dispatched = [];
-        lkRoom().trigger('disconnected');
+        lkRoom().trigger('disconnected', {recoverable: true});
 
         const types = dispatched.map((a) => a.type);
         expect(types).toContain('opentalk/session/set_livekit_connected');
@@ -1424,6 +1922,36 @@ describe('LiveKit "disconnected" event (recently-fixed: activeLiveKit nulled)', 
         await toggleMic();
         expect(dispatched.find((a) => a.type === 'opentalk/session/set_mic_enabled')).toBeUndefined();
     });
+
+    it('leaves a final media disconnect to the signaling session instead of rejoining', async () => {
+        const store = makeTestStore();
+        startConferenceConnection('room-1', 'ch-1', 'Alice', store);
+        await Promise.resolve();
+        c().trigger('connected', joinedEvent({livekit: {url: 'wss://lk.example', token: 'tok'}}));
+        await Promise.resolve();
+        const signaling = c();
+
+        dispatched = [];
+        lkRoom().trigger('disconnected', {recoverable: false});
+        for (let i = 0; i < 5; i++) {
+            // eslint-disable-next-line no-await-in-loop
+            await Promise.resolve();
+        }
+        jest.advanceTimersByTime(30 * 1000);
+
+        expect(dispatched).toEqual([{type: 'opentalk/session/set_livekit_connected', payload: {value: false}}]);
+        expect(signaling.leave).not.toHaveBeenCalled();
+        expect(c()).toBe(signaling);
+
+        // The kick that removed us from LiveKit then ends the session with its reason.
+        signaling.trigger('closed', {recoverable: false, reason: 'kicked'});
+        for (let i = 0; i < 5; i++) {
+            // eslint-disable-next-line no-await-in-loop
+            await Promise.resolve();
+        }
+        expect(dispatched.find((a) => a.type === 'opentalk/notice/set')?.payload?.message).toBe('A moderator removed you from the meeting');
+        expect(dispatched.filter((a) => a.type === 'opentalk/session/set_reconnect_attempt')).toHaveLength(0);
+    });
 });
 
 describe('hand_raised / hand_lowered / raise_hands_toggled events', () => {
@@ -1431,7 +1959,7 @@ describe('hand_raised / hand_lowered / raise_hands_toggled events', () => {
         const store = makeTestStore();
         startConferenceConnection('room-1', 'ch-1', 'Alice', store);
         await Promise.resolve();
-        c().trigger('connected', {participants: [{id: 'self', displayName: 'Alice'}], isHost: false});
+        c().trigger('connected', joinedEvent());
 
         dispatched = [];
         c().trigger('hand_raised', {participantId: 'p42'});
@@ -1444,7 +1972,7 @@ describe('hand_raised / hand_lowered / raise_hands_toggled events', () => {
         const store = makeTestStore();
         startConferenceConnection('room-1', 'ch-1', 'Alice', store);
         await Promise.resolve();
-        c().trigger('connected', {participants: [{id: 'self', displayName: 'Alice'}], isHost: false});
+        c().trigger('connected', joinedEvent());
 
         dispatched = [];
         c().trigger('hand_lowered', {participantId: 'p42'});
@@ -1457,7 +1985,7 @@ describe('hand_raised / hand_lowered / raise_hands_toggled events', () => {
         const store = makeTestStore();
         startConferenceConnection('room-1', 'ch-1', 'Alice', store);
         await Promise.resolve();
-        c().trigger('connected', {participants: [{id: 'self', displayName: 'Alice'}], isHost: false});
+        c().trigger('connected', joinedEvent());
 
         dispatched = [];
         c().trigger('raise_hands_toggled', {enabled: false});
@@ -1472,39 +2000,65 @@ describe('host moderation actions', () => {
         const store = makeTestStoreWithSession({localParticipantId: 'p-self'});
         startConferenceConnection('room-1', 'ch-1', 'Alice', store);
         await Promise.resolve();
-        c().trigger('connected', {participants: [{id: 'p-self', displayName: 'Alice'}], isHost: true});
+        c().trigger('connected', joinedEvent({self: {id: 'p-self', displayName: 'Alice'}, isRoomOwner: true}));
         return store;
     }
 
     it('forwards each moderation action to the client', async () => {
         await connectHost();
-        forceMute('p2');
+        mute('p2');
         kick('p2');
         ban('p2');
         grantModerator('p2');
         revokeModerator('p2');
         resetHand('p2');
+        lowerAllHands();
         grantScreenShare('p2');
         revokeScreenShare('p2');
+        admitParticipant('g1');
+        admitAllWaiting();
 
-        expect(c().forceMute).toHaveBeenCalledWith(['p2']);
+        expect(c().mute).toHaveBeenCalledWith(['p2']);
         expect(c().kick).toHaveBeenCalledWith('p2');
         expect(c().ban).toHaveBeenCalledWith('p2');
-        expect(c().grantModerator).toHaveBeenCalledWith('p2');
-        expect(c().revokeModerator).toHaveBeenCalledWith('p2');
-        expect(c().resetRaisedHands).toHaveBeenCalledWith('p2');
+        expect(c().updateRole.mock.calls).toEqual([['p2', 'moderator'], ['p2', 'user']]);
+        expect(c().resetRaisedHands.mock.calls).toEqual([['p2'], []]);
         expect(c().grantScreenShare).toHaveBeenCalledWith(['p2']);
         expect(c().revokeScreenShare).toHaveBeenCalledWith(['p2']);
+        expect(c().accept).toHaveBeenCalledWith('g1');
+        expect(c().admitAll).toHaveBeenCalledTimes(1);
     });
 
-    it('muteAll sends one forceMute with all non-self ids', async () => {
+    it('turns raising hands on and off for the room', async () => {
+        await connectHost();
+        setRaiseHandsAllowed(false);
+        setRaiseHandsAllowed(true);
+
+        expect(c().disableRaiseHands).toHaveBeenCalledTimes(1);
+        expect(c().enableRaiseHands).toHaveBeenCalledTimes(1);
+    });
+
+    it('muteAll sends one mute with all non-self ids', async () => {
         await connectHost();
         c().getParticipants.mockReturnValue([{id: 'p-self'}, {id: 'p2'}, {id: 'p3'}]);
 
         muteAll();
 
-        expect(c().forceMute).toHaveBeenCalledTimes(1);
-        expect(c().forceMute).toHaveBeenCalledWith(['p2', 'p3']);
+        expect(c().mute).toHaveBeenCalledTimes(1);
+        expect(c().mute).toHaveBeenCalledWith(['p2', 'p3']);
+    });
+
+    it('surfaces a rejected command as a translated notice', async () => {
+        await connectHost();
+        dispatched = [];
+
+        c().trigger('command_error', {namespace: 'moderation', error: 'user_cannot_be_moderator'});
+        c().trigger('command_error', {namespace: 'moderation', error: 'some_future_error'});
+
+        expect(dispatched.filter((a) => a.type === 'opentalk/notice/set').map((a) => a.payload)).toEqual([
+            {kind: 'error', message: 'Only signed-in, invited participants can become moderators'},
+            {kind: 'error', message: 'The server rejected the action'},
+        ]);
     });
 
     it('is a no-op when there is no active client', () => {
@@ -1514,30 +2068,32 @@ describe('host moderation actions', () => {
     });
 });
 
-describe('force_muted / role_updated client events', () => {
-    it('force_muted disables the local mic and dispatches setMicEnabled(false)', async () => {
+describe('muted / role_updated client events', () => {
+    it('muted releases the local mic, syncs the button and tells the user', async () => {
         const store = makeTestStore();
         startConferenceConnection('room-1', 'ch-1', 'Alice', store);
         await Promise.resolve();
-        c().trigger('connected', {
-            participants: [{id: 'self', displayName: 'Alice'}],
-            isHost: false,
+        c().trigger('connected', joinedEvent({
             livekit: {url: 'wss://lk.example', token: 'tok'},
-        });
+        }));
         await Promise.resolve();
+        lkRoom().isMicEnabled.mockReturnValue(true);
 
         dispatched = [];
-        c().trigger('force_muted', {moderator: 'mod-1'});
+        c().trigger('muted', {moderator: 'mod-1'});
+        await Promise.resolve();
+        await Promise.resolve();
 
         expect(lkRoom().disableMic).toHaveBeenCalled();
         expect(dispatched.find((a) => a.type === 'opentalk/session/set_mic_enabled')?.payload?.value).toBe(false);
+        expect(dispatched.find((a) => a.type === 'opentalk/notice/set')?.payload).toEqual({kind: 'info', message: 'A moderator muted your microphone'});
     });
 
     it('role_updated for self dispatches participantRoleChanged and setIsHost', async () => {
         const store = makeTestStoreWithSession({localParticipantId: 'p-self'});
         startConferenceConnection('room-1', 'ch-1', 'Alice', store);
         await Promise.resolve();
-        c().trigger('connected', {participants: [{id: 'p-self', displayName: 'Alice'}], isHost: false});
+        c().trigger('connected', joinedEvent({self: {id: 'p-self', displayName: 'Alice'}}));
 
         dispatched = [];
         c().trigger('role_updated', {participantId: 'p-self', newRole: 'moderator'});
@@ -1550,7 +2106,7 @@ describe('force_muted / role_updated client events', () => {
         const store = makeTestStoreWithSession({localParticipantId: 'p-self'});
         startConferenceConnection('room-1', 'ch-1', 'Alice', store);
         await Promise.resolve();
-        c().trigger('connected', {participants: [{id: 'p-self', displayName: 'Alice'}], isHost: true});
+        c().trigger('connected', joinedEvent({self: {id: 'p-self', displayName: 'Alice'}, isRoomOwner: true}));
 
         dispatched = [];
         c().trigger('role_updated', {participantId: 'p-other', newRole: 'moderator'});
@@ -1565,11 +2121,9 @@ describe('LiveKit track events', () => {
         const store = makeTestStore();
         startConferenceConnection('room-1', 'ch-1', 'Alice', store);
         await Promise.resolve();
-        c().trigger('connected', {
-            participants: [{id: 'self', displayName: 'Alice'}],
-            isHost: false,
+        c().trigger('connected', joinedEvent({
             livekit: {url: 'wss://lk.example', token: 'tok'},
-        });
+        }));
         await Promise.resolve();
         return store;
     }
@@ -1598,6 +2152,24 @@ describe('LiveKit track events', () => {
         expect(unsub?.payload?.participantId).toBe('uuid-remote');
     });
 
+    it("files a shared tab's audio apart from the participant's microphone", async () => {
+        await connectWithLiveKit();
+        dispatched = [];
+        lkRoom().trigger('track_subscribed', {
+            participant: {identity: 'uuid-remote:conn-9'},
+            publication: {trackSid: 't-tab', source: 'screen_share_audio'},
+            track: {kind: 'audio', sid: 't-tab'},
+        });
+        lkRoom().trigger('track_unsubscribed', {
+            participant: {identity: 'uuid-remote:conn-9'},
+            publication: {trackSid: 't-tab', source: 'screen_share_audio'},
+            track: {kind: 'audio', sid: 't-tab'},
+        });
+
+        expect(dispatched.find((a) => a.type === 'opentalk/tracks/subscribed')?.payload).toEqual({participantId: 'uuid-remote', kind: 'screen_audio', trackId: 't-tab'});
+        expect(dispatched.find((a) => a.type === 'opentalk/tracks/unsubscribed')?.payload).toEqual({participantId: 'uuid-remote', kind: 'screen_audio', trackId: 't-tab'});
+    });
+
     it('disables the mic button when the local mic track is muted server-side', async () => {
         await connectWithLiveKit();
         lkRoom().getLocalIdentity.mockReturnValue('local-id');
@@ -1612,5 +2184,372 @@ describe('LiveKit track events', () => {
         dispatched = [];
         lkRoom().trigger('track_muted', {participantId: 'remote-id', source: 'microphone', muted: true});
         expect(dispatched.find((a) => a.type === 'opentalk/session/set_mic_enabled')).toBeUndefined();
+    });
+});
+
+describe('waiting room for the joiner', () => {
+    const flush = async () => {
+        for (let i = 0; i < 5; i++) {
+            // eslint-disable-next-line no-await-in-loop
+            await Promise.resolve();
+        }
+    };
+
+    it('shows the waiting state while the join waits for admission', async () => {
+        // connect() settles only with join_success, after admission.
+        helpers.reg.clientConnectFactory = () => new Promise<void>(() => { /* admission pending */ });
+        const store = makePluginStore();
+        startConferenceConnection('room-1', 'ch-1', 'Alice', store);
+        await Promise.resolve();
+
+        c().trigger('waiting');
+
+        expect(selectSession(store.getState()).status).toBe('waiting');
+        expect(dispatched.find((a) => a.type === 'opentalk/notice/set')).toBeUndefined();
+    });
+
+    it('releases media when a moderator moves the joined user back, and rejoins media once readmitted', async () => {
+        jest.mocked(getMuteOnJoin).mockReturnValue(false);
+        try {
+            let resolveJoin!: () => void;
+            helpers.reg.clientConnectFactory = () => new Promise<void>((resolve) => {
+                resolveJoin = resolve;
+            });
+            const store = makePluginStore();
+            startConferenceConnection('room-1', 'ch-1', 'Alice', store);
+            await Promise.resolve();
+            c().trigger('connected', joinedEvent({livekit: {url: 'wss://lk.example', token: 'tok'}, peers: [{id: 'bob', displayName: 'Bob'}]}));
+            resolveJoin();
+            await flush();
+            const firstLk = lkRoom();
+            firstLk.trigger('connected');
+            await flush();
+            expect(selectSession(store.getState()).micEnabled).toBe(true);
+
+            dispatched = [];
+            c().trigger('waiting');
+
+            const session = selectSession(store.getState());
+            expect(session).toMatchObject({status: 'waiting', micEnabled: false, livekitConnected: false});
+            expect(firstLk.disconnect).toHaveBeenCalled();
+            expect(c().leave).not.toHaveBeenCalled();
+            expect(store.getState()[PLUGIN_KEY].participants.order).toEqual([]);
+            expect(dispatched.find((a) => a.type === 'opentalk/notice/set')?.payload).toEqual({kind: 'info', message: 'A moderator moved you to the waiting room'});
+
+            c().trigger('connected', joinedEvent({livekit: {url: 'wss://lk.example', token: 'tok-2'}}));
+            expect(selectSession(store.getState()).status).toBe('connected');
+            expect(lkRoom()).not.toBe(firstLk);
+            expect(lkRoom().connect).toHaveBeenCalledWith('wss://lk.example', 'tok-2');
+        } finally {
+            jest.mocked(getMuteOnJoin).mockReturnValue(true);
+        }
+    });
+});
+
+describe('media at join', () => {
+    beforeEach(() => {
+        jest.mocked(getMuteOnJoin).mockReturnValue(false);
+    });
+
+    afterEach(() => {
+        jest.mocked(getMuteOnJoin).mockReturnValue(true);
+    });
+
+    async function joinWith(overrides: Partial<ConnectedEvent>) {
+        const store = makePluginStore();
+        startConferenceConnection('room-1', 'ch-1', 'Alice', store);
+        await Promise.resolve();
+        c().trigger('connected', joinedEvent({livekit: {url: 'wss://lk.example', token: 'tok'}, ...overrides}));
+        lkRoom().trigger('connected');
+        await Promise.resolve();
+        await Promise.resolve();
+        return store;
+    }
+
+    it('publishes the mic when neither mute-on-join nor the room asks otherwise', async () => {
+        await joinWith({});
+        expect(lkRoom().enableMic).toHaveBeenCalled();
+    });
+
+    it('drops a mic publish that completes after the call ended', async () => {
+        const store = makePluginStore();
+        startConferenceConnection('room-1', 'ch-1', 'Alice', store);
+        await Promise.resolve();
+        c().trigger('connected', joinedEvent({livekit: {url: 'wss://lk.example', token: 'tok'}}));
+        const lk = lkRoom();
+        let grantMic!: () => void;
+        lk.enableMic.mockReturnValue(new Promise<void>((resolve) => {
+            grantMic = resolve;
+        }));
+        lk.trigger('connected');
+        await leaveActiveConference();
+        dispatched = [];
+
+        grantMic();
+        for (let i = 0; i < 5; i++) {
+            // eslint-disable-next-line no-await-in-loop
+            await Promise.resolve();
+        }
+
+        expect(dispatched).toEqual([]);
+        expect(selectSession(store.getState()).livekitConnected).toBe(false);
+    });
+
+    it('ignores a media room that connects after the call ended', async () => {
+        const store = makePluginStore();
+        startConferenceConnection('room-1', 'ch-1', 'Alice', store);
+        await Promise.resolve();
+        c().trigger('connected', joinedEvent({livekit: {url: 'wss://lk.example', token: 'tok'}}));
+        const lk = lkRoom();
+        await leaveActiveConference();
+        dispatched = [];
+
+        lk.trigger('connected');
+        lk.trigger('permissions_changed');
+
+        expect(lk.enableMic).not.toHaveBeenCalled();
+        expect(dispatched).toEqual([]);
+    });
+
+    it('honours join_muted_and_camera_off of the room', async () => {
+        const store = await joinWith({joinMutedAndCameraOff: true});
+        expect(lkRoom().enableMic).not.toHaveBeenCalled();
+        expect(selectSession(store.getState()).livekitConnected).toBe(true);
+    });
+
+    it('reports whether LiveKit lets this participant share the screen, and follows grants', async () => {
+        const store = makePluginStore();
+        startConferenceConnection('room-1', 'ch-1', 'Alice', store);
+        await Promise.resolve();
+        c().trigger('connected', joinedEvent({livekit: {url: 'wss://lk.example', token: 'tok'}}));
+        lkRoom().trigger('connected');
+        expect(selectSession(store.getState()).screenSharePermitted).toBe(false);
+
+        lkRoom().canShareScreen.mockReturnValue(true);
+        lkRoom().trigger('permissions_changed');
+        expect(selectSession(store.getState()).screenSharePermitted).toBe(true);
+    });
+});
+
+describe('room-wide raise hands and the moderator waiting list', () => {
+    it('lowers every hand when a moderator turns raising hands off', async () => {
+        const store = makePluginStore();
+        startConferenceConnection('room-1', 'ch-1', 'Alice', store);
+        await Promise.resolve();
+        c().trigger('connected', joinedEvent({peers: [{id: 'bob', displayName: 'Bob', handRaised: true}]}));
+
+        c().trigger('raise_hands_toggled', {enabled: false});
+
+        expect(selectSession(store.getState()).raiseHandsEnabled).toBe(false);
+        expect(store.getState()[PLUGIN_KEY].participants.byId.bob.handRaised).toBe(false);
+    });
+
+    it('mirrors the waiting list into the store', async () => {
+        const store = makePluginStore();
+        startConferenceConnection('room-1', 'ch-1', 'Alice', store);
+        await Promise.resolve();
+        c().trigger('connected', joinedEvent({isRoomOwner: true}));
+
+        c().trigger('waiting_room_changed', [{id: 'g1', displayName: 'Guest', joinedAt: 't'}]);
+
+        expect(store.getState()[PLUGIN_KEY].waitingRoom.participants).toEqual([{id: 'g1', displayName: 'Guest', joinedAt: 't'}]);
+    });
+});
+
+describe('consent (controller 3.0)', () => {
+    const flush = async () => {
+        for (let i = 0; i < 6; i++) {
+            // eslint-disable-next-line no-await-in-loop
+            await Promise.resolve();
+        }
+    };
+
+    beforeEach(() => {
+        jest.mocked(getMuteOnJoin).mockReturnValue(false);
+    });
+
+    afterEach(() => {
+        jest.mocked(getMuteOnJoin).mockReturnValue(true);
+    });
+
+    async function joinWithConsent(consent: ConnectedEvent['consent']) {
+        const store = makePluginStore();
+        startConferenceConnection('room-1', 'ch-1', 'Alice', store);
+        await Promise.resolve();
+        c().trigger('connected', joinedEvent({livekit: {url: 'wss://lk.example', token: 'tok'}, consent}));
+        lkRoom().trigger('connected');
+        await flush();
+        return store;
+    }
+
+    function mediaFlags(store: ReturnType<typeof makePluginStore>) {
+        const session = selectSession(store.getState());
+        return {mic: session.micEnabled, cam: session.camEnabled, screen: session.screenShareEnabled};
+    }
+
+    it('holds the mic back at join until consent is given, then publishes it', async () => {
+        const store = await joinWithConsent({features: [{feature: 'live_subtitles'}], given: false});
+        expect(lkRoom().enableMic).not.toHaveBeenCalled();
+        expect(store.getState()[PLUGIN_KEY].consent.promptOpen).toBe(true);
+
+        c().trigger('consent_given');
+        await flush();
+
+        expect(lkRoom().enableMic).toHaveBeenCalledTimes(1);
+        expect(mediaFlags(store).mic).toBe(true);
+        expect(store.getState()[PLUGIN_KEY].consent.promptOpen).toBe(false);
+    });
+
+    it('switches mic, camera and screen share off when a recording starts and restores mic and camera after consent', async () => {
+        const store = await joinWithConsent({features: [], given: false});
+        const lk = lkRoom();
+        lk.isMicEnabled.mockReturnValue(true);
+        lk.isCamEnabled.mockReturnValue(true);
+        lk.isScreenShareEnabled.mockReturnValue(true);
+        lk.enableMic.mockClear();
+
+        c().trigger('consent_required', {features: [{feature: 'recording'}], consentsReset: true});
+        await flush();
+
+        expect(lk.disableMic).toHaveBeenCalled();
+        expect(lk.disableCam).toHaveBeenCalled();
+        expect(lk.disableScreenShare).toHaveBeenCalled();
+        expect(mediaFlags(store)).toEqual({mic: false, cam: false, screen: false});
+
+        c().trigger('consent_given');
+        await flush();
+
+        expect(lk.enableMic).toHaveBeenCalledTimes(1);
+        expect(lk.enableCam).toHaveBeenCalledTimes(1);
+        expect(mediaFlags(store)).toEqual({mic: true, cam: true, screen: false});
+    });
+
+    it('keeps the camera for audio-only features', async () => {
+        await joinWithConsent({features: [], given: false});
+        const lk = lkRoom();
+        lk.isMicEnabled.mockReturnValue(true);
+        lk.isCamEnabled.mockReturnValue(true);
+
+        c().trigger('consent_required', {features: [{feature: 'automatic_meeting_protocol', pseudonymous: true}], consentsReset: true});
+        await flush();
+
+        expect(lk.disableMic).toHaveBeenCalled();
+        expect(lk.disableCam).not.toHaveBeenCalled();
+    });
+
+    it('reopens the prompt instead of unmuting while consent is pending', async () => {
+        const store = await joinWithConsent({features: [{feature: 'recording'}], given: false});
+        declineConsent();
+        expect(store.getState()[PLUGIN_KEY].consent.promptOpen).toBe(false);
+        expect(c().giveConsent).not.toHaveBeenCalled();
+
+        await toggleMic();
+        await toggleCam();
+
+        expect(lkRoom().enableMic).not.toHaveBeenCalled();
+        expect(lkRoom().enableCam).not.toHaveBeenCalled();
+        expect(store.getState()[PLUGIN_KEY].consent.promptOpen).toBe(true);
+    });
+
+    it('agrees to exactly the set the prompt shows', async () => {
+        const store = await joinWithConsent({features: [{feature: 'recording'}], given: false});
+
+        agreeToConsent();
+
+        expect(c().giveConsent).toHaveBeenCalledWith([{feature: 'recording'}]);
+        expect(store.getState()[PLUGIN_KEY].consent).toMatchObject({promptOpen: false, agreed: [{feature: 'recording'}]});
+    });
+
+    it('carries consent-held media through a full rejoin', async () => {
+        const store = await joinWithConsent({features: [{feature: 'live_subtitles'}], given: false});
+
+        c().trigger('closed', {recoverable: true});
+        await flush();
+        c().trigger('connected', joinedEvent({livekit: {url: 'wss://lk.example', token: 'tok'}}));
+        lkRoom().trigger('connected');
+        await flush();
+
+        expect(lkRoom().enableMic).toHaveBeenCalled();
+        expect(store.getState()[PLUGIN_KEY].consent.features).toEqual([]);
+    });
+});
+
+describe('rings around a call', () => {
+    const ring = (channelID: string, receivedAt: number) => incomingCallReceived({channelID, roomID: `room-${channelID}`, hostUserID: 'host', hostName: 'Bob', receivedAt});
+
+    it('answers a ring for the call once it is joined another way', async () => {
+        const store = makePluginStore();
+        store.dispatch(ring('ch-1', Date.now()));
+        startConferenceConnection('room-ch-1', 'ch-1', 'Alice', store);
+        await Promise.resolve();
+
+        c().trigger('connected', joinedEvent());
+
+        expect(selectIncomingCallsByChannelID(store.getState())).toEqual({});
+    });
+
+    it('drops rings that aged out during the call when it ends, keeping fresh ones', async () => {
+        const store = makePluginStore();
+        startConferenceConnection('room-1', 'ch-1', 'Alice', store);
+        await Promise.resolve();
+        c().trigger('connected', joinedEvent());
+        store.dispatch(ring('ch-old', Date.now() - INCOMING_CALL_FRESHNESS_MS));
+        store.dispatch(ring('ch-new', Date.now()));
+
+        await leaveActiveConference();
+
+        expect(Object.keys(selectIncomingCallsByChannelID(store.getState()))).toEqual(['ch-new']);
+    });
+});
+
+describe('resumeRemoteAudio', () => {
+    it('starts the blocked remote audio and drops the prompt once it plays', async () => {
+        const store = makeTestStoreWithSession({});
+        startConferenceConnection('room-1', 'ch-1', 'Alice', store);
+        await Promise.resolve();
+        c().trigger('connected', joinedEvent({livekit: {url: 'wss://lk', token: 'tok'}}));
+        await Promise.resolve();
+        store.dispatch(setAudioBlocked(true));
+
+        resumeRemoteAudio();
+        await Promise.resolve();
+        await Promise.resolve();
+
+        expect(lkRoom().startAudio).toHaveBeenCalledTimes(1);
+        expect(selectSession(store.getState()).audioBlocked).toBe(false);
+    });
+});
+
+describe('a meeting the server no longer runs', () => {
+    const toast = (channelID: string) => activeMeetingStarted({channelID, roomID: `room-${channelID}`, hostUserID: 'host', hostName: 'Bob', receivedAt: Date.now()});
+
+    it('drops its toast when joining it finds nothing', async () => {
+        helpers.reg.clientConnectFactory = () => Promise.reject(new RestError(404, 'not_found'));
+        const store = makePluginStore();
+        store.dispatch(toast('ch-1'));
+
+        await startConferenceConnection('room-ch-1', 'ch-1', 'Alice', store);
+
+        expect(selectActiveMeetingsByChannelID(store.getState())).toEqual({});
+    });
+
+    it('keeps the toast when the join failed for another reason', async () => {
+        helpers.reg.clientConnectFactory = () => Promise.reject(new RestError(502, 'opentalk_unavailable'));
+        const store = makePluginStore();
+        store.dispatch(toast('ch-1'));
+
+        await startConferenceConnection('room-ch-1', 'ch-1', 'Alice', store);
+
+        expect(Object.keys(selectActiveMeetingsByChannelID(store.getState()))).toEqual(['ch-1']);
+    });
+
+    it('drops its toast when a switch to it finds nothing', async () => {
+        jest.mocked(joinMeeting).mockRejectedValueOnce(new RestError(404, 'not_found'));
+        const store = makePluginStore();
+        store.dispatch(toast('ch-2'));
+
+        await switchConference('room-ch-2', 'ch-2', 'Alice', store);
+
+        expect(selectActiveMeetingsByChannelID(store.getState())).toEqual({});
     });
 });

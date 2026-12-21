@@ -2,13 +2,14 @@ import {useEffect, useLayoutEffect, useRef} from 'react';
 
 import type {LayoutMode} from './use_layout_mode';
 
+import {isEditableTarget} from '../util/editable_target';
+
 export interface CallShortcutHandlers {
     onToggleMic: () => void;
     onToggleCam: () => void;
     onToggleScreen: () => void;
     onToggleHand: () => void;
     onToggleFullscreen: () => void;
-    onCollapse: () => void;
     onSetLayout: (mode: LayoutMode) => void;
 }
 
@@ -30,40 +31,46 @@ export function useCallShortcuts(enabled: boolean, handlers: CallShortcutHandler
         if (!enabled) {
             return undefined;
         }
-        const onKeyDown = (e: KeyboardEvent) => {
-            if (e.ctrlKey || e.metaKey || e.altKey) {
-                return;
-            }
+        const run = (e: KeyboardEvent): boolean => {
             const h = handlersRef.current;
             const layout = LAYOUT_KEYS[e.key];
             if (layout) {
                 h.onSetLayout(layout);
-                return;
+                return true;
             }
             switch (e.key.toLowerCase()) {
             case 'm':
                 h.onToggleMic();
-                break;
+                return true;
             case 'v':
                 h.onToggleCam();
-                break;
+                return true;
             case 's':
                 h.onToggleScreen();
-                break;
+                return true;
             case 'h':
                 h.onToggleHand();
-                break;
+                return true;
             case 'f':
                 h.onToggleFullscreen();
-                break;
-            case 'escape':
-                h.onCollapse();
-                break;
+                return true;
             default:
-                break;
+                return false;
             }
         };
-        window.addEventListener('keydown', onKeyDown);
-        return () => window.removeEventListener('keydown', onKeyDown);
+
+        // Capture on window runs before Mattermost's document-level type-to-focus,
+        // which would otherwise also type the key into the hidden composer.
+        const onKeyDown = (e: KeyboardEvent) => {
+            if (e.ctrlKey || e.metaKey || e.altKey || e.repeat || e.isComposing || isEditableTarget(e.target)) {
+                return;
+            }
+            if (run(e)) {
+                e.preventDefault();
+                e.stopPropagation();
+            }
+        };
+        window.addEventListener('keydown', onKeyDown, true);
+        return () => window.removeEventListener('keydown', onKeyDown, true);
     }, [enabled]);
 }

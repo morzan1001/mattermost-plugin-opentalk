@@ -4,7 +4,20 @@ import {useSelector, useDispatch} from 'react-redux';
 import {toggleMic, toggleCam, toggleScreenShare, raiseLocalHand, lowerLocalHand, muteAll} from '../../conference/controller';
 import {setExpanded} from '../../store/slice_session';
 import {useT} from '../../util/i18n';
-import {selectIsHost, selectIsRoomOwner, selectLocalParticipantId, selectMicEnabled, selectCamEnabled, selectScreenShareEnabled, selectParticipantsById} from '../../util/selectors';
+import {
+    selectIsHost,
+    selectIsRoomOwner,
+    selectLivekitConnected,
+    selectLocalParticipantId,
+    selectMicBlockedByConsent,
+    selectMicEnabled,
+    selectCamEnabled,
+    selectRaiseHandsEnabled,
+    selectScreenShareEnabled,
+    selectScreenSharePermitted,
+    selectParticipantsById,
+    selectVideoBlockedByConsent,
+} from '../../util/selectors';
 import {
     MicIcon,
     MicOffIcon,
@@ -40,7 +53,7 @@ const activeButtonStyle: React.CSSProperties = {
     color: 'white',
 };
 
-const dangerButtonStyle: React.CSSProperties = {
+export const dangerButtonStyle: React.CSSProperties = {
     ...baseButtonStyle,
     background: '#e3354c',
     color: 'white',
@@ -57,6 +70,29 @@ export const mutedButtonStyle: React.CSSProperties = {
     background: 'rgba(255,255,255,0.04)',
     color: 'rgba(255,255,255,0.55)',
 };
+
+const disabledButtonStyle: React.CSSProperties = {
+    ...mutedButtonStyle,
+    opacity: 0.4,
+    cursor: 'not-allowed',
+};
+
+const raisedHandButtonStyle: React.CSSProperties = {
+    ...activeButtonStyle,
+    background: '#00B59C',
+};
+
+function pickStyle(disabled: boolean, active: boolean, activeStyle: React.CSSProperties, inactiveStyle: React.CSSProperties): React.CSSProperties {
+    if (disabled) {
+        return disabledButtonStyle;
+    }
+    return active ? activeStyle : inactiveStyle;
+}
+
+// The first reason that applies replaces the button's usual label.
+function explain(label: string, ...reasons: Array<string | false>): string {
+    return reasons.find((r): r is string => r !== false) ?? label;
+}
 
 export interface ControlsBarProps {
 
@@ -82,45 +118,87 @@ export const ControlsBar: React.FC<ControlsBarProps> = ({showExpand, onLeave, on
     const localId = useSelector(selectLocalParticipantId);
     const byId = useSelector(selectParticipantsById);
     const isRaised = localId ? Boolean(byId[localId]?.handRaised) : false;
+    const livekitConnected = useSelector(selectLivekitConnected);
+    const screenSharePermitted = useSelector(selectScreenSharePermitted);
+    const raiseHandsEnabled = useSelector(selectRaiseHandsEnabled);
+
+    // A blocked button stays clickable: the click reopens the consent prompt.
+    const micBlocked = useSelector(selectMicBlockedByConsent) && !micEnabled;
+    const camBlocked = useSelector(selectVideoBlockedByConsent) && !camEnabled;
+    const screenBlocked = useSelector(selectVideoBlockedByConsent) && !screenShareEnabled;
+
+    const noMedia = t({de: 'Keine Medienverbindung', en: 'No media connection'});
+    const consentNeeded = t({de: 'Zustimmung erforderlich: klicken, um sie anzusehen', en: 'Consent required: click to review'});
+    const screenDisabled = !livekitConnected || (!screenSharePermitted && !screenShareEnabled);
+    const handDisabled = !raiseHandsEnabled && !isRaised;
+
+    const micTitle = explain(
+        micEnabled ? t({de: 'Mikrofon stummschalten', en: 'Mute microphone'}) : t({de: 'Mikrofon einschalten', en: 'Unmute microphone'}),
+        !livekitConnected && noMedia,
+        micBlocked && consentNeeded,
+    );
+    const camTitle = explain(
+        camEnabled ? t({de: 'Kamera ausschalten', en: 'Turn off camera'}) : t({de: 'Kamera einschalten', en: 'Turn on camera'}),
+        !livekitConnected && noMedia,
+        camBlocked && consentNeeded,
+    );
+    const screenTitle = explain(
+        screenShareEnabled ? t({de: 'Bildschirmfreigabe beenden', en: 'Stop screen share'}) : t({de: 'Bildschirm teilen', en: 'Share screen'}),
+        !livekitConnected && noMedia,
+        screenDisabled && t({de: 'Bildschirmfreigabe braucht die Erlaubnis eines Moderators', en: 'Screen sharing needs a moderator’s permission'}),
+        screenBlocked && consentNeeded,
+    );
+    const handTitle = explain(
+        isRaised ? t({de: 'Hand senken', en: 'Lower hand'}) : t({de: 'Hand heben', en: 'Raise hand'}),
+        handDisabled && t({de: 'Handheben ist in diesem Meeting ausgeschaltet', en: 'Raising hands is turned off in this meeting'}),
+    );
 
     return (
         <>
             <button
                 type='button'
-                style={micEnabled ? activeButtonStyle : mutedDangerButtonStyle}
+                data-testid='controls-mic'
+                style={pickStyle(!livekitConnected, micEnabled, activeButtonStyle, mutedDangerButtonStyle)}
+                disabled={!livekitConnected}
                 onClick={() => toggleMic()}
-                title={micEnabled ? t({de: 'Mikrofon stummschalten', en: 'Mute microphone'}) : t({de: 'Mikrofon einschalten', en: 'Unmute microphone'})}
-                aria-label={micEnabled ? t({de: 'Mikrofon stummschalten', en: 'Mute microphone'}) : t({de: 'Mikrofon einschalten', en: 'Unmute microphone'})}
+                title={micTitle}
+                aria-label={micTitle}
             >
                 {micEnabled ? <MicIcon/> : <MicOffIcon/>}
             </button>
 
             <button
                 type='button'
-                style={camEnabled ? activeButtonStyle : mutedButtonStyle}
+                data-testid='controls-cam'
+                style={pickStyle(!livekitConnected, camEnabled, activeButtonStyle, mutedButtonStyle)}
+                disabled={!livekitConnected}
                 onClick={() => toggleCam()}
-                title={camEnabled ? t({de: 'Kamera ausschalten', en: 'Turn off camera'}) : t({de: 'Kamera einschalten', en: 'Turn on camera'})}
-                aria-label={camEnabled ? t({de: 'Kamera ausschalten', en: 'Turn off camera'}) : t({de: 'Kamera einschalten', en: 'Turn on camera'})}
+                title={camTitle}
+                aria-label={camTitle}
             >
                 {camEnabled ? <VideoIcon/> : <CameraOffIcon/>}
             </button>
 
             <button
                 type='button'
-                style={screenShareEnabled ? activeButtonStyle : mutedButtonStyle}
+                data-testid='controls-screen'
+                style={pickStyle(screenDisabled, screenShareEnabled, activeButtonStyle, mutedButtonStyle)}
+                disabled={screenDisabled}
                 onClick={() => toggleScreenShare()}
-                title={screenShareEnabled ? t({de: 'Bildschirmfreigabe beenden', en: 'Stop screen share'}) : t({de: 'Bildschirm teilen', en: 'Share screen'})}
-                aria-label={screenShareEnabled ? t({de: 'Bildschirmfreigabe beenden', en: 'Stop screen share'}) : t({de: 'Bildschirm teilen', en: 'Share screen'})}
+                title={screenTitle}
+                aria-label={screenTitle}
             >
                 {screenShareEnabled ? <ScreenShareOffIcon/> : <ScreenShareIcon/>}
             </button>
 
             <button
                 type='button'
-                style={isRaised ? {...activeButtonStyle, background: '#00B59C'} : mutedButtonStyle}
+                data-testid='controls-hand'
+                style={pickStyle(handDisabled, isRaised, raisedHandButtonStyle, mutedButtonStyle)}
+                disabled={handDisabled}
                 onClick={() => (isRaised ? lowerLocalHand() : raiseLocalHand())}
-                title={isRaised ? t({de: 'Hand senken', en: 'Lower hand'}) : t({de: 'Hand heben', en: 'Raise hand'})}
-                aria-label={isRaised ? t({de: 'Hand senken', en: 'Lower hand'}) : t({de: 'Hand heben', en: 'Raise hand'})}
+                title={handTitle}
+                aria-label={handTitle}
             >
                 <HandIcon/>
             </button>
@@ -174,5 +252,3 @@ export const ControlsBar: React.FC<ControlsBarProps> = ({showExpand, onLeave, on
         </>
     );
 };
-
-export default ControlsBar;

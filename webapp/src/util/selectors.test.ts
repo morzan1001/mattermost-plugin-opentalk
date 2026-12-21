@@ -8,10 +8,15 @@ import {
     selectCurrentDisplayName,
     selectPinnedParticipantId,
     selectScreenSharerId,
-    selectChannelDisplayName,
+    selectCurrentChannelType,
+    selectSessionChannelDisplayName,
+    selectSessionChannelType,
     selectCurrentUserId,
     selectCurrentUserLocale,
-    selectOAuthConnected,
+    selectOAuthConnection,
+    selectMicBlockedByConsent,
+    selectVideoBlockedByConsent,
+    selectWaitingParticipants,
     PLUGIN_STATE_KEY,
 } from './selectors';
 
@@ -116,19 +121,29 @@ describe('selectScreenSharerId', () => {
     });
 });
 
-describe('selectChannelDisplayName', () => {
-    it('selectChannelDisplayName reads the Mattermost channel entity', () => {
-        const state = {entities: {channels: {channels: {c1: {display_name: 'Team'}}}}};
-        expect(selectChannelDisplayName(state, 'c1')).toBe('Team');
-        expect(selectChannelDisplayName(state, undefined)).toBeUndefined();
+describe('channel selectors', () => {
+    const state = {
+        entities: {channels: {currentChannelId: 'c2', channels: {c1: {type: 'O', display_name: 'Team'}, c2: {type: 'D', display_name: 'alice'}}}},
+        [PLUGIN_STATE_KEY]: {session: {channelID: 'c1'}},
+    };
+
+    it('read the channel of the session', () => {
+        expect(selectSessionChannelType(state)).toBe('O');
+        expect(selectSessionChannelDisplayName(state)).toBe('Team');
+        expect(selectSessionChannelType({})).toBeUndefined();
+    });
+
+    it('read the channel Mattermost shows', () => {
+        expect(selectCurrentChannelType(state)).toBe('D');
+        expect(selectCurrentChannelType({})).toBeUndefined();
     });
 });
 
-describe('selectOAuthConnected', () => {
-    it('reads the OpenTalk connection flag', () => {
-        expect(selectOAuthConnected({[PLUGIN_STATE_KEY]: {oauth: {connected: true}}})).toBe(true);
-        expect(selectOAuthConnected({[PLUGIN_STATE_KEY]: {oauth: {connected: false}}})).toBe(false);
-        expect(selectOAuthConnected({})).toBe(false);
+describe('selectOAuthConnection', () => {
+    it('reads the connection and treats a missing slice as unknown', () => {
+        expect(selectOAuthConnection({[PLUGIN_STATE_KEY]: {oauth: {connection: 'connected'}}})).toBe('connected');
+        expect(selectOAuthConnection({[PLUGIN_STATE_KEY]: {oauth: {connection: 'disconnected'}}})).toBe('disconnected');
+        expect(selectOAuthConnection({})).toBe('unknown');
     });
 });
 
@@ -217,5 +232,40 @@ describe('selectCurrentDisplayName (re-export from display_name)', () => {
 
     it('returns empty string for null state', () => {
         expect(selectCurrentDisplayName(null)).toBe('');
+    });
+});
+
+describe('consent media blocks', () => {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const withConsent = (consent: Record<string, any>) => ({[KEY]: {consent}});
+
+    it('blocks nothing without a consent slice (controller 0.35)', () => {
+        expect(selectMicBlockedByConsent({})).toBe(false);
+        expect(selectVideoBlockedByConsent({})).toBe(false);
+    });
+
+    it('blocks only the mic for audio-only features', () => {
+        const state = withConsent({features: [{feature: 'live_subtitles'}], given: false});
+        expect(selectMicBlockedByConsent(state)).toBe(true);
+        expect(selectVideoBlockedByConsent(state)).toBe(false);
+    });
+
+    it('blocks mic and video while a recording waits for consent', () => {
+        const state = withConsent({features: [{feature: 'recording'}], given: false});
+        expect(selectMicBlockedByConsent(state)).toBe(true);
+        expect(selectVideoBlockedByConsent(state)).toBe(true);
+    });
+
+    it('lifts every block once consent is given', () => {
+        const state = withConsent({features: [{feature: 'recording'}], given: true});
+        expect(selectMicBlockedByConsent(state)).toBe(false);
+        expect(selectVideoBlockedByConsent(state)).toBe(false);
+    });
+});
+
+describe('selectWaitingParticipants', () => {
+    it('returns the waiting list or an empty list', () => {
+        expect(selectWaitingParticipants({})).toEqual([]);
+        expect(selectWaitingParticipants({[KEY]: {waitingRoom: {participants: [{id: 'g1', displayName: 'G', joinedAt: 't'}]}}})).toHaveLength(1);
     });
 });

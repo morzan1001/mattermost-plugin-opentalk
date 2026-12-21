@@ -1,10 +1,10 @@
-import {render, screen, fireEvent} from '@testing-library/react';
+import {act, render, screen, fireEvent} from '@testing-library/react';
 import {Provider} from 'react-redux';
 import {createStore} from 'redux';
 
 import ExpandedView from './component';
 
-import {resetHand, leaveActiveConference, endActiveMeeting, toggleMic} from '../../conference/controller';
+import {lowerAllHands, resetHand, leaveActiveConference, endActiveMeeting, toggleMic} from '../../conference/controller';
 import * as trackRegistry from '../../conference/livekit/track_registry';
 import {setExpanded} from '../../store/slice_session';
 import {PLUGIN_STATE_KEY} from '../../util/selectors';
@@ -18,6 +18,7 @@ jest.mock('../../conference/controller', () => ({
     raiseLocalHand: jest.fn(),
     lowerLocalHand: jest.fn(),
     resetHand: jest.fn(),
+    lowerAllHands: jest.fn(),
 }));
 
 jest.mock('../../conference/livekit/track_registry', () => {
@@ -244,6 +245,27 @@ describe('ExpandedView', () => {
             fireEvent.click(chip);
             expect(resetHand).not.toHaveBeenCalled();
         });
+
+        it('offers hosts one action to lower every hand', () => {
+            const store = makeStore({expanded: true, status: 'connected', isHost: true}, {participants: raisedParticipants});
+            render(
+                <Provider store={store}>
+                    <ExpandedView/>
+                </Provider>,
+            );
+            fireEvent.click(screen.getByTestId('raised-hands-lower-all'));
+            expect(lowerAllHands).toHaveBeenCalledTimes(1);
+        });
+
+        it('shows no lower-all action to participants', () => {
+            const store = makeStore({expanded: true, status: 'connected', isHost: false}, {participants: raisedParticipants});
+            render(
+                <Provider store={store}>
+                    <ExpandedView/>
+                </Provider>,
+            );
+            expect(screen.queryByTestId('raised-hands-lower-all')).not.toBeInTheDocument();
+        });
     });
 
     describe('keyboard shortcuts and participant panel', () => {
@@ -276,6 +298,27 @@ describe('ExpandedView', () => {
 
             fireEvent.keyDown(window, {key: 'Escape'});
             expect(screen.queryByRole('button', {name: 'End meeting for everyone'})).toBeNull();
+            expect(store.dispatch).not.toHaveBeenCalledWith(setExpanded(false));
+        });
+
+        it('closes an open participant menu on Escape without collapsing', () => {
+            localStorage.setItem('opentalk:panel-open:v1', 'false');
+            const store = makeStore(
+                {expanded: true, status: 'connected', isHost: true, localParticipantId: 'me'},
+                {participants: {byId: {me: {id: 'me', displayName: 'Me'}, p1: {id: 'p1', displayName: 'Anna'}}, order: ['me', 'p1']}},
+            );
+            store.dispatch = jest.fn();
+            render(
+                <Provider store={store}>
+                    <ExpandedView/>
+                </Provider>,
+            );
+            fireEvent.click(screen.getByTestId('participant-menu-trigger-p1'));
+            expect(screen.getByTestId('participant-menu-mute-p1')).toBeInTheDocument();
+
+            fireEvent.keyDown(window, {key: 'Escape'});
+
+            expect(screen.queryByTestId('participant-menu-mute-p1')).toBeNull();
             expect(store.dispatch).not.toHaveBeenCalledWith(setExpanded(false));
         });
 
@@ -337,6 +380,9 @@ describe('ExpandedView', () => {
     describe('fullscreen portal targets', () => {
         function setFullscreenElement(el: Element | null) {
             Object.defineProperty(document, 'fullscreenElement', {configurable: true, writable: true, value: el});
+            act(() => {
+                document.dispatchEvent(new Event('fullscreenchange'));
+            });
         }
 
         afterEach(() => setFullscreenElement(null));

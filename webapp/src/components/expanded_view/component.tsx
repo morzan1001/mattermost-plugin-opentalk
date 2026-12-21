@@ -9,9 +9,10 @@ import {ParticipantPanel} from './participant_panel';
 import {ScreenFocusLayout} from './screen_focus_layout';
 import {SpeakerLayout} from './speaker_layout';
 
-import {leaveActiveConference, endActiveMeeting, resetHand, toggleMic, toggleCam, toggleScreenShare, raiseLocalHand, lowerLocalHand} from '../../conference/controller';
+import {leaveActiveConference, endActiveMeeting, lowerAllHands, resetHand, toggleMic, toggleCam, toggleScreenShare, raiseLocalHand, lowerLocalHand} from '../../conference/controller';
 import {useAutoHide} from '../../hooks/use_auto_hide';
 import {useCallShortcuts} from '../../hooks/use_call_shortcuts';
+import {useEscapeLayer} from '../../hooks/use_escape_layer';
 import {useFullscreen} from '../../hooks/use_fullscreen';
 import {useLayoutMode} from '../../hooks/use_layout_mode';
 import {usePanelOpen} from '../../hooks/use_panel_open';
@@ -19,7 +20,7 @@ import type {ParticipantInfo} from '../../store/slice_participants';
 import type {SessionStatus} from '../../store/slice_session';
 import {setExpanded} from '../../store/slice_session';
 import {useT} from '../../util/i18n';
-import {selectIsExpanded, selectIsHost, selectIsRoomOwner, selectLocalParticipantId, selectSessionStatus, selectParticipantOrder, selectParticipantsById, selectChannelID, selectChannelType} from '../../util/selectors';
+import {selectIsExpanded, selectIsHost, selectIsRoomOwner, selectLocalParticipantId, selectSessionStatus, selectParticipantOrder, selectParticipantsById, selectSessionChannelType} from '../../util/selectors';
 import {ControlsBar} from '../controls_bar/component';
 import {HandIcon} from '../icons';
 import {LeaveCallModal} from '../leave_call_modal';
@@ -30,9 +31,7 @@ const ExpandedView: React.FC = () => {
     const status = useSelector(selectSessionStatus) as SessionStatus;
     const isHost = useSelector(selectIsHost);
     const isRoomOwner = useSelector(selectIsRoomOwner);
-    const channelID = useSelector(selectChannelID);
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const channelType = useSelector((s: any) => selectChannelType(s, channelID));
+    const channelType = useSelector(selectSessionChannelType);
     const isDM = channelType === 'D' || channelType === 'G';
 
     const order = useSelector(selectParticipantOrder);
@@ -64,9 +63,9 @@ const ExpandedView: React.FC = () => {
         onToggleScreen: () => toggleScreenShare(),
         onToggleHand: () => (isRaised ? lowerLocalHand() : raiseLocalHand()),
         onToggleFullscreen: toggleFullscreen,
-        onCollapse: () => (showLeavePrompt ? setShowLeavePrompt(false) : collapse()),
         onSetLayout: setMode,
     });
+    useEscapeLayer(active, collapse);
 
     // This root component never unmounts, so a meeting ended from outside would
     // otherwise carry an open prompt into the next call.
@@ -185,6 +184,25 @@ const ExpandedView: React.FC = () => {
                                 );
                             })}
                         </div>
+                        {isHost && (
+                            <button
+                                type='button'
+                                data-testid='raised-hands-lower-all'
+                                style={{
+                                    marginLeft: 'auto',
+                                    padding: '2px 10px',
+                                    borderRadius: 12,
+                                    border: '1px solid rgba(0, 181, 156, 0.5)',
+                                    background: 'transparent',
+                                    color: 'white',
+                                    fontSize: 13,
+                                    cursor: 'pointer',
+                                }}
+                                onClick={() => lowerAllHands()}
+                            >
+                                {t({de: 'Alle senken', en: 'Lower all'})}
+                            </button>
+                        )}
                     </div>
                 )}
 

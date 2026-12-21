@@ -1,10 +1,15 @@
-import {render, screen} from '@testing-library/react';
+import {fireEvent, render, screen} from '@testing-library/react';
 import {Provider} from 'react-redux';
 import {createStore} from 'redux';
 
 import ReconnectingBanner from './component';
 
+import {leaveActiveConference} from '../../conference/controller';
 import {PLUGIN_STATE_KEY} from '../../util/selectors';
+
+jest.mock('../../conference/controller', () => ({
+    leaveActiveConference: jest.fn().mockResolvedValue(undefined),
+}));
 
 const stateKey = PLUGIN_STATE_KEY;
 
@@ -38,5 +43,24 @@ describe('ReconnectingBanner', () => {
         );
         expect(screen.getByTestId('reconnecting-banner')).toBeInTheDocument();
         expect(screen.getByText('Restoring connection…')).toBeInTheDocument();
+    });
+
+    it('lets the user stop reconnecting', () => {
+        render(
+            <Provider store={makeStore(3)}>
+                <ReconnectingBanner/>
+            </Provider>,
+        );
+        fireEvent.click(screen.getByTestId('reconnecting-banner-cancel'));
+        expect(leaveActiveConference).toHaveBeenCalledTimes(1);
+    });
+
+    it('announces the reconnect as a status', () => {
+        render(
+            <Provider store={makeStore(1)}>
+                <ReconnectingBanner/>
+            </Provider>,
+        );
+        expect(screen.getByRole('status')).toHaveTextContent('Restoring connection');
     });
 });

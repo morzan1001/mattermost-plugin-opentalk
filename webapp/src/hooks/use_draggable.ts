@@ -58,13 +58,13 @@ function readStoredOffsets(storageKey: string): Offsets | null {
     }
 }
 
-const MARGIN = 16;
+export const MARGIN = 16;
 
 // Keeps the widget's top edge clear of Mattermost's global header.
 const HEADER_INSET = 60;
 
 // Keeps the widget clear of Mattermost's App Bar column on the right edge.
-const APP_BAR_INSET = 60;
+export const APP_BAR_INSET = 60;
 
 const DEFAULT_OFFSETS: Offsets = {left: MARGIN, bottom: MARGIN};
 

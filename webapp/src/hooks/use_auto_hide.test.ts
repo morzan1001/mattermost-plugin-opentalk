@@ -20,6 +20,25 @@ it('hides after the idle timeout and returns on activity', () => {
     expect(result.current.visible).toBe(true);
 });
 
+it('returns on a key that a call shortcut consumes', () => {
+    const consumeShortcut = (e: Event) => e.stopPropagation();
+    window.addEventListener('keydown', consumeShortcut, true);
+    try {
+        const {result} = renderHook(() => useAutoHide(true, 4000));
+        act(() => {
+            jest.advanceTimersByTime(4000);
+        });
+        expect(result.current.visible).toBe(false);
+
+        act(() => {
+            document.body.dispatchEvent(new KeyboardEvent('keydown', {key: 'm', bubbles: true}));
+        });
+        expect(result.current.visible).toBe(true);
+    } finally {
+        window.removeEventListener('keydown', consumeShortcut, true);
+    }
+});
+
 it('stays visible while held', () => {
     const {result} = renderHook(() => useAutoHide(true, 4000));
     act(() => result.current.holdProps.onPointerEnter());

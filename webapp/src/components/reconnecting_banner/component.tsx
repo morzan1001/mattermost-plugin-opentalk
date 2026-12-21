@@ -1,6 +1,7 @@
 import type React from 'react';
 import {useSelector} from 'react-redux';
 
+import {leaveActiveConference} from '../../conference/controller';
 import {useT} from '../../util/i18n';
 import {selectReconnectAttempt} from '../../util/selectors';
 
@@ -18,6 +19,19 @@ const bannerStyle: React.CSSProperties = {
     fontSize: 13,
     zIndex: 9997,
     maxWidth: '90vw',
+    display: 'flex',
+    alignItems: 'center',
+    gap: 12,
+};
+
+const cancelStyle: React.CSSProperties = {
+    background: 'transparent',
+    color: 'white',
+    border: '1px solid rgba(255,255,255,0.3)',
+    borderRadius: 999,
+    padding: '4px 12px',
+    fontSize: 13,
+    cursor: 'pointer',
 };
 
 const ReconnectingBanner: React.FC = () => {
@@ -31,9 +45,19 @@ const ReconnectingBanner: React.FC = () => {
     return (
         <div
             data-testid='reconnecting-banner'
+            role='status'
             style={bannerStyle}
         >
             <span>{t({de: 'Verbindung wird wiederhergestellt …', en: 'Restoring connection…'})}</span>
+            <button
+                type='button'
+                data-testid='reconnecting-banner-cancel'
+                onClick={() => leaveActiveConference()}
+                title={t({de: 'Nicht mehr verbinden und das Meeting verlassen', en: 'Stop reconnecting and leave the meeting'})}
+                style={cancelStyle}
+            >
+                {t({de: 'Abbrechen', en: 'Cancel'})}
+            </button>
         </div>
     );
 };

@@ -27,47 +27,59 @@ export const OpenTalkSettingsSection: React.FC = () => {
     const [micId, setMicIdState] = useState<string>(() => getPreferredMicId() ?? '');
     const [camId, setCamIdState] = useState<string>(() => getPreferredCamId() ?? '');
 
+    const [namesHidden, setNamesHidden] = useState(false);
+    const [devicesRevision, setDevicesRevision] = useState(0);
+
+    // Listing devices needs no capture; browsers only blank their names until the site may use them.
     useEffect(() => {
+        // Undefined outside a secure context.
+        const media = navigator.mediaDevices;
+        if (!media) {
+            return undefined;
+        }
         let cancelled = false;
         const refresh = async () => {
             try {
-                // Request permission so browsers populate device labels (empty
-                // until getUserMedia succeeds once). Ask audio and video
-                // separately: a combined request throws on a camera-less
-                // machine, which would leave even the mic picker unlabelled.
-                for (const constraints of [{audio: true}, {video: true}]) {
-                    try {
-                        // eslint-disable-next-line no-await-in-loop
-                        const stream = await navigator.mediaDevices.getUserMedia(constraints);
-                        stream.getTracks().forEach((track) => track.stop());
-                    } catch {
-                        /* device absent or denied; try the other kind */
-                    }
-                }
-                const all = await navigator.mediaDevices.enumerateDevices();
+                const all = await media.enumerateDevices();
                 if (cancelled) {
                     return;
                 }
-                setAudioDevices(
-                    all.
-                        filter((d) => d.kind === 'audioinput').
-                        map((d) => ({id: d.deviceId, label: d.label || d.deviceId})),
-                );
-                setVideoDevices(
-                    all.
-                        filter((d) => d.kind === 'videoinput').
-                        map((d) => ({id: d.deviceId, label: d.label || d.deviceId})),
-                );
+                const inputs = all.filter((d) => d.kind === 'audioinput' || d.kind === 'videoinput');
+
+                // Without access a browser may list one anonymous entry per kind, which 'Default' already covers.
+                const options = (kind: MediaDeviceKind) => inputs.
+                    filter((d) => d.kind === kind && d.deviceId).
+                    map((d) => ({id: d.deviceId, label: d.label || d.deviceId}));
+                setAudioDevices(options('audioinput'));
+                setVideoDevices(options('videoinput'));
+                setNamesHidden(inputs.some((d) => !d.label));
             } catch (e) {
                 // eslint-disable-next-line no-console
                 console.warn('[opentalk] enumerateDevices failed:', e);
             }
         };
         refresh();
+        media.addEventListener('devicechange', refresh);
         return () => {
             cancelled = true;
+            media.removeEventListener('devicechange', refresh);
         };
-    }, []);
+    }, [devicesRevision]);
+
+    // Opening the tab must not light the camera; capture briefly only when the user asks for the names.
+    const showDeviceNames = async () => {
+        // Separately: a combined request fails on a machine without a camera, leaving the mic unnamed too.
+        for (const constraints of [{audio: true}, {video: true}]) {
+            try {
+                // eslint-disable-next-line no-await-in-loop
+                const stream = await navigator.mediaDevices.getUserMedia(constraints);
+                stream.getTracks().forEach((track) => track.stop());
+            } catch {
+                /* device absent or denied; try the other kind */
+            }
+        }
+        setDevicesRevision((r) => r + 1);
+    };
 
     // Converge on external writes: the browser 'storage' event reaches other
     // tabs, the custom event same-tab writers (WS echoes, seeding, devtools).
@@ -169,6 +181,18 @@ export const OpenTalkSettingsSection: React.FC = () => {
                     ))}
                 </select>
             </label>
+
+            {namesHidden && (
+                <button
+                    type='button'
+                    data-testid='opentalk-show-device-names'
+                    className='btn btn-tertiary'
+                    onClick={showDeviceNames}
+                    style={{alignSelf: 'flex-start'}}
+                >
+                    {t({de: 'Gerätenamen anzeigen (fragt nach Zugriff auf Mikrofon und Kamera)', en: 'Show device names (asks for microphone and camera access)'})}
+                </button>
+            )}
         </div>
     );
 };

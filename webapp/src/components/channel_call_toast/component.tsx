@@ -1,17 +1,14 @@
 import type React from 'react';
 import {useDispatch, useSelector, useStore} from 'react-redux';
 
-import {leaveActiveConference, startConferenceConnection} from '../../conference/controller';
+import {startConferenceConnection, switchConference} from '../../conference/controller';
 import {activeMeetingDismissed, type ActiveMeeting} from '../../store/slice_active_meetings';
 import {useT} from '../../util/i18n';
-import {selectCurrentDisplayName, selectSessionStatus, selectCurrentChannelId, selectChannelType, selectActiveMeetingsByChannelID, selectChannelID} from '../../util/selectors';
+import {selectCurrentDisplayName, selectSessionStatus, selectCurrentChannelId, selectCurrentChannelType, selectActiveMeetingsByChannelID, selectChannelID, selectIsExpanded, selectReconnectAttempt, selectRingPromptShown} from '../../util/selectors';
 import {PhoneIcon} from '../icons';
 
 const toastStyle: React.CSSProperties = {
-    position: 'fixed',
-    top: 60,
-    left: '50%',
-    transform: 'translateX(-50%)',
+    pointerEvents: 'auto',
     background: '#1c2230',
     color: 'white',
     padding: '8px 14px',
@@ -22,8 +19,6 @@ const toastStyle: React.CSSProperties = {
     display: 'flex',
     alignItems: 'center',
     gap: 12,
-    zIndex: 9997,
-    maxWidth: '90vw',
 };
 
 const joinButtonStyle: React.CSSProperties = {
@@ -55,15 +50,20 @@ const ChannelCallToast: React.FC = () => {
     const t = useT();
 
     const currentChannelID = useSelector(selectCurrentChannelId);
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const channelType = useSelector((s: any) => selectChannelType(s, currentChannelID));
+    const channelType = useSelector(selectCurrentChannelType);
     const activeMeetings = useSelector(selectActiveMeetingsByChannelID);
     const meeting: ActiveMeeting | null = currentChannelID ? (activeMeetings[currentChannelID] ?? null) : null;
 
     const sessionStatus = useSelector(selectSessionStatus);
     const sessionChannelID = useSelector(selectChannelID);
+    const expanded = useSelector(selectIsExpanded);
+    const reconnecting = useSelector(selectReconnectAttempt) > 0;
+    const ringPromptShown = useSelector(selectRingPromptShown);
 
-    if (!meeting || meeting.dismissed) {
+    // The expanded call view and the ring prompts cover the page; an offer for another
+    // meeting does not go on top of them. Between rejoin attempts the session is idle,
+    // but the call being restored must not show up as one to join.
+    if (!meeting || meeting.dismissed || (expanded && sessionStatus === 'connected') || reconnecting || ringPromptShown) {
         return null;
     }
 
@@ -77,19 +77,15 @@ const ChannelCallToast: React.FC = () => {
         return null;
     }
 
-    const onJoin = async () => {
+    // In a call in another channel, joining here means leaving that one; the button says so.
+    const switching = sessionStatus !== 'idle';
+
+    const onJoin = () => {
         const displayName = selectCurrentDisplayName(store.getState());
-        try {
-            // Already in a call in another channel: startConferenceConnection
-            // would no-op on the live client. Leave first, then join here.
-            if (sessionStatus !== 'idle') {
-                await leaveActiveConference();
-                await new Promise((r) => setTimeout(r, 50));
-            }
-            await startConferenceConnection(meeting.roomID, meeting.channelID, displayName, store);
-        } catch (e) {
-            // eslint-disable-next-line no-console
-            console.warn('[opentalk] toast-join failed:', (e as Error).message);
+        if (switching) {
+            switchConference(meeting.roomID, meeting.channelID, displayName, store);
+        } else {
+            startConferenceConnection(meeting.roomID, meeting.channelID, displayName, store);
         }
     };
 
@@ -108,8 +104,9 @@ const ChannelCallToast: React.FC = () => {
                 type='button'
                 onClick={onJoin}
                 style={joinButtonStyle}
+                title={switching ? t({de: 'Aktuelles Meeting verlassen und diesem beitreten', en: 'Leave the current meeting and join this one'}) : undefined}
             >
-                {t({de: 'Beitreten', en: 'Join'})}
+                {switching ? t({de: 'Wechseln', en: 'Switch'}) : t({de: 'Beitreten', en: 'Join'})}
             </button>
             <button
                 type='button'

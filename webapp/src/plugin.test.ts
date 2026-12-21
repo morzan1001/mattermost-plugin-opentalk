@@ -8,6 +8,7 @@ jest.mock('./conference/controller', () => ({
     ...jest.requireActual('./conference/controller'),
     leaveActiveConference: jest.fn(() => Promise.resolve()),
     activeConferenceChannelID: jest.fn(),
+    activeConferenceRoomID: jest.fn(),
 }));
 
 import type {Action, Store} from 'redux';
@@ -15,7 +16,7 @@ import type {Action, Store} from 'redux';
 import type {GlobalState} from '@mattermost/types/store';
 
 import {getConnectionStatus, setRingtonePref} from './client/rest';
-import {activeConferenceChannelID, leaveActiveConference} from './conference/controller';
+import {activeConferenceChannelID, activeConferenceRoomID, leaveActiveConference} from './conference/controller';
 import manifest from './manifest';
 import Plugin from './plugin';
 import type {PluginRegistry} from './types/mattermost-webapp';
@@ -37,6 +38,7 @@ describe('Plugin', () => {
     });
 
     function setup() {
+        let headerButtons = 0;
         const plugin = new Plugin();
         plugins.push(plugin);
         const registerReducer = jest.fn();
@@ -46,8 +48,9 @@ describe('Plugin', () => {
             registerWebSocketEventHandler,
             registerPostTypeComponent: jest.fn(),
             registerRootComponent: jest.fn(),
-            registerChannelHeaderButtonAction: jest.fn(),
+            registerChannelHeaderButtonAction: jest.fn(() => `header-button-${headerButtons++}`),
             registerReconnectHandler: jest.fn(),
+            unregisterComponent: jest.fn(),
             registerUserSettings: jest.fn(),
         };
         const dispatch = jest.fn();
@@ -111,6 +114,38 @@ describe('Plugin', () => {
         }
     });
 
+    it('follows a language change in imperative text, the settings title and the header tooltip', () => {
+        const s = setup();
+        let state = stateWith({entities: {users: {currentUserId: 'me', profiles: {me: {locale: 'en'}}}}});
+        (s.store.getState as jest.Mock).mockImplementation(() => state);
+        const unsubscribe = jest.fn();
+        (s.store.subscribe as jest.Mock).mockReturnValue(unsubscribe);
+        try {
+            s.plugin.initialize(s.registry, s.store);
+            const onStoreChange = (s.store.subscribe as jest.Mock).mock.calls[0][0];
+            expect(t({de: 'Hallo', en: 'Hello'})).toBe('Hello');
+            const headerButton = jest.mocked(s.registry.registerChannelHeaderButtonAction);
+            expect(headerButton).toHaveBeenCalledTimes(1);
+            expect(headerButton.mock.calls[0][3]).toBe('Start OpenTalk meeting');
+
+            state = stateWith({entities: {users: {currentUserId: 'me', profiles: {me: {locale: 'de'}}}}});
+            onStoreChange();
+
+            expect(t({de: 'Hallo', en: 'Hello'})).toBe('Hallo');
+            expect(s.registry.registerUserSettings).toHaveBeenCalledTimes(2);
+            expect(jest.mocked(s.registry.registerUserSettings).mock.calls[1][0].sections[0].title).toBe('Anrufe');
+            expect(s.registry.unregisterComponent).toHaveBeenCalledWith('header-button-0');
+            expect(headerButton).toHaveBeenCalledTimes(2);
+            expect(headerButton.mock.calls[1][3]).toBe('OpenTalk-Meeting starten');
+            expect(headerButton.mock.calls[1][1]).toBe(headerButton.mock.calls[0][1]);
+
+            s.plugin.uninitialize();
+            expect(unsubscribe).toHaveBeenCalled();
+        } finally {
+            setModuleLocale(undefined);
+        }
+    });
+
     it('initialize subscribes to the user_connected_state ws event', () => {
         const {plugin, registry, store, registerWebSocketEventHandler} = setup();
         plugin.initialize(registry, store);
@@ -124,11 +159,10 @@ describe('Plugin', () => {
         const {plugin, registry, store, registerWebSocketEventHandler, dispatch} = setup();
         plugin.initialize(registry, store);
         const handler = registerWebSocketEventHandler.mock.calls[0][1];
-        handler({data: {mm_user_id: 'u1', connected: true, email: 'a@b'}});
+        handler({data: {mm_user_id: 'u1', connected: true}});
         expect(dispatch).toHaveBeenCalledWith({
             type: 'opentalk/oauth/set_connected',
             connected: true,
-            email: 'a@b',
         });
     });
 
@@ -136,10 +170,6 @@ describe('Plugin', () => {
         beforeEach(() => {
             (getConnectionStatus as jest.Mock).mockResolvedValue({connected: false});
             (leaveActiveConference as jest.Mock).mockClear();
-        });
-
-        afterEach(() => {
-            Reflect.deleteProperty(navigator, 'mediaDevices');
         });
 
         it('leaves the active conference and drops the devtools handle', () => {
@@ -151,22 +181,6 @@ describe('Plugin', () => {
 
             expect(leaveActiveConference).toHaveBeenCalledTimes(1);
             expect(window).not.toHaveProperty('opentalk');
-        });
-
-        it('removes the devicechange listener initialize installed', () => {
-            const addEventListener = jest.fn();
-            const removeEventListener = jest.fn();
-            Object.defineProperty(navigator, 'mediaDevices', {
-                configurable: true,
-                value: {enumerateDevices: jest.fn().mockResolvedValue([]), addEventListener, removeEventListener},
-            });
-            const s = setup();
-            s.plugin.initialize(s.registry, s.store);
-
-            s.plugin.uninitialize();
-
-            expect(addEventListener).toHaveBeenCalledWith('devicechange', expect.any(Function));
-            expect(removeEventListener).toHaveBeenCalledWith('devicechange', addEventListener.mock.calls[0][1]);
         });
     });
 
@@ -210,42 +224,80 @@ describe('Plugin', () => {
         (s.store.getState as jest.Mock).mockReturnValue(
             stateWith({[PLUGIN_STATE_KEY]: {session: {status: 'connected', channelID: 'ch-1'}}}),
         );
-        const handler = incomingHandler(s);
+        jest.mocked(activeConferenceChannelID).mockReturnValue('ch-1');
+        try {
+            const handler = incomingHandler(s);
 
-        handler(foreignCallMsg({channel_id: 'ch-1'}));
-        expect(dispatchedReceived(s.dispatch)).toHaveLength(0);
+            handler(foreignCallMsg({channel_id: 'ch-1'}));
+            expect(dispatchedReceived(s.dispatch)).toHaveLength(0);
 
-        // A ring for another channel still comes through.
-        handler(foreignCallMsg({channel_id: 'ch-2', room_id: 'room-2'}));
-        expect(dispatchedReceived(s.dispatch)).toHaveLength(1);
+            // A ring for another channel still comes through.
+            handler(foreignCallMsg({channel_id: 'ch-2', room_id: 'room-2'}));
+            expect(dispatchedReceived(s.dispatch)).toHaveLength(1);
+        } finally {
+            jest.mocked(activeConferenceChannelID).mockReturnValue(undefined);
+        }
     });
 
-    // Between rejoin attempts the session slice is idle and has dropped the channel.
+    // Between rejoin attempts the session slice is idle and has dropped the call.
     function reconnecting(s: ReturnType<typeof setup>) {
         (s.store.getState as jest.Mock).mockReturnValue(
             stateWith({[PLUGIN_STATE_KEY]: {session: {status: 'idle', reconnectAttempt: 1}}}),
         );
         jest.mocked(activeConferenceChannelID).mockReturnValue('ch-1');
+        jest.mocked(activeConferenceRoomID).mockReturnValue('room-1');
     }
+
+    it('incoming_call handler drops re-rings for the call a pending rejoin is restoring', () => {
+        const s = setup();
+        reconnecting(s);
+        try {
+            const handler = incomingHandler(s);
+
+            handler(foreignCallMsg({channel_id: 'ch-1'}));
+
+            expect(dispatchedReceived(s.dispatch)).toHaveLength(0);
+        } finally {
+            jest.mocked(activeConferenceChannelID).mockReturnValue(undefined);
+            jest.mocked(activeConferenceRoomID).mockReturnValue(undefined);
+        }
+    });
 
     describe('meeting_ended ws handler', () => {
         beforeEach(() => {
             (getConnectionStatus as jest.Mock).mockResolvedValue({connected: false});
             (leaveActiveConference as jest.Mock).mockClear();
             jest.mocked(activeConferenceChannelID).mockReturnValue(undefined);
+            jest.mocked(activeConferenceRoomID).mockReturnValue(undefined);
         });
 
         it('leaves the meeting that ended', () => {
             const s = setup();
             (s.store.getState as jest.Mock).mockReturnValue(
-                stateWith({[PLUGIN_STATE_KEY]: {session: {status: 'connected', channelID: 'ch-1'}}}),
+                stateWith({[PLUGIN_STATE_KEY]: {session: {status: 'connected', channelID: 'ch-1', roomID: 'room-1'}}}),
             );
-            jest.mocked(activeConferenceChannelID).mockReturnValue('ch-1');
+            jest.mocked(activeConferenceRoomID).mockReturnValue('room-1');
             const handler = wsHandler(s, 'meeting_ended');
 
             handler({data: {channel_id: 'ch-1', room_id: 'room-1'}});
 
             expect(leaveActiveConference).toHaveBeenCalledTimes(1);
+        });
+
+        it('stays in a newer meeting of the channel when an older one ends late', () => {
+            const s = setup();
+            (s.store.getState as jest.Mock).mockReturnValue(
+                stateWith({[PLUGIN_STATE_KEY]: {session: {status: 'connected', channelID: 'ch-1', roomID: 'room-2'}}}),
+            );
+            jest.mocked(activeConferenceChannelID).mockReturnValue('ch-1');
+            jest.mocked(activeConferenceRoomID).mockReturnValue('room-2');
+            const handler = wsHandler(s, 'meeting_ended');
+
+            handler({data: {channel_id: 'ch-1', room_id: 'room-1'}});
+
+            expect(leaveActiveConference).not.toHaveBeenCalled();
+            expect(s.dispatch).toHaveBeenCalledWith({type: 'opentalk/incoming_calls/cleared', payload: {channelID: 'ch-1', roomID: 'room-1'}});
+            expect(s.dispatch).toHaveBeenCalledWith({type: 'opentalk/active_meetings/ended', payload: {channelID: 'ch-1', roomID: 'room-1'}});
         });
 
         it('leaves a pending reconnect to the meeting that ended', () => {
@@ -381,7 +433,7 @@ describe('Plugin', () => {
         describe('connection seeding', () => {
             it('initialize returns without waiting for the snapshot, which is applied once it arrives', async () => {
                 const s = setup();
-                let resolveMe: (me: {connected: boolean; email: string}) => void = () => {};
+                let resolveMe: (me: {connected: boolean}) => void = () => {};
                 (getConnectionStatus as jest.Mock).mockReturnValue(new Promise((resolve) => {
                     resolveMe = resolve;
                 }));
@@ -390,12 +442,48 @@ describe('Plugin', () => {
 
                 expect(s.registerReducer).toHaveBeenCalledTimes(1);
                 expect(s.registry.registerChannelHeaderButtonAction).toHaveBeenCalledTimes(1);
-                expect(s.dispatch).not.toHaveBeenCalledWith(expect.objectContaining({type: 'opentalk/oauth/set_connected'}));
+                expect(s.dispatch).not.toHaveBeenCalledWith(expect.objectContaining({type: 'opentalk/oauth/connection_seeded'}));
 
-                resolveMe({connected: true, email: 'a@b'});
+                resolveMe({connected: true});
                 await flushPromises();
 
-                expect(s.dispatch).toHaveBeenCalledWith({type: 'opentalk/oauth/set_connected', connected: true, email: 'a@b'});
+                expect(s.dispatch).toHaveBeenCalledWith({type: 'opentalk/oauth/connection_seeded', connected: true, since: 0});
+            });
+
+            it('tags the snapshot with the change count at request time, so a newer pushed change wins', async () => {
+                const s = setup();
+                (s.store.getState as jest.Mock).mockReturnValue(stateWith({[PLUGIN_STATE_KEY]: {session: {status: 'idle'}, oauth: {connection: 'connected', changes: 3}}}));
+                (getConnectionStatus as jest.Mock).mockResolvedValue({connected: false});
+
+                s.plugin.initialize(s.registry, s.store);
+                await flushPromises();
+
+                expect(s.dispatch).toHaveBeenCalledWith({type: 'opentalk/oauth/connection_seeded', connected: false, since: 3});
+            });
+
+            it('leaves the connection as it is when the lookup fails', async () => {
+                const s = setup();
+                const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+                (getConnectionStatus as jest.Mock).mockRejectedValue(new Error('HTTP 503'));
+                try {
+                    s.plugin.initialize(s.registry, s.store);
+                    await flushPromises();
+                } finally {
+                    warn.mockRestore();
+                }
+
+                expect(s.dispatch).not.toHaveBeenCalledWith(expect.objectContaining({type: 'opentalk/oauth/connection_seeded'}));
+                expect(s.dispatch).not.toHaveBeenCalledWith(expect.objectContaining({type: 'opentalk/oauth/set_connected'}));
+            });
+
+            it('records how the admin lets users connect their OpenTalk account', async () => {
+                const s = setup();
+                (getConnectionStatus as jest.Mock).mockResolvedValue({connected: false, connect_method: 'device'});
+
+                s.plugin.initialize(s.registry, s.store);
+                await flushPromises();
+
+                expect(s.dispatch).toHaveBeenCalledWith({type: 'opentalk/oauth/connect_method_set', connectMethod: 'device'});
             });
 
             it('applies me.ringtone_enabled locally without echoing a POST', async () => {

@@ -11,7 +11,6 @@ function makeHandlers() {
         onToggleScreen: jest.fn(),
         onToggleHand: jest.fn(),
         onToggleFullscreen: jest.fn(),
-        onCollapse: jest.fn(),
         onSetLayout: jest.fn(),
     };
 }
@@ -30,8 +29,6 @@ it('maps each key to its action', () => {
     expect(h.onToggleHand).toHaveBeenCalled();
     window.dispatchEvent(new KeyboardEvent('keydown', {key: 'f'}));
     expect(h.onToggleFullscreen).toHaveBeenCalled();
-    window.dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape'}));
-    expect(h.onCollapse).toHaveBeenCalled();
     window.dispatchEvent(new KeyboardEvent('keydown', {key: '2'}));
     expect(h.onSetLayout).toHaveBeenCalledWith('grid');
 });
@@ -43,6 +40,44 @@ it('ignores keys held with a modifier so Mattermost shortcuts keep working', () 
     window.dispatchEvent(new KeyboardEvent('keydown', {key: 'm', metaKey: true}));
     window.dispatchEvent(new KeyboardEvent('keydown', {key: 'm', altKey: true}));
     expect(h.onToggleMic).not.toHaveBeenCalled();
+});
+
+it('ignores keys typed into a text field, held down or composed', () => {
+    const h = makeHandlers();
+    renderHook(() => useCallShortcuts(true, h));
+    const quickSwitcher = document.createElement('input');
+    document.body.appendChild(quickSwitcher);
+    try {
+        quickSwitcher.dispatchEvent(new KeyboardEvent('keydown', {key: 's', bubbles: true}));
+    } finally {
+        quickSwitcher.remove();
+    }
+    window.dispatchEvent(new KeyboardEvent('keydown', {key: 'm', repeat: true}));
+    window.dispatchEvent(new KeyboardEvent('keydown', {key: 'm', isComposing: true}));
+
+    expect(h.onToggleScreen).not.toHaveBeenCalled();
+    expect(h.onToggleMic).not.toHaveBeenCalled();
+});
+
+it('keeps a handled key from Mattermost type-to-focus and the page', () => {
+    const h = makeHandlers();
+    renderHook(() => useCallShortcuts(true, h));
+    const typeToFocus = jest.fn();
+    document.addEventListener('keydown', typeToFocus);
+    try {
+        const handled = new KeyboardEvent('keydown', {key: 'm', bubbles: true, cancelable: true});
+        document.body.dispatchEvent(handled);
+        const other = new KeyboardEvent('keydown', {key: 'x', bubbles: true, cancelable: true});
+        document.body.dispatchEvent(other);
+
+        expect(h.onToggleMic).toHaveBeenCalledTimes(1);
+        expect(handled.defaultPrevented).toBe(true);
+        expect(other.defaultPrevented).toBe(false);
+        expect(typeToFocus).toHaveBeenCalledTimes(1);
+        expect(typeToFocus).toHaveBeenCalledWith(other);
+    } finally {
+        document.removeEventListener('keydown', typeToFocus);
+    }
 });
 
 it('binds nothing when disabled', () => {

@@ -5,12 +5,14 @@ const ACTION_TYPES = {
     RESET: 'opentalk/tracks/reset',
 } as const;
 
-export type TrackKind = 'audio' | 'video' | 'screen';
+// screen_audio is the sound of a shared tab, published beside the microphone.
+export type TrackKind = 'audio' | 'video' | 'screen' | 'screen_audio';
 
 export interface ParticipantTracks {
     audioTrackId?: string;
     videoTrackId?: string;
     screenTrackId?: string;
+    screenAudioTrackId?: string;
 }
 
 export interface TracksState {
@@ -23,7 +25,7 @@ const initial: TracksState = {perParticipant: {}, activeSpeakers: []};
 export function trackSubscribed(payload: {participantId: string; kind: TrackKind; trackId: string}) {
     return {type: ACTION_TYPES.SUBSCRIBED, payload};
 }
-export function trackUnsubscribed(payload: {participantId: string; kind: TrackKind}) {
+export function trackUnsubscribed(payload: {participantId: string; kind: TrackKind; trackId: string}) {
     return {type: ACTION_TYPES.UNSUBSCRIBED, payload};
 }
 export function activeSpeakersChanged(payload: {speakers: string[]}) {
@@ -40,7 +42,10 @@ function fieldFor(kind: TrackKind): keyof ParticipantTracks {
     if (kind === 'video') {
         return 'videoTrackId';
     }
-    return 'screenTrackId';
+    if (kind === 'screen') {
+        return 'screenTrackId';
+    }
+    return 'screenAudioTrackId';
 }
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -61,15 +66,17 @@ export function tracksReducer(state: TracksState = initial, action: AnyAction): 
         };
     }
     case ACTION_TYPES.UNSUBSCRIBED: {
-        const {participantId, kind} = action.payload;
+        const {participantId, kind, trackId} = action.payload;
         const existing = state.perParticipant[participantId];
-        if (!existing) {
+        const field = fieldFor(kind);
+
+        // A late unsubscribe of a replaced track must not remove its successor.
+        if (!existing || existing[field] !== trackId) {
             return state;
         }
-        const field = fieldFor(kind);
         const next: ParticipantTracks = {...existing};
         delete next[field];
-        const isEmpty = !next.audioTrackId && !next.videoTrackId && !next.screenTrackId;
+        const isEmpty = Object.keys(next).length === 0;
         const perParticipant = {...state.perParticipant};
         if (isEmpty) {
             delete perParticipant[participantId];
@@ -78,8 +85,12 @@ export function tracksReducer(state: TracksState = initial, action: AnyAction): 
         }
         return {...state, perParticipant};
     }
-    case ACTION_TYPES.SPEAKERS:
-        return {...state, activeSpeakers: action.payload.speakers};
+    case ACTION_TYPES.SPEAKERS: {
+        // LiveKit repeats the same speaker list several times a second; an unchanged list must not re-render the tiles.
+        const speakers: string[] = action.payload.speakers;
+        const same = speakers.length === state.activeSpeakers.length && speakers.every((id, i) => id === state.activeSpeakers[i]);
+        return same ? state : {...state, activeSpeakers: speakers};
+    }
     case ACTION_TYPES.RESET:
         return initial;
     default:
