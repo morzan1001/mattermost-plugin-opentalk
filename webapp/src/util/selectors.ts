@@ -177,6 +177,20 @@ export function selectConnectMethod(state: AnyState): import('../client/rest').C
     return state?.[stateKey]?.oauth?.connectMethod ?? 'browser';
 }
 
+export function selectOAuthEmail(state: AnyState): string | undefined {
+    return state?.[stateKey]?.oauth?.email;
+}
+
+// Device connect slice
+
+export function selectDeviceConnectOpen(state: AnyState): boolean {
+    return state?.[stateKey]?.deviceConnect?.open === true;
+}
+
+export function selectDeviceConnectEnded(state: AnyState): import('../store/slice_device_connect').DeviceConnectState['ended'] {
+    return state?.[stateKey]?.deviceConnect?.ended ?? null;
+}
+
 // Notice slice
 
 export function selectNotice(state: AnyState): import('../store/slice_notice').NoticeState {

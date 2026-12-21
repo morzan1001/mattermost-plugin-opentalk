@@ -79,9 +79,14 @@ const REST_ERRORS: Record<string, Translatable> = {
     not_found: {de: 'Dieses Meeting läuft nicht mehr', en: 'This meeting is no longer running'},
     guests_not_allowed: {de: 'Der OpenTalk-Tarif des Gastgebers lässt keine Gäste zu', en: 'The host\'s OpenTalk plan does not allow guests'},
     banned: BANNED,
+    too_many_requests: {de: 'Du hast gerade erst einen Code angefordert. Versuche es in ein paar Sekunden erneut.', en: 'You requested a code moments ago. Try again in a few seconds.'},
+    device_connect_unavailable: {
+        de: 'Die Anmeldung mit einem Code ist nicht eingerichtet. Bitte wende dich an deine Systemadministration.',
+        en: 'Signing in with a code is not set up. Please contact your system administrator.',
+    },
 };
 
-function failureReason(err: unknown): string {
+export function failureReason(err: unknown): string {
     if (err instanceof SignalingError) {
         return t({de: 'Die Verbindung zu OpenTalk ist fehlgeschlagen', en: 'The connection to OpenTalk failed'});
     }

@@ -2,6 +2,7 @@ import {combineReducers} from 'redux';
 
 import {activeMeetingsReducer} from './slice_active_meetings';
 import {consentReducer} from './slice_consent';
+import {deviceConnectReducer} from './slice_device_connect';
 import {incomingCallsReducer} from './slice_incoming_calls';
 import {noticeReducer} from './slice_notice';
 import {oauthReducer} from './slice_oauth';
@@ -13,6 +14,7 @@ import {waitingRoomReducer} from './slice_waiting_room';
 export default combineReducers({
     activeMeetings: activeMeetingsReducer,
     consent: consentReducer,
+    deviceConnect: deviceConnectReducer,
     incomingCalls: incomingCallsReducer,
     notice: noticeReducer,
     oauth: oauthReducer,

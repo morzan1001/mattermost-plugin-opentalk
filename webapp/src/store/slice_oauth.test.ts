@@ -23,6 +23,16 @@ describe('oauthReducer', () => {
         expect(oauthReducer(pushed, connectionSeeded(false, 0))).toBe(pushed);
     });
 
+    it('keeps the linked account while connected', () => {
+        let state = oauthReducer(undefined, setConnected(true, 'alice@example.com'));
+        expect(state.email).toBe('alice@example.com');
+
+        state = oauthReducer(state, setConnected(false, 'alice@example.com'));
+        expect(state.email).toBeUndefined();
+
+        expect(oauthReducer(undefined, connectionSeeded(true, 0, 'bob@example.com')).email).toBe('bob@example.com');
+    });
+
     it('records the connect method', () => {
         expect(oauthReducer(undefined, connectMethodSet('both')).connectMethod).toBe('both');
     });

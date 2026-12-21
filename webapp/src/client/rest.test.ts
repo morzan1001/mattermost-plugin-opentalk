@@ -1,4 +1,4 @@
-import {apiURL, createMeeting, dismissIncomingCall, endMeeting, getConnectionStatus, getOrCreateDeviceSecret, heartbeat, joinMeeting, MeetingActiveError, pluginURL, RestError, setRingtonePref} from './rest';
+import {apiURL, cancelDeviceConnect, createMeeting, dismissIncomingCall, endMeeting, getConnectionStatus, getDeviceConnect, getOrCreateDeviceSecret, heartbeat, joinMeeting, MeetingActiveError, pluginURL, RestError, setRingtonePref, startDeviceConnect} from './rest';
 
 describe('URLs under a Mattermost subpath', () => {
     afterEach(() => {
@@ -266,5 +266,58 @@ describe('getOrCreateDeviceSecret', () => {
 
     it('gives another account in the same browser its own secret', () => {
         expect(getOrCreateDeviceSecret('bob')).not.toBe(getOrCreateDeviceSecret('alice'));
+    });
+});
+
+describe('device connect', () => {
+    const code = {
+        user_code: 'WDJB-MJHT',
+        verification_uri: 'https://kc.example/device',
+        verification_uri_complete: 'https://kc.example/device?user_code=WDJB-MJHT',
+        expires_at: '2026-12-21T13:10:00Z',
+    };
+    const mockFetch = jest.fn();
+    beforeEach(() => {
+        global.fetch = mockFetch;
+        mockFetch.mockReset();
+    });
+
+    it('starts with a POST carrying the anti-CSRF header', async () => {
+        mockFetch.mockResolvedValue({ok: true, json: async () => ({...code, interval: 5})});
+
+        await expect(startDeviceConnect()).resolves.toEqual(code);
+
+        const [url, init] = mockFetch.mock.calls[0];
+        expect(url).toBe('/plugins/com.github.morzan1001.mattermost-plugin-opentalk/api/v1/connect/device');
+        expect(init.method).toBe('POST');
+        expect(init.headers['X-Requested-With']).toBe('XMLHttpRequest');
+    });
+
+    it('fails on a start answer without a code', async () => {
+        mockFetch.mockResolvedValue({ok: true, json: async () => ({verification_uri: 'https://kc.example/device'})});
+        await expect(startDeviceConnect()).rejects.toThrow('no user_code');
+    });
+
+    it('names the refusal of a start', async () => {
+        mockFetch.mockResolvedValue({ok: false, status: 429, json: async () => ({error: 'too_many_requests'})});
+        await expect(startDeviceConnect()).rejects.toEqual(new RestError(429, 'too_many_requests'));
+    });
+
+    it('returns the running code, or null when there is none', async () => {
+        mockFetch.mockResolvedValueOnce({ok: true, json: async () => code});
+        await expect(getDeviceConnect()).resolves.toEqual(code);
+
+        mockFetch.mockResolvedValueOnce({ok: false, status: 404, json: async () => ({error: 'not_found'})});
+        await expect(getDeviceConnect()).resolves.toBeNull();
+        expect(mockFetch.mock.calls[1][1].method).toBe('GET');
+    });
+
+    it('cancels with a DELETE', async () => {
+        mockFetch.mockResolvedValue({ok: true, status: 204});
+
+        await cancelDeviceConnect();
+
+        expect(mockFetch.mock.calls[0][1].method).toBe('DELETE');
+        expect(mockFetch.mock.calls[0][1].headers['X-Requested-With']).toBe('XMLHttpRequest');
     });
 });

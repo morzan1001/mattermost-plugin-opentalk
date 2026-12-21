@@ -134,7 +134,7 @@ describe('Plugin', () => {
 
             expect(t({de: 'Hallo', en: 'Hello'})).toBe('Hallo');
             expect(s.registry.registerUserSettings).toHaveBeenCalledTimes(2);
-            expect(jest.mocked(s.registry.registerUserSettings).mock.calls[1][0].sections[0].title).toBe('Anrufe');
+            expect(jest.mocked(s.registry.registerUserSettings).mock.calls[1][0].sections.map((section: {title: string}) => section.title)).toEqual(['OpenTalk-Konto', 'Anrufe']);
             expect(s.registry.unregisterComponent).toHaveBeenCalledWith('header-button-0');
             expect(headerButton).toHaveBeenCalledTimes(2);
             expect(headerButton.mock.calls[1][3]).toBe('OpenTalk-Meeting starten');
@@ -160,11 +160,26 @@ describe('Plugin', () => {
         const {plugin, registry, store, registerWebSocketEventHandler, dispatch} = setup();
         plugin.initialize(registry, store);
         const handler = registerWebSocketEventHandler.mock.calls[0][1];
-        handler({data: {mm_user_id: 'u1', connected: true}});
+        handler({data: {mm_user_id: 'u1', connected: true, email: 'alice@example.com'}});
         expect(dispatch).toHaveBeenCalledWith({
             type: 'opentalk/oauth/set_connected',
             connected: true,
+            email: 'alice@example.com',
         });
+    });
+
+    it('hands the end of a device-code sign-in to the connect dialog, but no status it does not know', () => {
+        const {plugin, registry, store, registerWebSocketEventHandler, dispatch} = setup();
+        plugin.initialize(registry, store);
+        const handler = registerWebSocketEventHandler.mock.calls.find(
+            ([event]: [string]) => event === `custom_${pluginId}_device_connect_state`,
+        )?.[1];
+
+        handler({data: {mm_user_id: 'u1', status: 'denied'}});
+        handler({data: {mm_user_id: 'u1', status: 'toString'}});
+
+        const ends = dispatch.mock.calls.filter(([a]: [{type: string}]) => a.type === 'opentalk/device_connect/ended');
+        expect(ends).toEqual([[{type: 'opentalk/device_connect/ended', status: 'denied'}]]);
     });
 
     describe('uninitialize', () => {
@@ -440,6 +455,16 @@ describe('Plugin', () => {
                 await flushPromises();
 
                 expect(s.dispatch).toHaveBeenCalledWith({type: 'opentalk/oauth/connect_method_set', connectMethod: 'device'});
+            });
+
+            it('records the linked account', async () => {
+                const s = setup();
+                (getConnectionStatus as jest.Mock).mockResolvedValue({connected: true, email: 'alice@example.com'});
+
+                s.plugin.initialize(s.registry, s.store);
+                await flushPromises();
+
+                expect(s.dispatch).toHaveBeenCalledWith({type: 'opentalk/oauth/connection_seeded', connected: true, since: 0, email: 'alice@example.com'});
             });
 
             it('applies me.ringtone_enabled locally without echoing a POST', async () => {

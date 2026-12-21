@@ -8,6 +8,7 @@ import AudioRenderer from './components/audio_renderer/component';
 import {startMeetingAction} from './components/channel_header_button/action';
 import OpenTalkIcon from './components/channel_header_button/icon';
 import ConsentPrompt from './components/consent_prompt/component';
+import DeviceConnectModal from './components/device_connect/modal';
 import ExpandedView from './components/expanded_view/component';
 import IncomingCallModal from './components/incoming_call_modal/component';
 import MeetingMiniBar from './components/meeting_mini_bar/component';
@@ -31,6 +32,7 @@ import {
 import manifest from './manifest';
 import reducer from './store/reducer';
 import {activeMeetingStarted, activeMeetingEnded} from './store/slice_active_meetings';
+import {deviceConnectEnded, isDeviceConnectEnd} from './store/slice_device_connect';
 import {incomingCallReceived, incomingCallCleared, incomingCallsReset} from './store/slice_incoming_calls';
 import {connectionSeeded, connectMethodSet, setConnected} from './store/slice_oauth';
 import type {PluginRegistry} from './types/mattermost-webapp';
@@ -60,6 +62,13 @@ interface ConnectedStateMessage {
     data: {
         mm_user_id: string;
         connected: boolean;
+        email?: string;
+    };
+}
+
+interface DeviceConnectStateMessage {
+    data: {
+        status: unknown;
     };
 }
 
@@ -176,7 +185,15 @@ export default class Plugin {
         registry.registerWebSocketEventHandler(
             `custom_${pluginId}_user_connected_state`,
             (msg: ConnectedStateMessage) => {
-                store.dispatch(setConnected(msg.data.connected === true));
+                store.dispatch(setConnected(msg.data.connected === true, msg.data.email));
+            },
+        );
+        registry.registerWebSocketEventHandler(
+            `custom_${pluginId}_device_connect_state`,
+            (msg: DeviceConnectStateMessage) => {
+                if (isDeviceConnectEnd(msg.data.status)) {
+                    store.dispatch(deviceConnectEnded(msg.data.status));
+                }
             },
         );
 
@@ -283,6 +300,7 @@ export default class Plugin {
         registry.registerRootComponent(ScreenPickerModal);
         registry.registerRootComponent(WaitingRoomPanel);
         registry.registerRootComponent(ConsentPrompt);
+        registry.registerRootComponent(DeviceConnectModal);
         registry.registerRootComponent(NoticeStack);
 
         // Re-seed the connection snapshot after a websocket reconnect: the
@@ -292,7 +310,7 @@ export default class Plugin {
             const since = selectOAuthChanges(store.getState());
             try {
                 const me = await getConnectionStatus();
-                store.dispatch(connectionSeeded(me.connected, since));
+                store.dispatch(connectionSeeded(me.connected, since, me.email));
                 if (me.connect_method) {
                     store.dispatch(connectMethodSet(me.connect_method));
                 }

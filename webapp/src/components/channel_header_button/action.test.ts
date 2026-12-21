@@ -132,12 +132,12 @@ describe('startMeetingAction', () => {
         expect(startConferenceConnection).toHaveBeenCalledTimes(1);
     });
 
-    it('points to the slash command instead of a browser tab when only the device flow is allowed', async () => {
-        const store = makeStore(false, 'device');
+    it.each(['device', 'both'])('opens the connect dialog instead of a browser tab when the connect method is %s', async (method) => {
+        const store = makeStore(false, method);
         await startMeetingAction(store)({id: 'ch-1'});
         expect(mockOpen).not.toHaveBeenCalled();
         expect(mockFetch).not.toHaveBeenCalled();
-        expect(store.dispatch.mock.calls[0][0].payload.message).toBe('Connect your OpenTalk account with /opentalk connect, then try again.');
+        expect(store.dispatch.mock.calls).toEqual([[{type: 'opentalk/device_connect/opened'}]]);
     });
 
     function noticeOf(store: ReturnType<typeof makeStore>) {

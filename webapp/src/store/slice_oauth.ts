@@ -10,6 +10,9 @@ export type OAuthConnection = 'unknown' | 'connected' | 'disconnected';
 export interface OAuthState {
     connection: OAuthConnection;
 
+    // The linked OpenTalk account, when the server named it.
+    email?: string;
+
     // Counts connection changes pushed after load, so a slower snapshot cannot overwrite a newer one.
     changes: number;
 
@@ -22,11 +25,13 @@ const initialState: OAuthState = {connection: 'unknown', changes: 0, connectMeth
 export type SetConnectedAction = {
     type: typeof SET_CONNECTED;
     connected: boolean;
+    email?: string;
 };
 
 export type ConnectionSeededAction = {
     type: typeof CONNECTION_SEEDED;
     connected: boolean;
+    email?: string;
 
     // The change count when the snapshot was requested.
     since: number;
@@ -39,12 +44,12 @@ export type ConnectMethodSetAction = {
 
 type OAuthAction = SetConnectedAction | ConnectionSeededAction | ConnectMethodSetAction;
 
-export function setConnected(connected: boolean): SetConnectedAction {
-    return {type: SET_CONNECTED, connected};
+export function setConnected(connected: boolean, email?: string): SetConnectedAction {
+    return {type: SET_CONNECTED, connected, email};
 }
 
-export function connectionSeeded(connected: boolean, since: number): ConnectionSeededAction {
-    return {type: CONNECTION_SEEDED, connected, since};
+export function connectionSeeded(connected: boolean, since: number, email?: string): ConnectionSeededAction {
+    return {type: CONNECTION_SEEDED, connected, since, email};
 }
 
 export function connectMethodSet(connectMethod: ConnectMethod): ConnectMethodSetAction {
@@ -55,11 +60,13 @@ const connectionOf = (connected: boolean): OAuthConnection => (connected ? 'conn
 
 export function oauthReducer(state: OAuthState = initialState, action: OAuthAction | {type: string}): OAuthState {
     switch (action.type) {
-    case SET_CONNECTED:
-        return {...state, connection: connectionOf((action as SetConnectedAction).connected), changes: state.changes + 1};
+    case SET_CONNECTED: {
+        const {connected, email} = action as SetConnectedAction;
+        return {...state, connection: connectionOf(connected), email: connected ? email : undefined, changes: state.changes + 1};
+    }
     case CONNECTION_SEEDED: {
-        const {connected, since} = action as ConnectionSeededAction;
-        return since === state.changes ? {...state, connection: connectionOf(connected)} : state;
+        const {connected, since, email} = action as ConnectionSeededAction;
+        return since === state.changes ? {...state, connection: connectionOf(connected), email: connected ? email : undefined} : state;
     }
     case CONNECT_METHOD_SET:
         return {...state, connectMethod: (action as ConnectMethodSetAction).connectMethod};

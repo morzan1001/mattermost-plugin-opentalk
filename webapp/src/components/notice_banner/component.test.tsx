@@ -7,7 +7,7 @@ import NoticeBanner from './component';
 import reducer from '../../store/reducer';
 import {noticeSet} from '../../store/slice_notice';
 import {connectMethodSet} from '../../store/slice_oauth';
-import {PLUGIN_STATE_KEY} from '../../util/selectors';
+import {PLUGIN_STATE_KEY, selectDeviceConnectOpen} from '../../util/selectors';
 
 function makeStore() {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -52,7 +52,7 @@ describe('NoticeBanner', () => {
         expect(screen.getByText('Connect your OpenTalk account in the new tab, then start again.')).toBeInTheDocument();
     });
 
-    it('points to the slash command when only the device flow is allowed', () => {
+    it('opens the connect dialog when the device code is allowed', () => {
         const store = makeStore();
         store.dispatch(connectMethodSet('device'));
         store.dispatch(noticeSet({kind: 'error', message: 'Expired', action: 'connect'}));
@@ -61,7 +61,7 @@ describe('NoticeBanner', () => {
         fireEvent.click(screen.getByTestId('opentalk-notice-connect'));
 
         expect(mockOpen).not.toHaveBeenCalled();
-        expect(screen.getByText('Connect your OpenTalk account with /opentalk connect, then try again.')).toBeInTheDocument();
+        expect(selectDeviceConnectOpen(store.getState())).toBe(true);
     });
 
     it('announces an error at once and an info notice politely', () => {

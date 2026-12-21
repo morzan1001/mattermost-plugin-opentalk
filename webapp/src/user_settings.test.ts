@@ -5,9 +5,13 @@ jest.mock('./client/rest', () => ({
 jest.mock('./components/user_settings_section/component', () => ({
     OpenTalkSettingsSection: () => null,
 }));
+jest.mock('./components/user_settings_section/connection_section', () => ({
+    ConnectionSettingsSection: () => null,
+}));
 
 import {setRingtonePref} from './client/rest';
 import {OpenTalkSettingsSection} from './components/user_settings_section/component';
+import {ConnectionSettingsSection} from './components/user_settings_section/connection_section';
 import {
     readRingtone,
     writeRingtone,
@@ -29,8 +33,7 @@ describe('registerOpenTalkUserSettings', () => {
         expect(registerUserSettings).toHaveBeenCalledTimes(1);
         const arg = registerUserSettings.mock.calls[0][0];
         expect(arg.id).toBe('com.github.morzan1001.mattermost-plugin-opentalk');
-        expect(arg.sections).toHaveLength(1);
-        expect(arg.sections[0].component).toBe(OpenTalkSettingsSection);
+        expect(arg.sections.map((section: {component: unknown}) => section.component)).toEqual([ConnectionSettingsSection, OpenTalkSettingsSection]);
         expect(arg.sections[0].settings).toBeUndefined();
     });
 });

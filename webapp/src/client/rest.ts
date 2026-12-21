@@ -27,6 +27,7 @@ export type ConnectMethod = 'browser' | 'device' | 'both';
 
 export interface MeResponse {
     connected: boolean;
+    email?: string;
     ringtone_enabled?: boolean | null;
     connect_method?: ConnectMethod;
 }
@@ -100,6 +101,56 @@ function post(path: string, body: object): Promise<Response> {
         credentials: 'include',
         body: JSON.stringify(body),
     });
+}
+
+// A device-code sign-in (RFC 8628) the server polls for; the code is confirmed at verification_uri.
+export interface DeviceCode {
+    user_code: string;
+    verification_uri: string;
+
+    // verification_uri with the code filled in, when the IdP offers one.
+    verification_uri_complete?: string;
+    expires_at: string;
+}
+
+function deviceCodeOf(body: Partial<DeviceCode>): DeviceCode {
+    if (!body.user_code || !body.verification_uri || !body.expires_at) {
+        throw new Error('device connect: response carries no user_code, verification_uri or expires_at');
+    }
+    return {
+        user_code: body.user_code,
+        verification_uri: body.verification_uri,
+        verification_uri_complete: body.verification_uri_complete,
+        expires_at: body.expires_at,
+    };
+}
+
+// Replaces any running code of the user; the outcome arrives as user_connected_state or device_connect_state.
+export async function startDeviceConnect(): Promise<DeviceCode> {
+    const r = await post('/api/v1/connect/device', {});
+    if (!r.ok) {
+        throw await restError(r);
+    }
+    return deviceCodeOf(await r.json());
+}
+
+// The code still running for the user (from another tab, a reload or /opentalk connect), or null.
+export async function getDeviceConnect(): Promise<DeviceCode | null> {
+    const r = await fetch(pluginURL('/api/v1/connect/device'), {method: 'GET', credentials: 'include'});
+    if (r.status === 404) {
+        return null;
+    }
+    if (!r.ok) {
+        throw await restError(r);
+    }
+    return deviceCodeOf(await r.json());
+}
+
+export async function cancelDeviceConnect(): Promise<void> {
+    const r = await fetch(pluginURL('/api/v1/connect/device'), {method: 'DELETE', headers: csrfHeaders(), credentials: 'include'});
+    if (!r.ok) {
+        throw await restError(r);
+    }
 }
 
 export async function createMeeting(channelID: string, deviceSecret: string): Promise<CreateMeetingResponse> {
