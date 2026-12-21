@@ -10,12 +10,10 @@ describe('joinMeeting', () => {
     it('POSTs with anti-CSRF header and channel + device_secret', async () => {
         mockFetch.mockResolvedValue({
             ok: true,
-            json: async () => ({ticket: 't', resumption: 'r', roomserver_url: 'wss://x'}),
+            json: async () => ({websocket_url: 'wss://ot.example/v1/signaling/tok'}),
         });
         const out = await joinMeeting('room-1', 'ch-1', 'dev-secret');
-        expect(out.ticket).toBe('t');
-        expect(out.resumption).toBe('r');
-        expect(out.roomserver_url).toBe('wss://x');
+        expect(out).toEqual({websocket_url: 'wss://ot.example/v1/signaling/tok'});
         expect(mockFetch).toHaveBeenCalledTimes(1);
         const [url, init] = mockFetch.mock.calls[0];
         expect(url).toContain('/plugins/com.github.morzan1001.mattermost-plugin-opentalk/api/v1/meetings/room-1/join');
@@ -25,22 +23,16 @@ describe('joinMeeting', () => {
         expect(JSON.parse(init.body)).toEqual({channel_id: 'ch-1', device_secret: 'dev-secret'});
     });
 
-    it('passes optional resumption when provided', async () => {
-        mockFetch.mockResolvedValue({
-            ok: true,
-            json: async () => ({ticket: 't', resumption: 'r-new', roomserver_url: 'wss://x'}),
-        });
-        await joinMeeting('room-1', 'ch-1', 'dev', 'res-old');
-        const [, init] = mockFetch.mock.calls[0];
-        expect(JSON.parse(init.body)).toEqual({
-            channel_id: 'ch-1',
-            device_secret: 'dev',
-            resumption: 'res-old',
-        });
+    it.each([
+        ['missing', {}],
+        ['empty', {websocket_url: ''}],
+    ])('rejects a response with a %s websocket_url', async (_name, body) => {
+        mockFetch.mockResolvedValue({ok: true, json: async () => body});
+        await expect(joinMeeting('room-1', 'ch-1', 'dev')).rejects.toThrow('joinMeeting: response carries no websocket_url');
     });
 
     it('encodes the room_id path segment', async () => {
-        mockFetch.mockResolvedValue({ok: true, json: async () => ({ticket: '', resumption: '', roomserver_url: ''})});
+        mockFetch.mockResolvedValue({ok: true, json: async () => ({websocket_url: 'wss://x'})});
         await joinMeeting('room/with#special chars', 'ch-1', 'dev');
         const [url] = mockFetch.mock.calls[0];
         expect(url).toContain('/api/v1/meetings/room%2Fwith%23special%20chars/join');
@@ -125,7 +117,7 @@ describe('state-changing requests', () => {
     beforeEach(() => {
         global.fetch = mockFetch;
         mockFetch.mockReset();
-        mockFetch.mockResolvedValue({ok: true, status: 200, json: async () => ({})});
+        mockFetch.mockResolvedValue({ok: true, status: 200, json: async () => ({websocket_url: 'wss://x'})});
     });
 
     afterEach(() => {

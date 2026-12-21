@@ -27,7 +27,6 @@ beforeEach(() => {
     global.WebSocket = FakeWebSocket as unknown as typeof WebSocket;
     global.fetch = mockFetch;
     mockFetch.mockReset();
-    window.localStorage.clear();
 });
 
 function emit(ws: FakeWebSocket, raw: object) {
@@ -35,7 +34,7 @@ function emit(ws: FakeWebSocket, raw: object) {
 }
 
 // Flush enough microtasks for the async chain
-//   client.connect -> room.connect -> restAuth.getTicket (async)
+//   client.connect -> room.connect -> restAuth.getSignalingURL (async)
 //     -> await joinMeeting (async, awaits fetch + r.json) -> .then -> new WS
 // to settle and the underlying WebSocket to be constructed.
 async function flushUntilWS() {
@@ -52,17 +51,17 @@ describe('OpenTalkConferenceClient', () => {
     it('connect() drives joinMeeting REST call + signaling handshake', async () => {
         mockFetch.mockResolvedValue({
             ok: true,
-            json: async () => ({ticket: 'tk', resumption: 'rs', roomserver_url: 'wss://rs.example'}),
+            json: async () => ({websocket_url: 'wss://ot.example/v1/signaling/tok-1'}),
         });
 
-        const client = new OpenTalkConferenceClient('wss://default-rs.example');
+        const client = new OpenTalkConferenceClient();
         const onConnected = jest.fn();
         client.on('connected', onConnected);
 
         const connectPromise = client.connect('room-1', 'ch-1', 'alice', 'dev-1');
 
         // Wait for AuthProvider promise to resolve and WS to be created.
-        // The chain is: client.connect -> room.connect -> restAuth.getTicket
+        // The chain is: client.connect -> room.connect -> restAuth.getSignalingURL
         //   (async) -> await joinMeeting (async, awaits fetch + r.json())
         //   -> .then() -> new WebSocket. Each await adds a microtask hop, so
         // we poll until the WS is actually constructed instead of guessing
@@ -76,9 +75,8 @@ describe('OpenTalkConferenceClient', () => {
         expect(init.method).toBe('POST');
         expect(JSON.parse(init.body)).toEqual({channel_id: 'ch-1', device_secret: 'dev-1'});
 
-        // WS opened with the returned ticket.
         const ws = FakeWebSocket.instances[FakeWebSocket.instances.length - 1];
-        expect(ws.url).toBe('wss://rs.example/signaling');
+        expect(ws.url).toBe('wss://ot.example/v1/signaling/tok-1');
 
         // Drive open + joinSuccess.
         ws.onopen?.({} as Event);
@@ -96,9 +94,9 @@ describe('OpenTalkConferenceClient', () => {
     it('leave() closes the WS without sending a leave frame', async () => {
         mockFetch.mockResolvedValue({
             ok: true,
-            json: async () => ({ticket: 'tk', resumption: 'rs', roomserver_url: 'wss://rs.example'}),
+            json: async () => ({websocket_url: 'wss://ot.example/v1/signaling/tok-1'}),
         });
-        const client = new OpenTalkConferenceClient('wss://default-rs.example');
+        const client = new OpenTalkConferenceClient();
         const connect = client.connect('room-1', 'ch-1', 'alice', 'dev-1');
         await flushUntilWS();
         const ws = FakeWebSocket.instances[0];
@@ -119,7 +117,7 @@ describe('OpenTalkConferenceClient', () => {
             status: 502,
             text: async () => 'bad gateway',
         });
-        const client = new OpenTalkConferenceClient('wss://rs.example');
+        const client = new OpenTalkConferenceClient();
         await expect(client.connect('room-1', 'ch-1', 'alice', 'dev-1')).rejects.toThrow(/502/);
         expect(client.getState()).toBe('idle');
     });
@@ -127,9 +125,9 @@ describe('OpenTalkConferenceClient', () => {
     it('forwards participant_joined / participant_left from underlying ConferenceRoom', async () => {
         mockFetch.mockResolvedValue({
             ok: true,
-            json: async () => ({ticket: 'tk', resumption: 'rs', roomserver_url: 'wss://rs.example'}),
+            json: async () => ({websocket_url: 'wss://ot.example/v1/signaling/tok-1'}),
         });
-        const client = new OpenTalkConferenceClient('wss://rs.example');
+        const client = new OpenTalkConferenceClient();
         const onJoined = jest.fn();
         const onLeft = jest.fn();
         client.on('participant_joined', onJoined);

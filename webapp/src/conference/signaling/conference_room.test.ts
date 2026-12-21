@@ -23,18 +23,12 @@ class FakeWebSocket {
 beforeEach(() => {
     FakeWebSocket.instances = [];
     global.WebSocket = FakeWebSocket as unknown as typeof WebSocket;
-    window.localStorage.clear();
 });
 
-function makeFakeAuth(overrides: Partial<{ticket: string; resumption: string; roomserverURL: string}> = {}): AuthProvider {
-    return {
-        getTicket: jest.fn().mockResolvedValue({
-            ticket: 'ticket-abc',
-            resumption: 'resumption-1',
-            roomserverURL: 'wss://rs.example',
-            ...overrides,
-        }),
-    };
+const SIGNALING_URL = 'wss://ot.example/v1/signaling/tok-1';
+
+function makeFakeAuth(): AuthProvider {
+    return {getSignalingURL: jest.fn().mockResolvedValue(SIGNALING_URL)};
 }
 
 function getWS(): FakeWebSocket {
@@ -48,7 +42,7 @@ function emit(ws: FakeWebSocket, raw: object) {
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 async function makeConnectedRoom(participants: any[] = []): Promise<{room: ConferenceRoom; ws: FakeWebSocket}> {
-    const room = new ConferenceRoom(makeFakeAuth(), 'wss://rs.example');
+    const room = new ConferenceRoom(makeFakeAuth());
     const connectPromise = room.connect('room-1', 'ch-1', 'alice', 'dev-1');
     await Promise.resolve();
     await Promise.resolve();
@@ -64,18 +58,18 @@ function lastSent(ws: FakeWebSocket): object {
 }
 
 describe('ConferenceRoom', () => {
-    it('connect() asks the AuthProvider for a ticket and opens the WS', async () => {
+    it('connect() asks the AuthProvider for the signaling URL and opens the WS', async () => {
         const auth = makeFakeAuth();
-        const room = new ConferenceRoom(auth, 'wss://default-rs.example');
+        const room = new ConferenceRoom(auth);
         const connectPromise = room.connect('room-1', 'ch-1', 'alice', 'dev-1');
 
         // Allow microtasks to flush so the AuthProvider promise resolves.
         await Promise.resolve();
         await Promise.resolve();
 
-        expect(auth.getTicket).toHaveBeenCalledWith('room-1', 'ch-1', 'dev-1', undefined);
+        expect(auth.getSignalingURL).toHaveBeenCalledWith('room-1', 'ch-1', 'dev-1');
         const ws = getWS();
-        expect(ws.url).toBe('wss://rs.example/signaling');
+        expect(ws.url).toBe(SIGNALING_URL);
 
         // Now fire ws open + joinSuccess so connect() resolves.
         ws.onopen?.({} as Event);
@@ -84,8 +78,8 @@ describe('ConferenceRoom', () => {
         expect(room.getState()).toBe('connected');
     });
 
-    it('sends core.join frame with only display_name (resumption goes via REST)', async () => {
-        const room = new ConferenceRoom(makeFakeAuth(), 'wss://default-rs.example');
+    it('sends the join frame with only display_name', async () => {
+        const room = new ConferenceRoom(makeFakeAuth());
         room.connect('room-1', 'ch-1', 'alice', 'dev-1');
         await Promise.resolve();
         await Promise.resolve();
@@ -93,43 +87,13 @@ describe('ConferenceRoom', () => {
         const ws = getWS();
         ws.onopen?.({} as Event);
 
-        // The control join command carries only display_name; a resumption key
-        // would be silently dropped by the server.
         expect(ws.sent.length).toBe(1);
         const sent = JSON.parse(ws.sent[0]);
         expect(sent).toEqual({namespace: 'control', payload: {action: 'join', display_name: 'alice'}});
     });
 
-    it('passes a stored resumption token to getTicket for the REST join', async () => {
-        window.localStorage.setItem('opentalk:resumption:room-1', 'stored-token');
-        const auth = makeFakeAuth();
-        const room = new ConferenceRoom(auth, 'wss://rs.example');
-        room.connect('room-1', 'ch-1', 'alice', 'dev-1');
-        await Promise.resolve();
-        await Promise.resolve();
-
-        expect(auth.getTicket).toHaveBeenCalledWith('room-1', 'ch-1', 'dev-1', 'stored-token');
-    });
-
-    it('persists the REST-returned resumption token after joinSuccess', async () => {
-        const auth = makeFakeAuth({resumption: 'fresh-token'});
-        const room = new ConferenceRoom(auth, 'wss://rs.example');
-        const connectPromise = room.connect('room-1', 'ch-1', 'alice', 'dev-1');
-        await Promise.resolve();
-        await Promise.resolve();
-
-        expect(window.localStorage.getItem('opentalk:resumption:room-1')).toBeNull();
-
-        const ws = getWS();
-        ws.onopen?.({} as Event);
-        emit(ws, {namespace: 'control', payload: {message: 'join_success', id: 'self-id', display_name: 'self-name', participants: []}});
-        await connectPromise;
-
-        expect(window.localStorage.getItem('opentalk:resumption:room-1')).toBe('fresh-token');
-    });
-
     it('emits "connected" with participants on joinSuccess', async () => {
-        const room = new ConferenceRoom(makeFakeAuth(), 'wss://rs.example');
+        const room = new ConferenceRoom(makeFakeAuth());
         const onConnected = jest.fn();
         room.on('connected', onConnected);
         room.connect('room-1', 'ch-1', 'alice', 'dev-1');
@@ -163,7 +127,7 @@ describe('ConferenceRoom', () => {
     });
 
     it('updates participants list on joined and emits event', async () => {
-        const room = new ConferenceRoom(makeFakeAuth(), 'wss://rs.example');
+        const room = new ConferenceRoom(makeFakeAuth());
         const onJoined = jest.fn();
         room.on('participant_joined', onJoined);
         room.connect('room-1', 'ch-1', 'alice', 'dev-1');
@@ -191,7 +155,7 @@ describe('ConferenceRoom', () => {
     });
 
     it('removes participants on left and emits event', async () => {
-        const room = new ConferenceRoom(makeFakeAuth(), 'wss://rs.example');
+        const room = new ConferenceRoom(makeFakeAuth());
         const onLeft = jest.fn();
         room.on('participant_left', onLeft);
         room.connect('room-1', 'ch-1', 'alice', 'dev-1');
@@ -220,7 +184,7 @@ describe('ConferenceRoom', () => {
     });
 
     it('leave() disconnects the socket without sending a leave frame', async () => {
-        const room = new ConferenceRoom(makeFakeAuth(), 'wss://rs.example');
+        const room = new ConferenceRoom(makeFakeAuth());
         room.connect('room-1', 'ch-1', 'alice', 'dev-1');
         await Promise.resolve();
         await Promise.resolve();
@@ -237,28 +201,8 @@ describe('ConferenceRoom', () => {
         expect(room.getState()).toBe('closed');
     });
 
-    it('an explicit leave clears the resumption token', async () => {
-        const {room} = await makeConnectedRoom();
-        expect(window.localStorage.getItem('opentalk:resumption:room-1')).toBe('resumption-1');
-
-        await room.leave();
-
-        expect(window.localStorage.getItem('opentalk:resumption:room-1')).toBeNull();
-    });
-
-    it('leave() keeps the resumption token after an unexpected drop is marked', async () => {
-        const {room} = await makeConnectedRoom();
-
-        // The drop teardown's leave must not wipe the token the auto-rejoin
-        // resumes with.
-        room.markUnexpectedDrop();
-        await room.leave();
-
-        expect(window.localStorage.getItem('opentalk:resumption:room-1')).toBe('resumption-1');
-    });
-
     it('rejects connect() when the server sends inWaitingRoom instead of joinSuccess', async () => {
-        const room = new ConferenceRoom(makeFakeAuth(), 'wss://rs.example');
+        const room = new ConferenceRoom(makeFakeAuth());
         const connectPromise = room.connect('room-1', 'ch-1', 'alice', 'dev-1');
         await Promise.resolve();
         await Promise.resolve();
@@ -269,7 +213,7 @@ describe('ConferenceRoom', () => {
     });
 
     it('emits "closed" when WebSocket closes', async () => {
-        const room = new ConferenceRoom(makeFakeAuth(), 'wss://rs.example');
+        const room = new ConferenceRoom(makeFakeAuth());
         const onClosed = jest.fn();
         room.on('closed', onClosed);
         room.connect('room-1', 'ch-1', 'alice', 'dev-1');
@@ -287,15 +231,15 @@ describe('ConferenceRoom', () => {
 
     it('rejects connect() if AuthProvider throws', async () => {
         const auth: AuthProvider = {
-            getTicket: jest.fn().mockRejectedValue(new Error('unauthorized')),
+            getSignalingURL: jest.fn().mockRejectedValue(new Error('unauthorized')),
         };
-        const room = new ConferenceRoom(auth, 'wss://rs.example');
+        const room = new ConferenceRoom(auth);
         await expect(room.connect('room-1', 'ch-1', 'alice', 'dev-1')).rejects.toThrow(/unauthorized/);
         expect(room.getState()).toBe('idle');
     });
 
     it('initial state is idle and getParticipants() returns empty array', () => {
-        const room = new ConferenceRoom(makeFakeAuth(), 'wss://rs.example');
+        const room = new ConferenceRoom(makeFakeAuth());
         expect(room.getState()).toBe('idle');
         expect(room.getParticipants()).toEqual([]);
     });
@@ -357,7 +301,7 @@ describe('ConferenceRoom host moderation senders', () => {
     });
 
     it('senders are no-ops before the room is connected', () => {
-        const room = new ConferenceRoom(makeFakeAuth(), 'wss://rs.example');
+        const room = new ConferenceRoom(makeFakeAuth());
         expect(() => room.kick('u1')).not.toThrow();
     });
 });
@@ -417,7 +361,7 @@ describe('ConferenceRoom host moderation inbound', () => {
 
 describe('ConferenceRoom socket error mapping', () => {
     it('maps a raw WS error event during join to a descriptive failure', async () => {
-        const room = new ConferenceRoom(makeFakeAuth(), 'wss://rs.example');
+        const room = new ConferenceRoom(makeFakeAuth());
         const onError = jest.fn();
         room.on('error', onError);
         const connectPromise = room.connect('room-1', 'ch-1', 'alice', 'dev-1');
@@ -426,8 +370,8 @@ describe('ConferenceRoom socket error mapping', () => {
 
         getWS().onerror?.(new Event('error'));
 
-        await expect(connectPromise).rejects.toThrow('could not reach the signaling server');
-        expect(onError.mock.calls[0][0].message).toBe('could not reach the signaling server');
+        await expect(connectPromise).rejects.toThrow('could not connect to the signaling server');
+        expect(onError.mock.calls[0][0].message).toBe('could not connect to the signaling server');
     });
 
     it('maps a raw WS error event mid-call to a connection-lost failure', async () => {
@@ -453,7 +397,7 @@ describe('ConferenceRoom socket error mapping', () => {
 
 describe('ConferenceRoom join cancellation', () => {
     it('rejects with JoinCancelledError when leave() aborts a connecting socket', async () => {
-        const room = new ConferenceRoom(makeFakeAuth(), 'wss://rs.example');
+        const room = new ConferenceRoom(makeFakeAuth());
         const connectPromise = room.connect('room-1', 'ch-1', 'alice', 'dev-1');
         await Promise.resolve();
         await Promise.resolve();
@@ -463,17 +407,17 @@ describe('ConferenceRoom join cancellation', () => {
         await expect(connectPromise).rejects.toBeInstanceOf(JoinCancelledError);
     });
 
-    it('rejects with JoinCancelledError when the ticket rejects after a leave', async () => {
-        let rejectTicket!: (err: Error) => void;
+    it('rejects with JoinCancelledError when the REST join rejects after a leave', async () => {
+        let rejectJoin!: (err: Error) => void;
         const auth: AuthProvider = {
-            getTicket: () => new Promise((_resolve, reject) => {
-                rejectTicket = reject;
+            getSignalingURL: () => new Promise((_resolve, reject) => {
+                rejectJoin = reject;
             }),
         };
-        const room = new ConferenceRoom(auth, 'wss://rs.example');
+        const room = new ConferenceRoom(auth);
         const connectPromise = room.connect('room-1', 'ch-1', 'alice', 'dev-1');
         room.leave();
-        rejectTicket(new Error('unauthorized'));
+        rejectJoin(new Error('unauthorized'));
 
         await expect(connectPromise).rejects.toBeInstanceOf(JoinCancelledError);
     });
@@ -481,7 +425,7 @@ describe('ConferenceRoom join cancellation', () => {
 
 describe('ConferenceRoom close-code classification', () => {
     async function makeRoomWithClosedListener(): Promise<{room: ConferenceRoom; onClosed: jest.Mock; ws: FakeWebSocket}> {
-        const room = new ConferenceRoom(makeFakeAuth(), 'wss://rs.example');
+        const room = new ConferenceRoom(makeFakeAuth());
         const onClosed = jest.fn();
         room.on('closed', onClosed);
         room.connect('room-1', 'ch-1', 'alice', 'dev-1');

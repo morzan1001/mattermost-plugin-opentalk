@@ -32,7 +32,7 @@ function emitRaw(ws: FakeWebSocket, raw: object) {
 
 describe('EventListener', () => {
     it('routes a normalized frame to a (namespace, action) handler', () => {
-        const sock = new SignalingSocket('wss://rs', 't');
+        const sock = new SignalingSocket('wss://rs');
         sock.connect();
         const el = new EventListener(sock);
 
@@ -51,7 +51,7 @@ describe('EventListener', () => {
     });
 
     it('handles outgoing-style frames where payload.action is already set', () => {
-        const sock = new SignalingSocket('wss://rs', 't');
+        const sock = new SignalingSocket('wss://rs');
         sock.connect();
         const el = new EventListener(sock);
         const handler = jest.fn();
@@ -67,7 +67,7 @@ describe('EventListener', () => {
     });
 
     it('does not route a different namespace to the wrong handler', () => {
-        const sock = new SignalingSocket('wss://rs', 't');
+        const sock = new SignalingSocket('wss://rs');
         sock.connect();
         const el = new EventListener(sock);
         const handler = jest.fn();
@@ -82,7 +82,7 @@ describe('EventListener', () => {
     });
 
     it('does not route a different action to the wrong handler', () => {
-        const sock = new SignalingSocket('wss://rs', 't');
+        const sock = new SignalingSocket('wss://rs');
         sock.connect();
         const el = new EventListener(sock);
         const handler = jest.fn();
@@ -97,7 +97,7 @@ describe('EventListener', () => {
     });
 
     it('onAny receives every normalized frame', () => {
-        const sock = new SignalingSocket('wss://rs', 't');
+        const sock = new SignalingSocket('wss://rs');
         sock.connect();
         const el = new EventListener(sock);
         const all = jest.fn();
@@ -110,7 +110,7 @@ describe('EventListener', () => {
     });
 
     it('on() returns an unsubscribe function', () => {
-        const sock = new SignalingSocket('wss://rs', 't');
+        const sock = new SignalingSocket('wss://rs');
         sock.connect();
         const el = new EventListener(sock);
 
@@ -126,7 +126,7 @@ describe('EventListener', () => {
     });
 
     it('dispose() unsubscribes from the socket', () => {
-        const sock = new SignalingSocket('wss://rs', 't');
+        const sock = new SignalingSocket('wss://rs');
         sock.connect();
         const el = new EventListener(sock);
         const handler = jest.fn();
@@ -138,7 +138,7 @@ describe('EventListener', () => {
     });
 
     it('camelCases multi-segment action values (snake_case_with_three_words)', () => {
-        const sock = new SignalingSocket('wss://rs', 't');
+        const sock = new SignalingSocket('wss://rs');
         sock.connect();
         const el = new EventListener(sock);
         const handler = jest.fn();

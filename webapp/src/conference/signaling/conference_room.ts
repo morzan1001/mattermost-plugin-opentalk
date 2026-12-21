@@ -10,35 +10,10 @@ import {LivekitNamespace} from './modules/livekit';
 import {ModerationNamespace, type KickScope} from './modules/moderation';
 import {SignalingSocket} from './socket';
 
-const RESUMPTION_KEY_PREFIX = 'opentalk:resumption:';
-
-function readResumption(roomID: string): string | undefined {
-    try {
-        return window.localStorage.getItem(RESUMPTION_KEY_PREFIX + roomID) ?? undefined;
-    } catch {
-        return undefined;
-    }
-}
-
-function writeResumption(roomID: string, value: string): void {
-    try {
-        window.localStorage.setItem(RESUMPTION_KEY_PREFIX + roomID, value);
-    } catch {
-        // quota / private mode
-    }
-}
-
-function clearResumption(roomID: string): void {
-    try {
-        window.localStorage.removeItem(RESUMPTION_KEY_PREFIX + roomID);
-    } catch {
-        // quota / private mode
-    }
-}
-
-// WebSocket ErrorEvents carry no message; describe from the room state.
+// WebSocket ErrorEvents carry no message, and a rejected upgrade looks like
+// an unreachable server; describe from the room state.
 function signalingErrorMessage(state: RoomState): string {
-    return state === 'connected' ? 'signaling connection lost' : 'could not reach the signaling server';
+    return state === 'connected' ? 'signaling connection lost' : 'could not connect to the signaling server';
 }
 
 // Close codes that mean a dropped connection rather than a final termination
@@ -49,11 +24,9 @@ export function isRecoverableCloseCode(code: number): boolean {
 }
 
 export interface AuthProvider {
-    getTicket(roomID: string, channelID: string, deviceSecret: string, resumption?: string): Promise<{
-        ticket: string;
-        resumption: string;
-        roomserverURL: string;
-    }>;
+
+    // Every call starts a fresh signaling session: the token in the URL is single-use.
+    getSignalingURL(roomID: string, channelID: string, deviceSecret: string): Promise<string>;
 }
 
 export type RoomState = 'idle' | 'authenticating' | 'connecting' | 'connected' | 'leaving' | 'closed';
@@ -84,19 +57,13 @@ type Listener = (data?: any) => void;
 
 export class ConferenceRoom {
     private readonly auth: AuthProvider;
-    private readonly defaultRoomserverURL: string;
     private state: RoomState = 'idle';
-    private roomID: string = '';
     private socket?: SignalingSocket;
     private listener?: EventListener;
     private participants: Participant[] = [];
     private localId: string = '';
     private closedEmitted = false;
     private joinCancelled = false;
-
-    // Set when a media-plane drop queues an auto-rejoin: the teardown's
-    // leave() must not clear the token that rejoin resumes with.
-    private keepResumption = false;
     private listeners: Record<EventName, Listener[]> = {
         connected: [],
         participant_joined: [],
@@ -111,19 +78,12 @@ export class ConferenceRoom {
         error: [],
     };
 
-    constructor(auth: AuthProvider, defaultRoomserverURL: string) {
+    constructor(auth: AuthProvider) {
         this.auth = auth;
-        this.defaultRoomserverURL = defaultRoomserverURL;
     }
 
     public getState(): RoomState {
         return this.state;
-    }
-
-    // Flags the next leave() as part of an unexpected-drop teardown so the
-    // resumption token survives for the auto-rejoin.
-    public markUnexpectedDrop(): void {
-        this.keepResumption = true;
     }
 
     public getParticipants(): Participant[] {
@@ -145,27 +105,19 @@ export class ConferenceRoom {
         if (this.state !== 'idle') {
             return Promise.reject(new Error(`ConferenceRoom: connect() called from non-idle state (${this.state})`));
         }
-        this.roomID = roomID;
         this.state = 'authenticating';
         this.joinCancelled = false;
 
-        // A prior session's resumption goes into the REST start body, not the
-        // join frame; the controller mints a fresh token in the response.
-        const storedResumption = readResumption(roomID);
-
-        return this.auth.getTicket(roomID, channelID, deviceSecret, storedResumption).then(
-            (r) => {
+        return this.auth.getSignalingURL(roomID, channelID, deviceSecret).then(
+            (websocketURL) => {
                 if (this.state !== 'authenticating') {
-                    // leave() was called while the ticket was in flight; abort
+                    // leave() was called while the REST join was in flight; abort
                     // instead of opening a socket for an already-closed room.
                     return Promise.resolve();
                 }
-                const ticket = r.ticket;
-                const restResumption = r.resumption;
-                const roomserverURL = r.roomserverURL || this.defaultRoomserverURL;
 
                 this.state = 'connecting';
-                this.socket = new SignalingSocket(roomserverURL, ticket);
+                this.socket = new SignalingSocket(websocketURL);
                 this.listener = new EventListener(this.socket);
 
                 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -174,14 +126,6 @@ export class ConferenceRoom {
                         // A leave()/close raced the join; don't resurrect a
                         // room the caller already tore down.
                         return;
-                    }
-
-                    // Persist the REST-issued resumption only after the join is
-                    // accepted; a rejected join (joinBlocked, banned) must not
-                    // leave a stale token behind.
-                    if (restResumption) {
-                        writeResumption(roomID, restResumption);
-                        this.keepResumption = false;
                     }
 
                     // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -542,15 +486,6 @@ export class ConferenceRoom {
         this.socket?.disconnect();
         this.listener?.dispose();
         this.state = 'closed';
-
-        // An auto-rejoin teardown lands here with a still-connected room; the
-        // token must survive so the rejoin's REST join resumes instead of
-        // counting as a fresh participant.
-        if (this.keepResumption) {
-            this.keepResumption = false;
-        } else if (this.roomID) {
-            clearResumption(this.roomID);
-        }
 
         // Emit `closed` synchronously so the UI updates immediately. The
         // browser's WS onclose handler (which would also emit) is gated by

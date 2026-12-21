@@ -28,35 +28,16 @@ beforeEach(() => {
 });
 
 describe('SignalingSocket', () => {
-    it('opens WebSocket to <baseURL>/signaling and sends ticket as Sec-WebSocket-Protocol', () => {
-        const s = new SignalingSocket('wss://rs.example', 'ticket-abc');
+    it('opens the WebSocket at the given URL without offering a subprotocol', () => {
+        const s = new SignalingSocket('wss://ot.example/v1/signaling/tok-1');
         s.connect();
         expect(FakeWebSocket.instances).toHaveLength(1);
-        expect(FakeWebSocket.instances[0].url).toBe('wss://rs.example/signaling');
-        expect(FakeWebSocket.instances[0].protocols).toEqual([
-            'ticket#ticket-abc',
-            'opentalk-signaling-json-v1.0',
-        ]);
-    });
-
-    it('strips trailing slash from base URL', () => {
-        const s = new SignalingSocket('wss://rs.example/', 'ticket');
-        s.connect();
-        expect(FakeWebSocket.instances[0].url).toBe('wss://rs.example/signaling');
-    });
-
-    it('keeps ticket "#" unencoded inside the Sec-WebSocket-Protocol header', () => {
-        // Real OpenTalk tickets have the form "<roomID>#<random>". The "#"
-        // belongs to the protocol-name token (RFC 7230 tchar) and is
-        // transmitted verbatim; it is not a URL fragment marker here.
-        const s = new SignalingSocket('wss://rs.example', 'room-1#secret-abc');
-        s.connect();
-        expect(FakeWebSocket.instances[0].url).toBe('wss://rs.example/signaling');
-        expect(FakeWebSocket.instances[0].protocols[0]).toBe('ticket#room-1#secret-abc');
+        expect(FakeWebSocket.instances[0].url).toBe('wss://ot.example/v1/signaling/tok-1');
+        expect(FakeWebSocket.instances[0].protocols).toEqual([]);
     });
 
     it('emits "open" when WebSocket opens', () => {
-        const s = new SignalingSocket('wss://rs.example', 'ticket');
+        const s = new SignalingSocket('wss://rs.example');
         const onOpen = jest.fn();
         s.on('open', onOpen);
         s.connect();
@@ -65,7 +46,7 @@ describe('SignalingSocket', () => {
     });
 
     it('camelCases keys in incoming JSON messages', () => {
-        const s = new SignalingSocket('wss://rs.example', 'ticket');
+        const s = new SignalingSocket('wss://rs.example');
         const onMessage = jest.fn();
         s.on('message', onMessage);
         s.connect();
@@ -74,7 +55,7 @@ describe('SignalingSocket', () => {
     });
 
     it('snake_cases keys in outgoing payloads', () => {
-        const s = new SignalingSocket('wss://rs.example', 'ticket');
+        const s = new SignalingSocket('wss://rs.example');
         s.connect();
         FakeWebSocket.instances[0].onopen?.({} as Event);
         s.send({camelCaseKey: 'v', payload: {action: 'join', displayName: 'alice'}});
@@ -84,7 +65,7 @@ describe('SignalingSocket', () => {
     });
 
     it('emits "close" with code on disconnect', () => {
-        const s = new SignalingSocket('wss://rs.example', 'ticket');
+        const s = new SignalingSocket('wss://rs.example');
         const onClose = jest.fn();
         s.on('close', onClose);
         s.connect();
@@ -93,7 +74,7 @@ describe('SignalingSocket', () => {
     });
 
     it('disconnect() closes the WebSocket', () => {
-        const s = new SignalingSocket('wss://rs.example', 'ticket');
+        const s = new SignalingSocket('wss://rs.example');
         s.connect();
         const ws = FakeWebSocket.instances[0];
         s.disconnect();
@@ -103,7 +84,7 @@ describe('SignalingSocket', () => {
     it('does not preserve known wire-protocol "action" values when round-tripping', () => {
         // sanity: "action" with a known camelCase token like "joinSuccess" must
         // become "join_success" outgoing
-        const s = new SignalingSocket('wss://rs.example', 'ticket');
+        const s = new SignalingSocket('wss://rs.example');
         s.connect();
         FakeWebSocket.instances[0].onopen?.({} as Event);
         s.send({namespace: 'core', payload: {action: 'joinSuccess'}});
@@ -122,7 +103,7 @@ describe('SignalingSocket echo heartbeat', () => {
     });
 
     function openSocket(): {s: SignalingSocket; ws: FakeWebSocket} {
-        const s = new SignalingSocket('wss://rs.example', 'ticket');
+        const s = new SignalingSocket('wss://rs.example');
         s.connect();
         const ws = FakeWebSocket.instances[0];
         ws.onopen?.({} as Event);
@@ -149,7 +130,7 @@ describe('SignalingSocket echo heartbeat', () => {
     });
 
     it('sends no pings before the socket opens and none after close', () => {
-        const s = new SignalingSocket('wss://rs.example', 'ticket');
+        const s = new SignalingSocket('wss://rs.example');
         s.connect();
         const ws = FakeWebSocket.instances[0];
 

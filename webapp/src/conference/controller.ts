@@ -63,7 +63,7 @@ let activeLiveKit: LiveKitRoom | null = null;
 let heartbeatIntervalId: number | null = null;
 let tearingDown = false;
 
-// Auto-rejoin after a recoverable drop; the resumption token survives an unexpected close.
+// Auto-rejoin after a recoverable drop; each attempt is a fresh REST join and signaling session.
 const REJOIN_MAX_ATTEMPTS = 5;
 const REJOIN_DELAY_MS = 5000;
 
@@ -263,14 +263,13 @@ async function establishConference(
         return false;
     }
     setActiveStore(store);
-    const client = new OpenTalkConferenceClient('');
+    const client = new OpenTalkConferenceClient();
     activeClient = client;
 
     const rejoinAfterDrop = () => {
-        // Capture media intent before teardown wipes it, keep the resumption
-        // token alive, and register the rejoin so a racing leave can cancel it.
+        // Capture media intent before teardown wipes it and register the
+        // rejoin so a racing leave can cancel it.
         const mediaWanted = readLocalMediaState(store);
-        client.markUnexpectedDrop();
         const teardown = tearDownActiveConference();
         beginRejoin(roomID, channelID, displayName, store, mediaWanted, teardown);
     };

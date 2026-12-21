@@ -53,7 +53,7 @@ describe('startMeetingAction', () => {
     it('POSTs to /api/v1/meetings when connected', async () => {
         mockFetch.mockResolvedValue({
             ok: true,
-            json: async () => ({room_id: 'r', invite_code: 'i', ticket: 't', resumption: 're', roomserver_url: 'wss://x', post_id: 'p'}),
+            json: async () => ({room_id: 'r', post_id: 'p', websocket_url: 'wss://x'}),
         });
         const action = startMeetingAction(makeStore(true));
         await action({id: 'ch-1'});

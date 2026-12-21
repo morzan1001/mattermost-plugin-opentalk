@@ -47,9 +47,8 @@ const snakeCaseActionValues = (input: any): any => {
 export type SignalingListener = (data?: any) => void;
 
 export class SignalingSocket {
-    private ws?: WebSocket;
     private readonly url: string;
-    private readonly protocols: string[];
+    private ws?: WebSocket;
     private heartbeat?: ReturnType<typeof setInterval>;
     private lastPingAt = 0;
     private lastEchoAt = 0;
@@ -60,19 +59,14 @@ export class SignalingSocket {
         error: [],
     };
 
-    constructor(roomserverURL: string, ticket: string) {
-        const base = roomserverURL.replace(/\/+$/, '');
-
-        // OpenTalk authenticates the WS upgrade via a Sec-WebSocket-Protocol
-        // entry of the form `ticket#<ticket-id>#<random>` (the # marker stays
-        // unencoded; it is part of the protocol-name token, not a URL
-        // component). The url itself is just /signaling.
-        this.url = `${base}/signaling`;
-        this.protocols = [`ticket#${ticket}`, 'opentalk-signaling-json-v1.0'];
+    // The single-use token is part of the URL; the roomserver selects no
+    // subprotocol, so offering one would fail the handshake.
+    constructor(url: string) {
+        this.url = url;
     }
 
     public connect(): void {
-        const ws = new WebSocket(this.url, this.protocols);
+        const ws = new WebSocket(this.url);
         this.ws = ws;
         ws.onopen = (e) => {
             this.startHeartbeat();

@@ -29,22 +29,13 @@ type ConferenceEvent =
     | 'error';
 
 const restAuth: AuthProvider = {
-    async getTicket(roomID, channelID, deviceSecret, resumption) {
-        const r = await joinMeeting(roomID, channelID, deviceSecret, resumption);
-        return {
-            ticket: r.ticket,
-            resumption: r.resumption,
-            roomserverURL: r.roomserver_url,
-        };
+    async getSignalingURL(roomID, channelID, deviceSecret) {
+        return (await joinMeeting(roomID, channelID, deviceSecret)).websocket_url;
     },
 };
 
 export class OpenTalkConferenceClient {
-    private readonly room: ConferenceRoom;
-
-    constructor(defaultRoomserverURL: string) {
-        this.room = new ConferenceRoom(restAuth, defaultRoomserverURL);
-    }
+    private readonly room = new ConferenceRoom(restAuth);
 
     public connect(roomID: string, channelID: string, displayName: string, deviceSecret: string): Promise<void> {
         return this.room.connect(roomID, channelID, displayName, deviceSecret);
@@ -52,12 +43,6 @@ export class OpenTalkConferenceClient {
 
     public leave(): Promise<void> {
         return this.room.leave();
-    }
-
-    // Flags the next leave() as part of an unexpected-drop teardown so the
-    // resumption token survives for the auto-rejoin.
-    public markUnexpectedDrop(): void {
-        this.room.markUnexpectedDrop();
     }
 
     public on(event: 'connected', cb: (data: ConnectedEvent) => void): () => void;

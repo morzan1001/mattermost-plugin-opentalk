@@ -19,7 +19,7 @@ class FakeWebSocket {
 // so wire-format regressions show up here instead of only at runtime.
 function sentWireFrame(namespace: string, action: string, payload: object): Record<string, unknown> {
     (global as unknown as {WebSocket: typeof FakeWebSocket}).WebSocket = FakeWebSocket;
-    const socket = new SignalingSocket('wss://rs.example', 'ticket');
+    const socket = new SignalingSocket('wss://rs.example');
     socket.connect();
     socket.send(buildFrame(namespace, action, payload));
     return JSON.parse(FakeWebSocket.instances[FakeWebSocket.instances.length - 1].sent[0]);

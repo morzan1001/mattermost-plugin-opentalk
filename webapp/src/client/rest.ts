@@ -4,11 +4,8 @@ const pluginId: string = manifest.id;
 
 export interface CreateMeetingResponse {
     room_id: string;
-    invite_code: string;
-    ticket: string;
-    resumption: string;
-    roomserver_url: string;
     post_id: string;
+    websocket_url: string;
 }
 
 export interface MeResponse {
@@ -71,24 +68,10 @@ export async function createMeeting(channelID: string, deviceSecret: string): Pr
 }
 
 export interface JoinMeetingResponse {
-    ticket: string;
-    resumption: string;
-    roomserver_url: string;
+    websocket_url: string;
 }
 
-export async function joinMeeting(
-    roomID: string,
-    channelID: string,
-    deviceSecret: string,
-    resumption?: string,
-): Promise<JoinMeetingResponse> {
-    const body: Record<string, string> = {
-        channel_id: channelID,
-        device_secret: deviceSecret,
-    };
-    if (resumption) {
-        body.resumption = resumption;
-    }
+export async function joinMeeting(roomID: string, channelID: string, deviceSecret: string): Promise<JoinMeetingResponse> {
     const r = await fetch(pluginURL(`/api/v1/meetings/${encodeURIComponent(roomID)}/join`), {
         method: 'POST',
         headers: {
@@ -96,13 +79,17 @@ export async function joinMeeting(
             ...csrfHeaders(),
         },
         credentials: 'include',
-        body: JSON.stringify(body),
+        body: JSON.stringify({channel_id: channelID, device_secret: deviceSecret}),
     });
     if (!r.ok) {
         const text = await r.text();
         throw new Error(`joinMeeting ${r.status}: ${text}`);
     }
-    return r.json();
+    const body = (await r.json()) as Partial<JoinMeetingResponse>;
+    if (!body.websocket_url) {
+        throw new Error('joinMeeting: response carries no websocket_url');
+    }
+    return {websocket_url: body.websocket_url};
 }
 
 export async function heartbeat(channelID: string): Promise<void> {

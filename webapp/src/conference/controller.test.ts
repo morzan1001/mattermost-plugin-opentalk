@@ -26,7 +26,7 @@ jest.mock('./client', () => {
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
         private listeners: Record<string, Array<(d: any) => void>> = {};
 
-        constructor(_url: string) { // eslint-disable-line @typescript-eslint/no-unused-vars
+        constructor() {
             helpers.setClient(this);
         }
 
@@ -49,7 +49,6 @@ jest.mock('./client', () => {
             return Promise.resolve();
         });
         leave = jest.fn().mockResolvedValue(undefined);
-        markUnexpectedDrop = jest.fn();
         raiseHand = jest.fn();
         lowerHand = jest.fn();
         enableRaiseHands = jest.fn();
@@ -727,7 +726,7 @@ describe('auto rejoin', () => {
         droppedLk.trigger('disconnected');
         await flush();
 
-        expect(signalingBeforeDrop.markUnexpectedDrop).toHaveBeenCalled();
+        expect(signalingBeforeDrop.leave).toHaveBeenCalled();
         expect(reconnectAttempts()).toEqual([1]);
 
         c().trigger('connected', {
