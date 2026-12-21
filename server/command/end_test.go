@@ -68,7 +68,7 @@ func TestEnd_HostUpdatesPostAndDeletesMeeting(t *testing.T) {
 
 	h := newHandler(api)
 	h.OpenTalk = opentalk.NewClient(otSrv.URL)
-	h.AccessTokenFor = func(string) (string, error) { return "host-token", nil }
+	h.Connections = fakeConnections{token: "host-token"}
 	h.PostGetter = func(postID string) (*model.Post, error) {
 		return &model.Post{
 			Id:    postID,

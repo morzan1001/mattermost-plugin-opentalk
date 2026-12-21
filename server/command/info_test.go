@@ -18,6 +18,7 @@ import (
 // using the shared encKey from command_test.go.
 func encryptedUserInfo(t *testing.T, info *store.UserInfo) []byte {
 	t.Helper()
+	info.Issuer, info.ClientID = testIssuer, testClientID
 	raw, err := json.Marshal(info)
 	require.NoError(t, err)
 	enc, err := crypto.Encrypt(encKey, raw, []byte(store.UserInfoKey(info.MattermostUserID)))

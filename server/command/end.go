@@ -1,6 +1,7 @@
 package command
 
 import (
+	"context"
 	"fmt"
 	"time"
 
@@ -29,11 +30,12 @@ func (h *Handler) end(args *model.CommandArgs) (*model.CommandResponse, *model.A
 
 	// Best-effort, mirroring the HTTP end path: deleting the event closes the
 	// room for everyone still in it. Failures must not block the end-flow.
-	if am.EventID != "" && h.OpenTalk != nil && h.AccessTokenFor != nil {
-		if token, terr := h.AccessTokenFor(am.HostUserID); terr == nil {
-			if dErr := h.OpenTalk.DeleteEvent(token, am.EventID); dErr != nil {
-				h.API.LogWarn("end: DeleteEvent failed", "event", am.EventID, "err", dErr.Error())
-			}
+	if am.EventID != "" && h.OpenTalk != nil {
+		dErr := h.Connections.WithAccessToken(context.Background(), am.HostUserID, func(token string) error {
+			return h.OpenTalk.DeleteEvent(token, am.EventID)
+		})
+		if dErr != nil {
+			h.API.LogWarn("end: DeleteEvent failed", "event", am.EventID, "err", dErr.Error())
 		}
 	}
 

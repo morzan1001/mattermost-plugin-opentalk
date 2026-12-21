@@ -22,6 +22,8 @@ func connectedUserInfoBytes(t *testing.T) []byte {
 	t.Helper()
 	info := &store.UserInfo{
 		MattermostUserID: "u1",
+		Issuer:           testIssuer,
+		ClientID:         testClientID,
 		AccessToken:      "tok",
 		RefreshToken:     "rt",
 		AccessExpiry:     time.Now().Add(time.Hour),

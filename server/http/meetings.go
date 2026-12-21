@@ -1,6 +1,7 @@
 package http
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	nethttp "net/http"
@@ -9,6 +10,7 @@ import (
 	"github.com/gorilla/mux"
 	"github.com/mattermost/mattermost/server/public/model"
 
+	"github.com/morzan1001/mattermost-plugin-opentalk/server/connection"
 	"github.com/morzan1001/mattermost-plugin-opentalk/server/i18n"
 	"github.com/morzan1001/mattermost-plugin-opentalk/server/opentalk"
 	"github.com/morzan1001/mattermost-plugin-opentalk/server/post"
@@ -52,7 +54,7 @@ type createMeetingResponse struct {
 func (h *Handlers) MeetingsCreate(w nethttp.ResponseWriter, r *nethttp.Request) {
 	mmUserID := r.Header.Get("Mattermost-User-ID")
 	if mmUserID == "" {
-		nethttp.Error(w, "unauthorized", nethttp.StatusUnauthorized)
+		writeError(w, nethttp.StatusUnauthorized, codeUnauthorized)
 		return
 	}
 
@@ -67,13 +69,7 @@ func (h *Handlers) MeetingsCreate(w nethttp.ResponseWriter, r *nethttp.Request) 
 	}
 
 	if h.IsChannelMember == nil || !h.IsChannelMember(body.ChannelID, mmUserID) {
-		nethttp.Error(w, "forbidden", nethttp.StatusForbidden)
-		return
-	}
-
-	token, err := h.AccessTokenFor(mmUserID)
-	if err != nil {
-		h.internalError(w, "MeetingsCreate: access token", err, nethttp.StatusUnauthorized, "access token unavailable")
+		writeError(w, nethttp.StatusForbidden, codeForbidden)
 		return
 	}
 
@@ -105,15 +101,22 @@ func (h *Handlers) MeetingsCreate(w nethttp.ResponseWriter, r *nethttp.Request) 
 	if h.Defaults.WaitingRoom {
 		guestAccess = opentalk.GuestAccessWaitingRoom
 	}
-	event, err := h.OpenTalk.CreateEvent(token, opentalk.CreateEventRequest{
-		Title: i18n.T(hostLocale, i18n.Translatable{
-			DE: "Mattermost-Meeting",
-			EN: "Mattermost meeting",
-		}),
-		GuestAccess: guestAccess,
+	var token string
+	var event *opentalk.Event
+	err := h.Connections.WithAccessToken(r.Context(), mmUserID, func(tok string) error {
+		var cErr error
+		token = tok
+		event, cErr = h.OpenTalk.CreateEvent(tok, opentalk.CreateEventRequest{
+			Title: i18n.T(hostLocale, i18n.Translatable{
+				DE: "Mattermost-Meeting",
+				EN: "Mattermost meeting",
+			}),
+			GuestAccess: guestAccess,
+		})
+		return cErr
 	})
 	if err != nil {
-		h.internalError(w, "MeetingsCreate: CreateEvent", err, nethttp.StatusBadGateway, "create room failed")
+		h.failOpenTalk(w, "MeetingsCreate: CreateEvent", err)
 		return
 	}
 
@@ -121,7 +124,7 @@ func (h *Handlers) MeetingsCreate(w nethttp.ResponseWriter, r *nethttp.Request) 
 		DeviceSecret: body.DeviceSecret,
 	})
 	if err != nil {
-		h.internalError(w, "MeetingsCreate: StartRoom", err, nethttp.StatusBadGateway, "start room failed")
+		h.failOpenTalk(w, "MeetingsCreate: StartRoom", err)
 		return
 	}
 
@@ -222,7 +225,7 @@ type joinMeetingResponse struct {
 func (h *Handlers) MeetingsJoin(w nethttp.ResponseWriter, r *nethttp.Request) {
 	mmUserID := r.Header.Get("Mattermost-User-ID")
 	if mmUserID == "" {
-		nethttp.Error(w, "unauthorized", nethttp.StatusUnauthorized)
+		writeError(w, nethttp.StatusUnauthorized, codeUnauthorized)
 		return
 	}
 	roomID := mux.Vars(r)["room_id"]
@@ -242,13 +245,13 @@ func (h *Handlers) MeetingsJoin(w nethttp.ResponseWriter, r *nethttp.Request) {
 	}
 
 	if h.IsChannelMember == nil || !h.IsChannelMember(body.ChannelID, mmUserID) {
-		nethttp.Error(w, "forbidden", nethttp.StatusForbidden)
+		writeError(w, nethttp.StatusForbidden, codeForbidden)
 		return
 	}
 
 	am, err := h.Store.LoadActiveMeeting(h.EncryptionKey, body.ChannelID)
 	if err != nil {
-		nethttp.Error(w, "no active meeting in this channel", nethttp.StatusNotFound)
+		writeError(w, nethttp.StatusNotFound, codeNotFound)
 		return
 	}
 	if am.RoomID != roomID {
@@ -256,21 +259,25 @@ func (h *Handlers) MeetingsJoin(w nethttp.ResponseWriter, r *nethttp.Request) {
 		return
 	}
 
+	var start *opentalk.StartResponse
+	startAs := func(token string) error {
+		var sErr error
+		start, sErr = h.OpenTalk.StartRoom(token, roomID, opentalk.StartRequest{DeviceSecret: body.DeviceSecret})
+		return sErr
+	}
 	// Only the owner's bearer yields a moderator session. Everyone else joins
 	// anonymously as a guest: no OpenTalk account needed, and a stale token of
 	// theirs cannot turn guest access into a 401.
-	token := ""
-	if mmUserID == am.HostUserID && h.IsConnected != nil && h.IsConnected(mmUserID) {
-		hostToken, terr := h.AccessTokenFor(mmUserID)
-		if terr != nil {
-			h.internalError(w, "MeetingsJoin: access token", terr, nethttp.StatusUnauthorized, "access token unavailable")
-			return
+	if mmUserID == am.HostUserID {
+		err = h.Connections.WithAccessToken(r.Context(), mmUserID, startAs)
+		if errors.Is(err, connection.ErrNotConnected) {
+			err = startAs("")
 		}
-		token = hostToken
+	} else {
+		err = startAs("")
 	}
-	start, startErr := h.OpenTalk.StartRoom(token, roomID, opentalk.StartRequest{DeviceSecret: body.DeviceSecret})
-	if startErr != nil {
-		h.internalError(w, "MeetingsJoin: Start", startErr, nethttp.StatusBadGateway, "start failed")
+	if err != nil {
+		h.failOpenTalk(w, "MeetingsJoin: Start", err)
 		return
 	}
 
@@ -315,7 +322,7 @@ type endMeetingRequest struct {
 func (h *Handlers) MeetingsEnd(w nethttp.ResponseWriter, r *nethttp.Request) {
 	mmUserID := r.Header.Get("Mattermost-User-ID")
 	if mmUserID == "" {
-		nethttp.Error(w, "unauthorized", nethttp.StatusUnauthorized)
+		writeError(w, nethttp.StatusUnauthorized, codeUnauthorized)
 		return
 	}
 	var body endMeetingRequest
@@ -338,7 +345,7 @@ func (h *Handlers) MeetingsEnd(w nethttp.ResponseWriter, r *nethttp.Request) {
 		return
 	}
 
-	if _, eErr := h.endMeetingFor(am); eErr != nil {
+	if _, eErr := h.endMeetingFor(r.Context(), am); eErr != nil {
 		h.internalError(w, "MeetingsEnd: endMeetingFor", eErr, nethttp.StatusInternalServerError, "end meeting failed")
 		return
 	}
@@ -346,16 +353,15 @@ func (h *Handlers) MeetingsEnd(w nethttp.ResponseWriter, r *nethttp.Request) {
 }
 
 // endMeetingFor runs the end-meeting side-effects and returns the updated post.
-func (h *Handlers) endMeetingFor(am *store.ActiveMeeting) (*model.Post, error) {
+func (h *Handlers) endMeetingFor(ctx context.Context, am *store.ActiveMeeting) (*model.Post, error) {
 	// Best-effort: deleting the event closes the room for everyone still in
 	// it. Failures don't block the end-flow.
-	if am.EventID != "" && h.OpenTalk != nil && h.AccessTokenFor != nil {
-		if token, terr := h.AccessTokenFor(am.HostUserID); terr == nil {
-			if dErr := h.OpenTalk.DeleteEvent(token, am.EventID); dErr != nil {
-				if h.LogWarn != nil {
-					h.LogWarn("[opentalk] DeleteEvent failed", "event", am.EventID, "err", dErr.Error())
-				}
-			}
+	if am.EventID != "" && h.OpenTalk != nil && h.Connections != nil {
+		dErr := h.Connections.WithAccessToken(ctx, am.HostUserID, func(token string) error {
+			return h.OpenTalk.DeleteEvent(token, am.EventID)
+		})
+		if dErr != nil && h.LogWarn != nil {
+			h.LogWarn("[opentalk] DeleteEvent failed", "event", am.EventID, "err", dErr.Error())
 		}
 	}
 
@@ -386,7 +392,7 @@ func (h *Handlers) endMeetingFor(am *store.ActiveMeeting) (*model.Post, error) {
 func (h *Handlers) MeetingsPostActionEnd(w nethttp.ResponseWriter, r *nethttp.Request) {
 	mmUserID := r.Header.Get("Mattermost-User-ID")
 	if mmUserID == "" {
-		nethttp.Error(w, "unauthorized", nethttp.StatusUnauthorized)
+		writeError(w, nethttp.StatusUnauthorized, codeUnauthorized)
 		return
 	}
 	var body model.PostActionIntegrationRequest
@@ -416,7 +422,7 @@ func (h *Handlers) MeetingsPostActionEnd(w nethttp.ResponseWriter, r *nethttp.Re
 		return
 	}
 
-	updated, eErr := h.endMeetingFor(am)
+	updated, eErr := h.endMeetingFor(r.Context(), am)
 	if eErr != nil {
 		nethttp.Error(w, "end meeting: "+eErr.Error(), nethttp.StatusInternalServerError)
 		return
@@ -436,7 +442,7 @@ func (h *Handlers) MeetingsPostActionEnd(w nethttp.ResponseWriter, r *nethttp.Re
 func (h *Handlers) MeetingsPostActionDismiss(w nethttp.ResponseWriter, r *nethttp.Request) {
 	mmUserID := r.Header.Get("Mattermost-User-ID")
 	if mmUserID == "" {
-		nethttp.Error(w, "unauthorized", nethttp.StatusUnauthorized)
+		writeError(w, nethttp.StatusUnauthorized, codeUnauthorized)
 		return
 	}
 	var body model.PostActionIntegrationRequest
@@ -560,7 +566,7 @@ func (h *Handlers) dismissFor(am *store.ActiveMeeting, mmUserID string) (*model.
 func (h *Handlers) MeetingsDismiss(w nethttp.ResponseWriter, r *nethttp.Request) {
 	mmUserID := r.Header.Get("Mattermost-User-ID")
 	if mmUserID == "" {
-		nethttp.Error(w, "unauthorized", nethttp.StatusUnauthorized)
+		writeError(w, nethttp.StatusUnauthorized, codeUnauthorized)
 		return
 	}
 	var body dismissRequest
@@ -608,7 +614,7 @@ type heartbeatRequest struct {
 func (h *Handlers) MeetingsHeartbeat(w nethttp.ResponseWriter, r *nethttp.Request) {
 	mmUserID := r.Header.Get("Mattermost-User-ID")
 	if mmUserID == "" {
-		nethttp.Error(w, "unauthorized", nethttp.StatusUnauthorized)
+		writeError(w, nethttp.StatusUnauthorized, codeUnauthorized)
 		return
 	}
 	var body heartbeatRequest

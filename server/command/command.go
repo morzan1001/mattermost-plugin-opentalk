@@ -2,6 +2,7 @@
 package command
 
 import (
+	"context"
 	"fmt"
 	"strings"
 
@@ -9,18 +10,24 @@ import (
 	"github.com/mattermost/mattermost/server/public/plugin"
 
 	"github.com/morzan1001/mattermost-plugin-opentalk/server/i18n"
-	"github.com/morzan1001/mattermost-plugin-opentalk/server/oidc"
 	"github.com/morzan1001/mattermost-plugin-opentalk/server/opentalk"
 	"github.com/morzan1001/mattermost-plugin-opentalk/server/store"
 )
 
 const Trigger = "opentalk"
 
+// Connections is the users' OpenTalk connections, implemented by connection.Manager.
+type Connections interface {
+	Load(mmUserID string) (*store.UserInfo, error)
+	WithAccessToken(ctx context.Context, mmUserID string, call func(token string) error) error
+	Disconnect(ctx context.Context, mmUserID string) error
+}
+
 // Handler bundles the dependencies needed by /opentalk subcommands.
 type Handler struct {
 	API           plugin.API
 	Store         *store.Store
-	OIDCClient    *oidc.Client
+	Connections   Connections
 	EncryptionKey []byte
 	SiteURL       string
 	PluginID      string
@@ -28,10 +35,9 @@ type Handler struct {
 
 	MeetingCreator func(channelID, mmUserID string) (*store.ActiveMeeting, error)
 
-	// OpenTalk + AccessTokenFor let /opentalk end delete the OpenTalk event,
-	// mirroring the HTTP end path. Both may be nil; the caller then skips it.
-	OpenTalk       *opentalk.Client
-	AccessTokenFor func(mmUserID string) (string, error)
+	// OpenTalk lets /opentalk end delete the OpenTalk event, mirroring the
+	// HTTP end path. It may be nil; the caller then skips it.
+	OpenTalk *opentalk.Client
 
 	PostGetter func(postID string) (*model.Post, error)
 

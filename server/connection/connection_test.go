@@ -1,0 +1,313 @@
+package connection
+
+import (
+	"context"
+	"net/http"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"golang.org/x/oauth2"
+
+	"github.com/morzan1001/mattermost-plugin-opentalk/server/oidc"
+	"github.com/morzan1001/mattermost-plugin-opentalk/server/opentalk"
+	"github.com/morzan1001/mattermost-plugin-opentalk/server/store"
+)
+
+const user = "mm-user-1"
+
+func tokenRejected() error {
+	return &opentalk.APIError{
+		Method: "POST", Path: "/v1/events", Status: http.StatusUnauthorized, Code: "unauthorized",
+		WWWAuthenticate: `Bearer error="invalid_token", error_description="The provided access token expired"`,
+		Body:            `{"code":"unauthorized","message":"Authentication failed"}`,
+	}
+}
+
+func TestLoad_NotConnected(t *testing.T) {
+	m := newManager(newFakeAPI(), newFakeIdP(t))
+	_, err := m.Load(user)
+	assert.ErrorIs(t, err, ErrNotConnected)
+}
+
+func TestLoad_DropsRecordsItCannotUse(t *testing.T) {
+	cases := map[string]func(t *testing.T, m *Manager){
+		"issued by another IdP": func(t *testing.T, m *Manager) {
+			require.NoError(t, m.Store.SaveUserInfo(encKey, &store.UserInfo{
+				MattermostUserID: user, Issuer: "https://old-keycloak.example/realms/opentalk", ClientID: m.OIDC.ClientID(),
+			}))
+		},
+		"issued to another client": func(t *testing.T, m *Manager) {
+			require.NoError(t, m.Store.SaveUserInfo(encKey, &store.UserInfo{
+				MattermostUserID: user, Issuer: m.OIDC.Issuer(), ClientID: "old-client",
+			}))
+		},
+		"encrypted with a regenerated key": func(t *testing.T, m *Manager) {
+			require.NoError(t, m.Store.SaveUserInfo([]byte("the-previous-key-the-previous-key"), &store.UserInfo{
+				MattermostUserID: user, Issuer: m.OIDC.Issuer(), ClientID: m.OIDC.ClientID(),
+			}))
+		},
+	}
+	for name, setup := range cases {
+		t.Run(name, func(t *testing.T) {
+			api := newFakeAPI()
+			m := newManager(api, newFakeIdP(t))
+			setup(t, m)
+
+			_, err := m.Load(user)
+			require.ErrorIs(t, err, ErrReauthRequired)
+			assert.False(t, api.has(store.UserInfoKey(user)))
+			events := api.connectedEvents()
+			require.Len(t, events, 1)
+			assert.Equal(t, false, events[0].payload["connected"])
+			assert.Equal(t, user, events[0].userID)
+		})
+	}
+}
+
+func TestAccessToken_ValidTokenNeedsNoRefresh(t *testing.T) {
+	api := newFakeAPI()
+	m := newManager(api, newFakeIdP(t))
+	seed(t, m, user, "cached", "rt", 5*time.Minute)
+
+	var got string
+	require.NoError(t, m.WithAccessToken(context.Background(), user, func(tok string) error { got = tok; return nil }))
+	assert.Equal(t, "cached", got)
+	assert.False(t, api.has("mutex_"+store.UserInfoKey(user)))
+}
+
+func TestAccessToken_RefreshStoresTheRotatedToken(t *testing.T) {
+	api := newFakeAPI()
+	idp := newFakeIdP(t)
+	idp.token = issue("fresh", "rotated-rt")
+	m := newManager(api, idp)
+	seed(t, m, user, "expired", "rt-1", 10*time.Second)
+
+	var got string
+	require.NoError(t, m.WithAccessToken(context.Background(), user, func(tok string) error { got = tok; return nil }))
+
+	assert.Equal(t, "fresh", got)
+	assert.Equal(t, []string{"rt-1"}, idp.refreshes)
+	info := stored(t, m, user)
+	assert.Equal(t, "fresh", info.AccessToken)
+	assert.Equal(t, "rotated-rt", info.RefreshToken)
+	assert.True(t, info.AccessExpiry.After(time.Now().Add(time.Minute)))
+	assert.False(t, api.has("mutex_"+store.UserInfoKey(user)), "the refresh lock must be released")
+}
+
+func TestAccessToken_DeadRefreshTokenRequiresReauth(t *testing.T) {
+	api := newFakeAPI()
+	idp := newFakeIdP(t)
+	idp.token = oauthError(http.StatusBadRequest, "invalid_grant")
+	m := newManager(api, idp)
+	seed(t, m, user, "expired", "dead-rt", -time.Minute)
+
+	err := m.WithAccessToken(context.Background(), user, func(string) error { t.Fatal("must not be called"); return nil })
+
+	require.ErrorIs(t, err, ErrReauthRequired)
+	assert.ErrorIs(t, err, oidc.ErrInvalidGrant)
+	assert.False(t, api.has(store.UserInfoKey(user)))
+	events := api.connectedEvents()
+	require.Len(t, events, 1)
+	assert.Equal(t, map[string]any{"mm_user_id": user, "connected": false}, events[0].payload)
+}
+
+func TestAccessToken_IdPFailuresKeepTheConnection(t *testing.T) {
+	cases := []struct {
+		name     string
+		response func(w http.ResponseWriter, _ string)
+		want     error
+		adminLog bool
+	}{
+		{"wrong client secret", oauthError(http.StatusUnauthorized, "unauthorized_client"), oidc.ErrRejected, true},
+		{"IdP outage", func(w http.ResponseWriter, _ string) { w.WriteHeader(http.StatusServiceUnavailable) }, oidc.ErrUnavailable, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			api := newFakeAPI()
+			idp := newFakeIdP(t)
+			idp.token = tc.response
+			m := newManager(api, idp)
+			seed(t, m, user, "expired", "rt", -time.Minute)
+
+			err := m.WithAccessToken(context.Background(), user, func(string) error { return nil })
+
+			require.ErrorIs(t, err, tc.want)
+			assert.NotErrorIs(t, err, ErrReauthRequired)
+			assert.Equal(t, "rt", stored(t, m, user).RefreshToken)
+			assert.Empty(t, api.connectedEvents())
+			assert.Equal(t, tc.adminLog, len(api.errors) == 1, api.errors)
+		})
+	}
+}
+
+func TestAccessToken_FailedSaveAfterRotationIsAnError(t *testing.T) {
+	api := newFakeAPI()
+	idp := newFakeIdP(t)
+	idp.token = issue("fresh", "rotated-rt")
+	m := newManager(api, idp)
+	seed(t, m, user, "expired", "rt-1", -time.Minute)
+	api.failSet = store.UserInfoKey(user)
+
+	err := m.WithAccessToken(context.Background(), user, func(string) error { t.Fatal("must not be called"); return nil })
+
+	require.Error(t, err)
+	require.Len(t, api.errors, 1)
+	assert.Contains(t, api.errors[0], "refresh_token_rotated")
+	assert.Contains(t, api.errors[0], user)
+}
+
+func TestAccessToken_DisconnectDuringRefreshIsNotUndone(t *testing.T) {
+	api := newFakeAPI()
+	idp := newFakeIdP(t)
+	m := newManager(api, idp)
+	seed(t, m, user, "expired", "rt-1", -time.Minute)
+	idp.token = func(w http.ResponseWriter, rt string) {
+		require.NoError(t, m.Store.DeleteUserInfo(user))
+		issue("fresh", "rotated-rt")(w, rt)
+	}
+
+	err := m.WithAccessToken(context.Background(), user, func(string) error { t.Fatal("must not be called"); return nil })
+
+	require.ErrorIs(t, err, ErrNotConnected)
+	assert.False(t, api.has(store.UserInfoKey(user)), "the refreshed tokens must not bring the record back")
+}
+
+func TestAccessToken_WaitsForAnotherNodesRefresh(t *testing.T) {
+	api := newFakeAPI()
+	idp := newFakeIdP(t)
+	m := newManager(api, idp)
+	seed(t, m, user, "expired", "rt-1", -time.Minute)
+	lockKey := "mutex_" + store.UserInfoKey(user)
+	api.kv[lockKey] = []byte{1}
+
+	refreshedElsewhere := &store.UserInfo{
+		MattermostUserID: user, Issuer: m.OIDC.Issuer(), ClientID: m.OIDC.ClientID(),
+		AccessToken: "refreshed-elsewhere", RefreshToken: "rt-2", AccessExpiry: time.Now().Add(5 * time.Minute),
+	}
+	go func() {
+		time.Sleep(200 * time.Millisecond)
+		assert.NoError(t, m.Store.SaveUserInfo(encKey, refreshedElsewhere))
+		assert.Nil(t, api.KVDelete(lockKey))
+	}()
+
+	var got string
+	require.NoError(t, m.WithAccessToken(context.Background(), user, func(tok string) error { got = tok; return nil }))
+	assert.Equal(t, "refreshed-elsewhere", got)
+	assert.Zero(t, idp.refreshCount(), "the token another node refreshed is reused, not refreshed again")
+}
+
+func TestWithAccessToken_RetriesOnceWithAFreshToken(t *testing.T) {
+	api := newFakeAPI()
+	idp := newFakeIdP(t)
+	idp.token = issue("fresh", "rt-2")
+	m := newManager(api, idp)
+	seed(t, m, user, "revoked-before-expiry", "rt-1", 5*time.Minute)
+
+	var calls []string
+	err := m.WithAccessToken(context.Background(), user, func(tok string) error {
+		calls = append(calls, tok)
+		if tok == "revoked-before-expiry" {
+			return tokenRejected()
+		}
+		return nil
+	})
+
+	require.NoError(t, err)
+	assert.Equal(t, []string{"revoked-before-expiry", "fresh"}, calls)
+	assert.Equal(t, "fresh", stored(t, m, user).AccessToken)
+}
+
+func TestWithAccessToken_FreshTokenStillRejected(t *testing.T) {
+	api := newFakeAPI()
+	idp := newFakeIdP(t)
+	idp.token = issue("fresh", "rt-2")
+	m := newManager(api, idp)
+	seed(t, m, user, "cached", "rt-1", 5*time.Minute)
+
+	calls := 0
+	err := m.WithAccessToken(context.Background(), user, func(string) error { calls++; return tokenRejected() })
+
+	require.ErrorIs(t, err, ErrTokenRejected)
+	assert.Equal(t, 2, calls)
+	assert.Equal(t, 1, idp.refreshCount())
+	require.Len(t, api.errors, 1)
+	assert.Contains(t, api.errors[0], "audience")
+	assert.True(t, api.has(store.UserInfoKey(user)), "an audience problem is not fixed by reconnecting")
+}
+
+func TestWithAccessToken_OtherControllerErrorsAreNotRetried(t *testing.T) {
+	m := newManager(newFakeAPI(), newFakeIdP(t))
+	seed(t, m, user, "cached", "rt", 5*time.Minute)
+	forbidden := &opentalk.APIError{Status: http.StatusForbidden}
+
+	calls := 0
+	err := m.WithAccessToken(context.Background(), user, func(string) error { calls++; return forbidden })
+
+	assert.Equal(t, forbidden, err)
+	assert.Equal(t, 1, calls)
+}
+
+func TestCompleteConnect_StoresTheConnectionForThisClient(t *testing.T) {
+	api := newFakeAPI()
+	m := newManager(api, newFakeIdP(t))
+	seed(t, m, user, "old", "old-rt", time.Hour)
+
+	tok := (&oauth2.Token{AccessToken: "at", RefreshToken: "rt", Expiry: time.Now().Add(5 * time.Minute)})
+	require.NoError(t, m.CompleteConnect(context.Background(), user, tok, &oidc.UserInfo{Sub: "kc-sub", Email: "alice@example.com"}))
+
+	info := stored(t, m, user)
+	assert.Equal(t, m.OIDC.Issuer(), info.Issuer)
+	assert.Equal(t, m.OIDC.ClientID(), info.ClientID)
+	assert.Equal(t, "rt", info.RefreshToken, "a new connect replaces the earlier one")
+	events := api.connectedEvents()
+	require.Len(t, events, 1)
+	assert.Equal(t, map[string]any{"mm_user_id": user, "connected": true, "email": "alice@example.com"}, events[0].payload)
+}
+
+func TestDisconnect(t *testing.T) {
+	t.Run("revokes the refresh token and removes the connection", func(t *testing.T) {
+		api := newFakeAPI()
+		idp := newFakeIdP(t)
+		m := newManager(api, idp)
+		seed(t, m, user, "at", "offline-rt", time.Hour)
+
+		require.NoError(t, m.Disconnect(context.Background(), user))
+
+		assert.Equal(t, []string{"offline-rt"}, idp.revocations)
+		assert.False(t, api.has(store.UserInfoKey(user)))
+		events := api.connectedEvents()
+		require.Len(t, events, 1)
+		assert.Equal(t, false, events[0].payload["connected"])
+	})
+
+	t.Run("never sends tokens of another IdP to the current one", func(t *testing.T) {
+		api := newFakeAPI()
+		idp := newFakeIdP(t)
+		m := newManager(api, idp)
+		require.NoError(t, m.Store.SaveUserInfo(encKey, &store.UserInfo{
+			MattermostUserID: user, Issuer: "https://old.example", ClientID: m.OIDC.ClientID(), RefreshToken: "foreign-rt",
+		}))
+
+		require.NoError(t, m.Disconnect(context.Background(), user))
+
+		assert.Empty(t, idp.revocations)
+		assert.False(t, api.has(store.UserInfoKey(user)))
+	})
+
+	t.Run("a failed revocation still removes the connection", func(t *testing.T) {
+		api := newFakeAPI()
+		idp := newFakeIdP(t)
+		idp.revokeCode = http.StatusServiceUnavailable
+		m := newManager(api, idp)
+		seed(t, m, user, "at", "offline-rt", time.Hour)
+
+		require.NoError(t, m.Disconnect(context.Background(), user))
+
+		assert.False(t, api.has(store.UserInfoKey(user)))
+		require.Len(t, api.warns, 1)
+		assert.True(t, strings.Contains(api.warns[0], "revoking"))
+	})
+}

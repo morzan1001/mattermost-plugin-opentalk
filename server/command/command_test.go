@@ -1,6 +1,7 @@
 package command
 
 import (
+	"context"
 	"encoding/json"
 	"sort"
 	"strings"
@@ -13,16 +14,38 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/morzan1001/mattermost-plugin-opentalk/server/connection"
 	"github.com/morzan1001/mattermost-plugin-opentalk/server/crypto"
+	"github.com/morzan1001/mattermost-plugin-opentalk/server/oidc"
 	"github.com/morzan1001/mattermost-plugin-opentalk/server/store"
 )
 
+// fakeConnections hands every user the same access token. Other methods panic.
+type fakeConnections struct {
+	Connections
+	token string
+}
+
+func (f fakeConnections) WithAccessToken(_ context.Context, _ string, call func(token string) error) error {
+	return call(f.token)
+}
+
 var encKey = []byte("0123456789abcdef0123456789abcdef")
 
+const (
+	testIssuer   = "https://keycloak.example/realms/opentalk"
+	testClientID = "mattermost-plugin-opentalk"
+)
+
 func newHandler(api *plugintest.API) *Handler {
+	s := store.New(api)
 	return &Handler{
-		API:           api,
-		Store:         store.New(api),
+		API:   api,
+		Store: s,
+		Connections: &connection.Manager{
+			API: api, Store: s, EncryptionKey: encKey,
+			OIDC: oidc.NewClient(oidc.Config{Issuer: testIssuer, ClientID: testClientID}),
+		},
 		EncryptionKey: encKey,
 		SiteURL:       "http://localhost:8065",
 		PluginID:      "com.github.morzan1001.mattermost-plugin-opentalk",
@@ -59,7 +82,7 @@ func TestConnect_ReturnsLinkWhenNotConnected(t *testing.T) {
 func TestConnect_NoticesAlreadyConnected(t *testing.T) {
 	api := &plugintest.API{}
 	info := &store.UserInfo{
-		MattermostUserID: "u1", OpenTalkSub: "s", OpenTalkEmail: "a@b",
+		MattermostUserID: "u1", Issuer: testIssuer, ClientID: testClientID, OpenTalkSub: "s", OpenTalkEmail: "a@b",
 		AccessToken: "x", RefreshToken: "y",
 		AccessExpiry: time.Now().Add(time.Hour), ConnectedAt: time.Now(),
 	}
@@ -73,6 +96,7 @@ func TestConnect_NoticesAlreadyConnected(t *testing.T) {
 
 func TestDisconnect_DeletesAndBroadcasts(t *testing.T) {
 	api := &plugintest.API{}
+	api.On("KVGet", mock.AnythingOfType("string")).Return([]byte(nil), nil)
 	api.On("KVDelete", mock.AnythingOfType("string")).Return(nil)
 	api.On("PublishWebSocketEvent", "user_connected_state",
 		mock.MatchedBy(func(p map[string]any) bool {
@@ -98,7 +122,7 @@ func TestInfo_NotConnected(t *testing.T) {
 func TestInfo_Connected(t *testing.T) {
 	api := &plugintest.API{}
 	info := &store.UserInfo{
-		MattermostUserID: "u1", OpenTalkSub: "kc-sub", OpenTalkEmail: "alice@example",
+		MattermostUserID: "u1", Issuer: testIssuer, ClientID: testClientID, OpenTalkSub: "kc-sub", OpenTalkEmail: "alice@example",
 		AccessToken: "a", RefreshToken: "r",
 		AccessExpiry: time.Now().Add(time.Hour),
 		ConnectedAt:  time.Now().Add(-2 * time.Hour),

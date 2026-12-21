@@ -2,6 +2,7 @@ package http
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	nethttp "net/http"
@@ -18,7 +19,9 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/morzan1001/mattermost-plugin-opentalk/server/connection"
 	"github.com/morzan1001/mattermost-plugin-opentalk/server/crypto"
+	"github.com/morzan1001/mattermost-plugin-opentalk/server/oidc"
 	"github.com/morzan1001/mattermost-plugin-opentalk/server/opentalk"
 	"github.com/morzan1001/mattermost-plugin-opentalk/server/store"
 )
@@ -69,13 +72,13 @@ func stubOpenTalkServer(t *testing.T) (*httptest.Server, *[]stubCall) {
 func createHandlers(api *plugintest.API, otURL string) (*Handlers, **model.Post) {
 	var capturedPost *model.Post
 	return &Handlers{
-		Store:          store.New(api),
-		EncryptionKey:  []byte("0123456789abcdef0123456789abcdef"),
-		OpenTalk:       opentalk.NewClient(otURL),
-		RoomserverURL:  "wss://controller.example",
-		AccessTokenFor: func(_ string) (string, error) { return "tok", nil },
-		BotUserID:      "bot-uid",
-		FrontendURL:    "https://opentalk.example",
+		Store:         store.New(api),
+		EncryptionKey: []byte("0123456789abcdef0123456789abcdef"),
+		OpenTalk:      opentalk.NewClient(otURL),
+		RoomserverURL: "wss://controller.example",
+		Connections:   fakeConnections{token: "tok"},
+		BotUserID:     "bot-uid",
+		FrontendURL:   "https://opentalk.example",
 		CreatePost: func(p *model.Post) (*model.Post, error) {
 			p.Id = "post-1"
 			p.UserId = "bot-uid"
@@ -204,9 +207,7 @@ func TestMeetingsCreate_RejectsMissingUserHeader(t *testing.T) {
 }
 
 func TestMeetingsCreate_RejectsMissingChannelOrDevice(t *testing.T) {
-	h := &Handlers{
-		AccessTokenFor: func(string) (string, error) { return "tok", nil },
-	}
+	h := &Handlers{}
 	req := httptest.NewRequest(nethttp.MethodPost, "/api/v1/meetings", strings.NewReader(`{"channel_id":""}`))
 	req.Header.Set("Mattermost-User-ID", "host")
 	rr := httptest.NewRecorder()
@@ -214,17 +215,80 @@ func TestMeetingsCreate_RejectsMissingChannelOrDevice(t *testing.T) {
 	assert.Equal(t, nethttp.StatusBadRequest, rr.Code)
 }
 
-func TestMeetingsCreate_PropagatesAccessTokenError(t *testing.T) {
-	h := &Handlers{
-		AccessTokenFor:  func(string) (string, error) { return "", store.ErrNotFound },
-		IsChannelMember: func(_, _ string) bool { return true },
+func TestMeetingsCreate_MapsConnectionFailuresToContractCodes(t *testing.T) {
+	cases := []struct {
+		err    error
+		status int
+		code   string
+	}{
+		{connection.ErrNotConnected, nethttp.StatusUnauthorized, "reauth_required"},
+		{fmt.Errorf("%w: invalid_grant", connection.ErrReauthRequired), nethttp.StatusUnauthorized, "reauth_required"},
+		{fmt.Errorf("%w: audience", connection.ErrTokenRejected), nethttp.StatusBadGateway, "opentalk_token_rejected"},
+		{fmt.Errorf("%w: timeout", oidc.ErrUnavailable), nethttp.StatusServiceUnavailable, "opentalk_unavailable"},
+		{fmt.Errorf("%w: unauthorized_client", oidc.ErrRejected), nethttp.StatusBadGateway, "opentalk_error"},
 	}
-	body := strings.NewReader(`{"channel_id":"ch","device_secret":"d"}`)
-	req := httptest.NewRequest(nethttp.MethodPost, "/api/v1/meetings", body)
-	req.Header.Set("Mattermost-User-ID", "host")
-	rr := httptest.NewRecorder()
-	h.MeetingsCreate(rr, req)
-	assert.Equal(t, nethttp.StatusUnauthorized, rr.Code)
+	for _, tc := range cases {
+		t.Run(tc.code+"/"+tc.err.Error(), func(t *testing.T) {
+			api := &plugintest.API{}
+			api.On("KVGet", "meeting_ch-1").Return([]byte(nil), (*model.AppError)(nil))
+			h, _ := createHandlers(api, "http://unused.invalid")
+			h.Connections = fakeConnections{err: tc.err}
+			var logged []string
+			h.LogWarn = func(msg string, args ...any) { logged = append(logged, fmt.Sprint(append([]any{msg}, args...)...)) }
+
+			rr := postCreate(h)
+
+			assert.Equal(t, tc.status, rr.Code)
+			assert.JSONEq(t, `{"error":"`+tc.code+`"}`, rr.Body.String())
+			require.Len(t, logged, 1, "the cause reaches the server log only")
+			assert.Contains(t, logged[0], tc.err.Error())
+		})
+	}
+}
+
+func TestMeetingsCreate_ControllerFailuresAreClassified(t *testing.T) {
+	cases := []struct {
+		name   string
+		status int
+		body   string
+		want   int
+		code   string
+	}{
+		{"controller down behind its proxy", nethttp.StatusBadGateway, "", nethttp.StatusServiceUnavailable, "opentalk_unavailable"},
+		{"other controller error", nethttp.StatusConflict, `{"code":"conflict","message":"x"}`, nethttp.StatusBadGateway, "opentalk_error"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			otSrv := httptest.NewServer(nethttp.HandlerFunc(func(w nethttp.ResponseWriter, _ *nethttp.Request) {
+				w.WriteHeader(tc.status)
+				_, _ = w.Write([]byte(tc.body))
+			}))
+			t.Cleanup(otSrv.Close)
+			api := &plugintest.API{}
+			api.On("KVGet", "meeting_ch-1").Return([]byte(nil), (*model.AppError)(nil))
+			h, _ := createHandlers(api, otSrv.URL)
+
+			rr := postCreate(h)
+
+			assert.Equal(t, tc.want, rr.Code)
+			assert.JSONEq(t, `{"error":"`+tc.code+`"}`, rr.Body.String())
+		})
+	}
+}
+
+// Joining a running meeting through the 409 needs no OpenTalk token, so a dead connection must not block it.
+func TestMeetingsCreate_ExistingMeetingNeedsNoToken(t *testing.T) {
+	existing, err := json.Marshal(&store.ActiveMeeting{ChannelID: "ch-1", RoomID: "room-running", HostUserID: "other"})
+	require.NoError(t, err)
+	api := &plugintest.API{}
+	api.On("KVGet", "meeting_ch-1").Return(existing, (*model.AppError)(nil))
+	h, _ := createHandlers(api, "http://unused.invalid")
+	h.Connections = fakeConnections{err: connection.ErrReauthRequired}
+
+	rr := postCreate(h)
+
+	require.Equal(t, nethttp.StatusConflict, rr.Code, rr.Body.String())
+	assert.Contains(t, rr.Body.String(), "room-running")
 }
 
 func TestMeetingsCreate_RejectsNonMember(t *testing.T) {
@@ -257,12 +321,15 @@ func joinHandlers(t *testing.T, otURL string, isConnected bool) *Handlers {
 	require.NoError(t, err)
 	api.On("KVGet", "meeting_ch-1").Return(raw, nil)
 	api.On("KVGet", "dismiss_ch-1_"+stubRoomID).Return([]byte(nil), nil)
+	conns := fakeConnections{token: "tok-xyz"}
+	if !isConnected {
+		conns.err = connection.ErrNotConnected
+	}
 	return &Handlers{
 		Store:           store.New(api),
 		OpenTalk:        opentalk.NewClient(otURL),
 		RoomserverURL:   "wss://rs.example",
-		AccessTokenFor:  func(_ string) (string, error) { return "tok-xyz", nil },
-		IsConnected:     func(_ string) bool { return isConnected },
+		Connections:     conns,
 		IsChannelMember: func(_, _ string) bool { return true },
 	}
 }
@@ -304,6 +371,29 @@ func TestMeetingsJoin_NonHostStartsAnonymously(t *testing.T) {
 				"the display name goes into signaling, not /start")
 		})
 	}
+}
+
+func TestMeetingsJoin_HostWithoutConnectionJoinsAsGuest(t *testing.T) {
+	otSrv, calls := stubOpenTalkServer(t)
+	h := joinHandlers(t, otSrv.URL, false)
+
+	rr := postJoin(h, "u-host")
+
+	require.Equal(t, nethttp.StatusOK, rr.Code, rr.Body.String())
+	require.Len(t, *calls, 1)
+	assert.Empty(t, (*calls)[0].auth)
+}
+
+func TestMeetingsJoin_HostWithDeadConnectionMustReconnect(t *testing.T) {
+	otSrv, calls := stubOpenTalkServer(t)
+	h := joinHandlers(t, otSrv.URL, true)
+	h.Connections = fakeConnections{err: connection.ErrReauthRequired}
+
+	rr := postJoin(h, "u-host")
+
+	assert.Equal(t, nethttp.StatusUnauthorized, rr.Code)
+	assert.JSONEq(t, `{"error":"reauth_required"}`, rr.Body.String())
+	assert.Empty(t, *calls)
 }
 
 func TestMeetingsJoin_StartFailureIsBadGateway(t *testing.T) {
@@ -644,12 +734,12 @@ func TestEndMeetingFor_DeletesEvent(t *testing.T) {
 	api.On("KVDelete", "dismiss_ch-1_"+stubRoomID).Return(nil)
 
 	h := &Handlers{
-		Store:          store.New(api),
-		OpenTalk:       opentalk.NewClient(otSrv.URL),
-		AccessTokenFor: func(_ string) (string, error) { return "host-tok", nil },
+		Store:       store.New(api),
+		OpenTalk:    opentalk.NewClient(otSrv.URL),
+		Connections: fakeConnections{token: "host-tok"},
 	}
 
-	_, err := h.endMeetingFor(am)
+	_, err := h.endMeetingFor(context.Background(), am)
 	require.NoError(t, err)
 	require.Len(t, *calls, 1)
 	assert.Equal(t, nethttp.MethodDelete, (*calls)[0].method)
@@ -680,15 +770,15 @@ func TestEndMeetingFor_DeleteEventFailureIsNonFatal(t *testing.T) {
 
 	var broadcasts []string
 	h := &Handlers{
-		Store:          store.New(api),
-		OpenTalk:       opentalk.NewClient(otSrv.URL),
-		AccessTokenFor: func(_ string) (string, error) { return "tok", nil },
+		Store:       store.New(api),
+		OpenTalk:    opentalk.NewClient(otSrv.URL),
+		Connections: fakeConnections{token: "tok"},
 		BroadcastFunc: func(event string, _ map[string]any, _ *model.WebsocketBroadcast) {
 			broadcasts = append(broadcasts, event)
 		},
 	}
 
-	_, err := h.endMeetingFor(am)
+	_, err := h.endMeetingFor(context.Background(), am)
 	require.NoError(t, err, "DeleteEvent failure must not propagate")
 	assert.Contains(t, broadcasts, "meeting_ended")
 	api.AssertCalled(t, "KVDelete", "meeting_ch-1")
@@ -779,7 +869,7 @@ func TestEndMeetingFor_DeletesDismissals(t *testing.T) {
 
 	h := &Handlers{Store: store.New(api)}
 
-	_, err := h.endMeetingFor(am)
+	_, err := h.endMeetingFor(context.Background(), am)
 	require.NoError(t, err)
 	api.AssertCalled(t, "KVDelete", "dismiss_ch-1_room-1")
 }

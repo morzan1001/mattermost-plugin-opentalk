@@ -2,11 +2,12 @@ package http
 
 import (
 	"encoding/json"
+	"errors"
 	nethttp "net/http"
 
 	"github.com/mattermost/mattermost/server/public/model"
 
-	"github.com/morzan1001/mattermost-plugin-opentalk/server/store"
+	"github.com/morzan1001/mattermost-plugin-opentalk/server/connection"
 )
 
 type meResponse struct {
@@ -24,21 +25,20 @@ type meResponse struct {
 func (h *Handlers) Me(w nethttp.ResponseWriter, r *nethttp.Request) {
 	mmUserID := r.Header.Get("Mattermost-User-ID")
 	if mmUserID == "" {
-		nethttp.Error(w, "unauthorized", nethttp.StatusUnauthorized)
+		writeError(w, nethttp.StatusUnauthorized, codeUnauthorized)
 		return
 	}
 
-	info, err := h.Store.LoadUserInfo(h.EncryptionKey, mmUserID)
+	info, err := h.Connections.Load(mmUserID)
 	resp := meResponse{Connected: false}
-	switch err {
-	case nil:
+	switch {
+	case err == nil:
 		resp.Connected = true
 		resp.Email = info.OpenTalkEmail
 		resp.Sub = info.OpenTalkSub
-	case store.ErrNotFound:
-		// stay disconnected
+	case errors.Is(err, connection.ErrNotConnected), errors.Is(err, connection.ErrReauthRequired):
 	default:
-		h.internalError(w, "Me: LoadUserInfo", err, nethttp.StatusInternalServerError, "lookup failed")
+		h.internalError(w, "Me: Load", err, nethttp.StatusInternalServerError, "lookup failed")
 		return
 	}
 
@@ -63,7 +63,7 @@ type ringtoneRequest struct {
 func (h *Handlers) Ringtone(w nethttp.ResponseWriter, r *nethttp.Request) {
 	mmUserID := r.Header.Get("Mattermost-User-ID")
 	if mmUserID == "" {
-		nethttp.Error(w, "unauthorized", nethttp.StatusUnauthorized)
+		writeError(w, nethttp.StatusUnauthorized, codeUnauthorized)
 		return
 	}
 

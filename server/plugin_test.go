@@ -1,18 +1,14 @@
 package main
 
 import (
-	"encoding/json"
 	"testing"
-	"time"
 
 	"github.com/mattermost/mattermost/server/public/model"
 	"github.com/mattermost/mattermost/server/public/plugin/plugintest"
 	"github.com/mattermost/mattermost/server/public/plugin/plugintest/mock"
-	"github.com/mattermost/mattermost/server/public/pluginapi"
 	"github.com/stretchr/testify/assert"
-	"github.com/stretchr/testify/require"
 
-	"github.com/morzan1001/mattermost-plugin-opentalk/server/crypto"
+	"github.com/morzan1001/mattermost-plugin-opentalk/server/oidc"
 	"github.com/morzan1001/mattermost-plugin-opentalk/server/post"
 	"github.com/morzan1001/mattermost-plugin-opentalk/server/store"
 )
@@ -101,46 +97,33 @@ func TestPlugin_NotificationWillBePushed(t *testing.T) {
 	})
 }
 
-var testEncKey = []byte("0123456789abcdef0123456789abcdef")
+func TestPlugin_UserHasBeenDeactivated(t *testing.T) {
+	deactivated := &model.User{Id: "u1"}
 
-func TestPlugin_AccessTokenFor_ReturnsCachedTokenIfStillValid(t *testing.T) {
-	api := &plugintest.API{}
+	t.Run("ends the connection", func(t *testing.T) {
+		api := &plugintest.API{}
+		api.On("KVGet", store.UserInfoKey("u1")).Return([]byte(nil), (*model.AppError)(nil))
+		api.On("KVDelete", store.UserInfoKey("u1")).Return((*model.AppError)(nil))
+		api.On("PublishWebSocketEvent", "user_connected_state", map[string]any{"mm_user_id": "u1", "connected": false},
+			&model.WebsocketBroadcast{UserId: "u1"}).Return()
+		p := &Plugin{store: store.New(api)}
+		p.SetAPI(api)
+		p.runtime.Store(&runtimeConfig{
+			cfg:  &Configuration{TokenEncryptionKey: "0123456789abcdef0123456789abcdef"},
+			oidc: oidc.NewClient(oidc.Config{Issuer: "https://keycloak.example/realms/opentalk", ClientID: "c"}),
+		})
 
-	info := &store.UserInfo{
-		MattermostUserID: "u1",
-		AccessToken:      "still-valid-token",
-		RefreshToken:     "rt",
-		AccessExpiry:     time.Now().Add(10 * time.Minute),
-	}
-	raw, err := json.Marshal(info)
-	require.NoError(t, err)
-	enc, err := crypto.Encrypt(testEncKey, raw, []byte(store.UserInfoKey("u1")))
-	require.NoError(t, err)
+		p.UserHasBeenDeactivated(nil, deactivated)
+		api.AssertExpectations(t)
+	})
 
-	api.On("KVGet", mock.AnythingOfType("string")).Return(enc, nil)
+	t.Run("removes the tokens while the plugin is not configured", func(t *testing.T) {
+		api := &plugintest.API{}
+		api.On("KVDelete", store.UserInfoKey("u1")).Return((*model.AppError)(nil))
+		p := &Plugin{store: store.New(api)}
+		p.SetAPI(api)
 
-	p := &Plugin{}
-	p.SetAPI(api)
-	p.client = pluginapi.NewClient(api, nil)
-	p.store = store.New(api)
-	p.runtime.Store(&runtimeConfig{cfg: &Configuration{TokenEncryptionKey: string(testEncKey)}})
-
-	tok, err := p.accessTokenFor("u1")
-	require.NoError(t, err)
-	assert.Equal(t, "still-valid-token", tok)
-}
-
-func TestPlugin_AccessTokenFor_PropagatesNotFound(t *testing.T) {
-	api := &plugintest.API{}
-	api.On("KVGet", mock.AnythingOfType("string")).Return([]byte(nil), nil)
-
-	p := &Plugin{}
-	p.SetAPI(api)
-	p.client = pluginapi.NewClient(api, nil)
-	p.store = store.New(api)
-	p.runtime.Store(&runtimeConfig{cfg: &Configuration{TokenEncryptionKey: string(testEncKey)}})
-
-	_, err := p.accessTokenFor("absent-user")
-	require.Error(t, err)
-	assert.ErrorIs(t, err, store.ErrNotFound)
+		p.UserHasBeenDeactivated(nil, deactivated)
+		api.AssertExpectations(t)
+	})
 }

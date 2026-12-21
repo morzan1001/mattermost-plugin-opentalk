@@ -4,6 +4,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mattermost/mattermost/server/public/model"
 	"github.com/mattermost/mattermost/server/public/plugin/plugintest"
 	"github.com/mattermost/mattermost/server/public/plugin/plugintest/mock"
 	"github.com/stretchr/testify/assert"
@@ -18,6 +19,8 @@ func TestUserInfo_RoundTrip(t *testing.T) {
 
 	info := &UserInfo{
 		MattermostUserID: "mm-user-id-1",
+		Issuer:           "https://keycloak.example/realms/opentalk",
+		ClientID:         "mattermost-plugin-opentalk",
 		OpenTalkSub:      "kc-sub-xyz",
 		OpenTalkEmail:    "alice@example.com",
 		AccessToken:      "access-jwt",
@@ -27,9 +30,7 @@ func TestUserInfo_RoundTrip(t *testing.T) {
 	}
 
 	var stored []byte
-	api.On("KVSetWithExpiry",
-		UserInfoKey("mm-user-id-1"),
-		mock.Anything, int64(0)).
+	api.On("KVSetWithExpiry", UserInfoKey("mm-user-id-1"), mock.Anything, int64(0)).
 		Run(func(args mock.Arguments) { stored = args.Get(1).([]byte) }).
 		Return(nil)
 
@@ -37,34 +38,38 @@ func TestUserInfo_RoundTrip(t *testing.T) {
 	assert.NotEmpty(t, stored)
 	assert.NotContains(t, string(stored), "refresh-jwt", "tokens must be encrypted at rest")
 
-	api.On("KVGet", UserInfoKey("mm-user-id-1")).
-		Return(stored, nil)
+	api.On("KVGet", UserInfoKey("mm-user-id-1")).Return(stored, nil)
 
-	got, err := s.LoadUserInfo(testKey, "mm-user-id-1")
+	got, raw, err := s.LoadUserInfo(testKey, "mm-user-id-1")
 	require.NoError(t, err)
-	assert.Equal(t, info.MattermostUserID, got.MattermostUserID)
-	assert.Equal(t, info.OpenTalkSub, got.OpenTalkSub)
-	assert.Equal(t, info.AccessToken, got.AccessToken)
-	assert.Equal(t, info.RefreshToken, got.RefreshToken)
-	assert.WithinDuration(t, info.AccessExpiry, got.AccessExpiry, time.Second)
+	assert.Equal(t, stored, raw, "the stored value is the CAS precondition")
+	assert.Equal(t, info, got)
+}
+
+func TestUserInfo_KeyIsVersioned(t *testing.T) {
+	assert.Regexp(t, `^user_info_v2_[0-9a-f]{16}$`, UserInfoKey("mm-user"))
 }
 
 func TestUserInfo_LoadMissingReturnsNotFound(t *testing.T) {
 	api := &plugintest.API{}
 	api.On("KVGet", UserInfoKey("absent")).Return([]byte(nil), nil)
 
-	s := New(api)
-	_, err := s.LoadUserInfo(testKey, "absent")
+	_, _, err := New(api).LoadUserInfo(testKey, "absent")
 	assert.ErrorIs(t, err, ErrNotFound)
 }
 
-func TestUserInfo_DeleteUserInfo(t *testing.T) {
+func TestUserInfo_UndecryptableRecordReturnsItsValue(t *testing.T) {
 	api := &plugintest.API{}
-	api.On("KVDelete", UserInfoKey("mm-user")).Return(nil)
-
 	s := New(api)
-	require.NoError(t, s.DeleteUserInfo("mm-user"))
-	api.AssertExpectations(t)
+	var stored []byte
+	api.On("KVSetWithExpiry", UserInfoKey("u1"), mock.Anything, int64(0)).
+		Run(func(args mock.Arguments) { stored = args.Get(1).([]byte) }).Return(nil)
+	require.NoError(t, s.SaveUserInfo(testKey, &UserInfo{MattermostUserID: "u1"}))
+	api.On("KVGet", UserInfoKey("u1")).Return(stored, nil)
+
+	_, raw, err := s.LoadUserInfo([]byte("a-regenerated-key-a-regenerated-key"), "u1")
+	assert.ErrorIs(t, err, ErrUndecryptable)
+	assert.Equal(t, stored, raw)
 }
 
 func TestUserInfo_CiphertextIsBoundToItsUser(t *testing.T) {
@@ -78,6 +83,31 @@ func TestUserInfo_CiphertextIsBoundToItsUser(t *testing.T) {
 	require.NoError(t, s.SaveUserInfo(testKey, &UserInfo{MattermostUserID: "victim", RefreshToken: "victim-rt"}))
 
 	api.On("KVGet", UserInfoKey("attacker")).Return(victimRecord, nil)
-	_, err := s.LoadUserInfo(testKey, "attacker")
-	assert.Error(t, err, "a record copied onto another user's key must not decrypt")
+	_, _, err := s.LoadUserInfo(testKey, "attacker")
+	assert.ErrorIs(t, err, ErrUndecryptable, "a record copied onto another user's key must not decrypt")
+}
+
+func TestUserInfo_SaveCASUsesThePreviousValue(t *testing.T) {
+	api := &plugintest.API{}
+	prev := []byte("previous-ciphertext")
+	api.On("KVSetWithOptions", UserInfoKey("u1"), mock.Anything, mock.MatchedBy(func(o model.PluginKVSetOptions) bool {
+		return o.Atomic && string(o.OldValue) == string(prev) && o.ExpireInSeconds == 0
+	})).Return(false, (*model.AppError)(nil))
+
+	ok, err := New(api).SaveUserInfoCAS(testKey, &UserInfo{MattermostUserID: "u1"}, prev)
+	require.NoError(t, err)
+	assert.False(t, ok)
+}
+
+func TestUserInfo_Delete(t *testing.T) {
+	api := &plugintest.API{}
+	api.On("KVDelete", UserInfoKey("mm-user")).Return(nil)
+	api.On("KVCompareAndDelete", UserInfoKey("mm-user"), []byte("prev")).Return(true, (*model.AppError)(nil))
+
+	s := New(api)
+	require.NoError(t, s.DeleteUserInfo("mm-user"))
+	ok, err := s.DeleteUserInfoCAS("mm-user", []byte("prev"))
+	require.NoError(t, err)
+	assert.True(t, ok)
+	api.AssertExpectations(t)
 }

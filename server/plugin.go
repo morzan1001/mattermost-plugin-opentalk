@@ -17,9 +17,9 @@ import (
 	"github.com/mattermost/mattermost/server/public/pluginapi"
 
 	"github.com/morzan1001/mattermost-plugin-opentalk/server/command"
+	"github.com/morzan1001/mattermost-plugin-opentalk/server/connection"
 	pluginhttp "github.com/morzan1001/mattermost-plugin-opentalk/server/http"
 	"github.com/morzan1001/mattermost-plugin-opentalk/server/i18n"
-	"github.com/morzan1001/mattermost-plugin-opentalk/server/oidc"
 	"github.com/morzan1001/mattermost-plugin-opentalk/server/opentalk"
 	"github.com/morzan1001/mattermost-plugin-opentalk/server/post"
 	"github.com/morzan1001/mattermost-plugin-opentalk/server/reaper"
@@ -48,7 +48,6 @@ type Plugin struct {
 	reaper *reaper.Reaper
 
 	channelLocks sync.Map
-	userLocks    sync.Map
 }
 
 // channelMembersOf pages through every member of a channel and returns the
@@ -141,14 +140,13 @@ func (p *Plugin) ExecuteCommand(c *plugin.Context, args *model.CommandArgs) (*mo
 	h := &command.Handler{
 		API:            p.API,
 		Store:          p.store,
-		OIDCClient:     rc.oidc,
+		Connections:    p.connections(rc),
 		EncryptionKey:  []byte(cfg.TokenEncryptionKey),
 		SiteURL:        p.getSiteURL(),
 		PluginID:       pluginID,
 		FrontendURL:    cfg.OpenTalkFrontendURL,
 		MeetingCreator: p.CreateMeeting,
 		OpenTalk:       rc.openTalk,
-		AccessTokenFor: p.accessTokenFor,
 		PostGetter: func(postID string) (*model.Post, error) {
 			mp, appErr := p.API.GetPost(postID)
 			if appErr != nil {
@@ -199,15 +197,31 @@ func (p *Plugin) NotificationWillBePushed(push *model.PushNotification, mmUserID
 	return nil, ""
 }
 
-// UserHasBeenDeactivated purges the deactivated user's encrypted UserInfo so a
-// live OIDC refresh token does not linger in the KV store after the account is
-// gone. Best-effort; failures are logged.
+// UserHasBeenDeactivated ends the deactivated user's OpenTalk connection, so a
+// live offline token neither lingers in the KV store nor at the IdP.
 func (p *Plugin) UserHasBeenDeactivated(_ *plugin.Context, user *model.User) {
 	if user == nil {
 		return
 	}
-	if err := p.store.DeleteUserInfo(user.Id); err != nil {
-		p.API.LogWarn("[opentalk] UserHasBeenDeactivated: DeleteUserInfo failed", "user", user.Id, "err", err.Error())
+	rc := p.runtime.Load()
+	if rc == nil {
+		// Without a configuration nothing can be revoked, but the tokens still must go.
+		if err := p.store.DeleteUserInfo(user.Id); err != nil {
+			p.API.LogWarn("[opentalk] UserHasBeenDeactivated: DeleteUserInfo failed", "user", user.Id, "err", err.Error())
+		}
+		return
+	}
+	if err := p.connections(rc).Disconnect(context.Background(), user.Id); err != nil {
+		p.API.LogWarn("[opentalk] UserHasBeenDeactivated: Disconnect failed", "user", user.Id, "err", err.Error())
+	}
+}
+
+func (p *Plugin) connections(rc *runtimeConfig) *connection.Manager {
+	return &connection.Manager{
+		API:           p.API,
+		Store:         p.store,
+		EncryptionKey: []byte(rc.cfg.TokenEncryptionKey),
+		OIDC:          rc.oidc,
 	}
 }
 
@@ -257,13 +271,13 @@ func (p *Plugin) ServeHTTP(c *plugin.Context, w nethttp.ResponseWriter, r *netht
 			p.API.PublishWebSocketEvent(event, payload, b)
 		},
 
+		Connections:   p.connections(rc),
 		OpenTalk:      rc.openTalk,
 		RoomserverURL: cfg.OpenTalkRoomserverURL,
 		Defaults: pluginhttp.MeetingDefaults{
 			EnableSIP:   cfg.DefaultEnableSIP,
 			WaitingRoom: cfg.DefaultWaitingRoom,
 		},
-		AccessTokenFor: p.accessTokenFor,
 
 		BotUserID:   p.botUserID,
 		FrontendURL: cfg.OpenTalkFrontendURL,
@@ -289,11 +303,6 @@ func (p *Plugin) ServeHTTP(c *plugin.Context, w nethttp.ResponseWriter, r *netht
 			return displayNameOf(u)
 		},
 		LocaleOf: p.localeOf,
-
-		IsConnected: func(mmUserID string) bool {
-			_, err := p.store.LoadUserInfo([]byte(cfg.TokenEncryptionKey), mmUserID)
-			return err == nil
-		},
 
 		PostGetter: func(postID string) (*model.Post, error) {
 			pp, appErr := p.API.GetPost(postID)
@@ -338,11 +347,6 @@ func (p *Plugin) CreateMeeting(channelID, mmUserID string) (*store.ActiveMeeting
 	rc := p.runtime.Load()
 	cfg := rc.cfg
 
-	token, err := p.accessTokenFor(mmUserID)
-	if err != nil {
-		return nil, fmt.Errorf("access token: %w", err)
-	}
-
 	release := p.acquireChannelLock(channelID)
 	defer release()
 
@@ -371,12 +375,19 @@ func (p *Plugin) CreateMeeting(channelID, mmUserID string) (*store.ActiveMeeting
 	if cfg.DefaultWaitingRoom {
 		guestAccess = opentalk.GuestAccessWaitingRoom
 	}
-	event, err := ot.CreateEvent(token, opentalk.CreateEventRequest{
-		Title: i18n.T(hostLocale, i18n.Translatable{
-			DE: "Mattermost-Meeting",
-			EN: "Mattermost meeting",
-		}),
-		GuestAccess: guestAccess,
+	var token string
+	var event *opentalk.Event
+	err = p.connections(rc).WithAccessToken(context.Background(), mmUserID, func(tok string) error {
+		var cErr error
+		token = tok
+		event, cErr = ot.CreateEvent(tok, opentalk.CreateEventRequest{
+			Title: i18n.T(hostLocale, i18n.Translatable{
+				DE: "Mattermost-Meeting",
+				EN: "Mattermost meeting",
+			}),
+			GuestAccess: guestAccess,
+		})
+		return cErr
 	})
 	if err != nil {
 		return nil, fmt.Errorf("create event: %w", err)
@@ -553,39 +564,4 @@ func (p *Plugin) localeOf(mmUserID string) string {
 		return ""
 	}
 	return u.Locale
-}
-
-// accessTokenFor returns a fresh OIDC access token for the given Mattermost
-// user, transparently refreshing it via the IdP if the cached token is
-// (about to be) expired. If a refresh occurs, the rotated UserInfo is
-// persisted; persistence failures are logged but don't block the caller —
-// we still return the working in-memory token.
-func (p *Plugin) accessTokenFor(mmUserID string) (string, error) {
-	// Serialize per user so two concurrent callers don't both refresh and race
-	// their SaveUserInfo writes -- with a rotating refresh token the loser's
-	// stored token would be invalidated. The second caller re-loads under the
-	// lock and sees the already-refreshed token.
-	mu, _ := p.userLocks.LoadOrStore(mmUserID, &sync.Mutex{})
-	m := mu.(*sync.Mutex)
-	m.Lock()
-	defer m.Unlock()
-
-	rc := p.runtime.Load()
-	encKey := []byte(rc.cfg.TokenEncryptionKey)
-
-	info, err := p.store.LoadUserInfo(encKey, mmUserID)
-	if err != nil {
-		return "", err
-	}
-
-	fresh, err := oidc.EnsureFreshToken(context.Background(), rc.oidc, info)
-	if err != nil {
-		return "", err
-	}
-	if fresh != info {
-		if saveErr := p.store.SaveUserInfo(encKey, fresh); saveErr != nil {
-			p.API.LogWarn("failed to persist refreshed UserInfo", "err", saveErr.Error())
-		}
-	}
-	return fresh.AccessToken, nil
 }

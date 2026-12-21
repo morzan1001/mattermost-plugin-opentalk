@@ -1,16 +1,24 @@
 package http
 
 import (
+	"context"
 	nethttp "net/http"
-	"time"
 
 	"github.com/google/uuid"
 	"github.com/mattermost/mattermost/server/public/model"
+	"golang.org/x/oauth2"
 
 	"github.com/morzan1001/mattermost-plugin-opentalk/server/oidc"
 	"github.com/morzan1001/mattermost-plugin-opentalk/server/opentalk"
 	"github.com/morzan1001/mattermost-plugin-opentalk/server/store"
 )
+
+// Connections is the users' OpenTalk connections, implemented by connection.Manager.
+type Connections interface {
+	Load(mmUserID string) (*store.UserInfo, error)
+	WithAccessToken(ctx context.Context, mmUserID string, call func(token string) error) error
+	CompleteConnect(ctx context.Context, mmUserID string, tok *oauth2.Token, info *oidc.UserInfo) error
+}
 
 // Handlers bundles the dependencies that HTTP handlers need.
 // Constructed once per ServeHTTP invocation by the Plugin.
@@ -20,10 +28,10 @@ type Handlers struct {
 	EncryptionKey []byte
 	BroadcastFunc func(event string, payload map[string]any, broadcast *model.WebsocketBroadcast)
 
-	OpenTalk       *opentalk.Client
-	RoomserverURL  string
-	Defaults       MeetingDefaults
-	AccessTokenFor func(mmUserID string) (string, error)
+	Connections   Connections
+	OpenTalk      *opentalk.Client
+	RoomserverURL string
+	Defaults      MeetingDefaults
 
 	BotUserID   string
 	FrontendURL string
@@ -36,9 +44,6 @@ type Handlers struct {
 	// LocaleOf returns the MM locale string for a user. Empty string is
 	// treated as English by i18n.T.
 	LocaleOf func(mmUserID string) string
-
-	// IsConnected distinguishes registered users from guests.
-	IsConnected func(mmUserID string) bool
 
 	PostGetter  func(postID string) (*model.Post, error)
 	PostUpdater func(p *model.Post) error
@@ -104,9 +109,7 @@ const successPage = `<!DOCTYPE html>
 </body></html>`
 
 // OAuthCallback completes the OIDC auth-code flow: it consumes the one-shot
-// state, exchanges the code for tokens, fetches userinfo, persists an encrypted
-// UserInfo record, and broadcasts a user_connected_state WebSocket event so the
-// webapp can update its UI without a refresh.
+// state, exchanges the code for tokens and userinfo, and stores the connection.
 func (h *Handlers) OAuthCallback(w nethttp.ResponseWriter, r *nethttp.Request) {
 	state := r.URL.Query().Get("state")
 	code := r.URL.Query().Get("code")
@@ -126,26 +129,9 @@ func (h *Handlers) OAuthCallback(w nethttp.ResponseWriter, r *nethttp.Request) {
 		return
 	}
 
-	saveErr := h.Store.SaveUserInfo(h.EncryptionKey, &store.UserInfo{
-		MattermostUserID: st.MattermostUserID,
-		OpenTalkSub:      info.Sub,
-		OpenTalkEmail:    info.Email,
-		AccessToken:      tok.AccessToken,
-		RefreshToken:     tok.RefreshToken,
-		AccessExpiry:     tok.Expiry,
-		ConnectedAt:      time.Now().UTC(),
-	})
-	if saveErr != nil {
-		h.internalError(w, "OAuthCallback: SaveUserInfo", saveErr, nethttp.StatusInternalServerError, "store user info failed")
+	if err := h.Connections.CompleteConnect(r.Context(), st.MattermostUserID, tok, info); err != nil {
+		h.internalError(w, "OAuthCallback: CompleteConnect", err, nethttp.StatusInternalServerError, "store user info failed")
 		return
-	}
-
-	if h.BroadcastFunc != nil {
-		h.BroadcastFunc("user_connected_state", map[string]any{
-			"mm_user_id": st.MattermostUserID,
-			"connected":  true,
-			"email":      info.Email,
-		}, &model.WebsocketBroadcast{UserId: st.MattermostUserID})
 	}
 
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")

@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/morzan1001/mattermost-plugin-opentalk/server/connection"
 	"github.com/morzan1001/mattermost-plugin-opentalk/server/oidc"
 	"github.com/morzan1001/mattermost-plugin-opentalk/server/store"
 )
@@ -161,14 +162,18 @@ func TestOAuthCallback_ExchangesAndStoresUserInfo(t *testing.T) {
 	var broadcastedEvent string
 	var broadcastedPayload map[string]any
 	var broadcastedScope *model.WebsocketBroadcast
+	api.On("PublishWebSocketEvent", mock.Anything, mock.Anything, mock.Anything).Run(func(args mock.Arguments) {
+		broadcastedEvent = args.String(0)
+		broadcastedPayload = args.Get(1).(map[string]any)
+		broadcastedScope = args.Get(2).(*model.WebsocketBroadcast)
+	}).Return()
+	encKey := []byte("0123456789abcdef0123456789abcdef")
+	client := stubOIDCFullClient(t)
 	h := &Handlers{
-		Store:         store.New(api),
-		OIDC:          stubOIDCFullClient(t),
-		EncryptionKey: []byte("0123456789abcdef0123456789abcdef"),
-		BroadcastFunc: func(event string, payload map[string]any, b *model.WebsocketBroadcast) {
-			broadcastedEvent = event
-			broadcastedPayload = payload
-			broadcastedScope = b
+		Store: store.New(api),
+		OIDC:  client,
+		Connections: &connection.Manager{
+			API: api, Store: store.New(api), EncryptionKey: encKey, OIDC: client,
 		},
 	}
 

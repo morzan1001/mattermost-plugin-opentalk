@@ -1,19 +1,20 @@
 package command
 
 import (
+	"errors"
 	"fmt"
 
 	"github.com/mattermost/mattermost/server/public/model"
 
+	"github.com/morzan1001/mattermost-plugin-opentalk/server/connection"
 	"github.com/morzan1001/mattermost-plugin-opentalk/server/i18n"
-	"github.com/morzan1001/mattermost-plugin-opentalk/server/store"
 )
 
 func (h *Handler) info(args *model.CommandArgs) (*model.CommandResponse, *model.AppError) {
 	locale := h.localeOf(args.UserId)
 
-	info, err := h.Store.LoadUserInfo(h.EncryptionKey, args.UserId)
-	if err == store.ErrNotFound {
+	info, err := h.Connections.Load(args.UserId)
+	if errors.Is(err, connection.ErrNotConnected) || errors.Is(err, connection.ErrReauthRequired) {
 		return ephemeral(i18n.T(locale, i18n.Translatable{
 			DE: "Du bist nicht mit OpenTalk verbunden. /opentalk connect zum Starten.",
 			EN: "You are not connected to OpenTalk. Use /opentalk connect to get started.",
