@@ -82,4 +82,17 @@ describe('OpenTalk custom status', () => {
         expect(init.method).toBe('PUT');
         expect(JSON.parse(init.body)).toEqual(vacation);
     });
+
+    it('calls the Mattermost API under its subpath', async () => {
+        window.basename = '/chat';
+        try {
+            mockFetch.mockResolvedValue({ok: true, json: async () => ({props: {}})});
+            status.setOpenTalkStatus();
+            await flushPromises();
+
+            expect(mockFetch.mock.calls.map(([url]) => url)).toEqual(['/chat/api/v4/users/me', '/chat/api/v4/users/me/status/custom']);
+        } finally {
+            delete window.basename;
+        }
+    });
 });

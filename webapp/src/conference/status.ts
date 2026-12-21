@@ -1,4 +1,4 @@
-import {csrfHeaders} from '../client/rest';
+import {apiURL, csrfHeaders} from '../client/rest';
 import {t} from '../util/i18n';
 
 const PRIOR_STATUS_KEY = 'opentalk:prior-status:v1';
@@ -28,7 +28,7 @@ function writePriorStatus(status: CustomStatus | null): void {
 
 async function fetchCurrentStatus(): Promise<CustomStatus | null> {
     try {
-        const r = await fetch('/api/v4/users/me', {
+        const r = await fetch(apiURL('/users/me'), {
             method: 'GET',
             headers: {'X-Requested-With': 'XMLHttpRequest'},
             credentials: 'include',
@@ -69,7 +69,7 @@ async function setOpenTalkStatusAsync(epoch: number): Promise<void> {
     // MM 6+ rejects custom-status PUTs with a duration but no expires_at
     // (400 Bad Request). Send both.
     const expiresAt = new Date(Date.now() + (4 * 60 * 60 * 1000)).toISOString();
-    await fetch('/api/v4/users/me/status/custom', {
+    await fetch(apiURL('/users/me/status/custom'), {
         method: 'PUT',
         headers: {
             'Content-Type': 'application/json',
@@ -100,14 +100,14 @@ export function clearOpenTalkStatus(): void {
     const prior = readPriorStatus();
     writePriorStatus(null);
     if (!prior || !prior.emoji) {
-        fetch('/api/v4/users/me/status/custom', {
+        fetch(apiURL('/users/me/status/custom'), {
             method: 'DELETE',
             headers: csrfHeaders(),
             credentials: 'include',
         }).catch(() => { /* swallow */ });
         return;
     }
-    fetch('/api/v4/users/me/status/custom', {
+    fetch(apiURL('/users/me/status/custom'), {
         method: 'PUT',
         headers: {
             'Content-Type': 'application/json',

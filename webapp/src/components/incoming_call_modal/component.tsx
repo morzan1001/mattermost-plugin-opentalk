@@ -2,7 +2,7 @@ import type React from 'react';
 import {useEffect, useMemo, useRef, useState} from 'react';
 import {useDispatch, useSelector, useStore} from 'react-redux';
 
-import {dismissIncomingCall} from '../../client/rest';
+import {apiURL, dismissIncomingCall} from '../../client/rest';
 import {startConferenceConnection} from '../../conference/controller';
 import {useRingtone} from '../../hooks/use_ringtone';
 import {
@@ -189,7 +189,7 @@ const IncomingCallModal: React.FC = () => {
         return null;
     }
 
-    const avatarUrl = `/api/v4/users/${call.hostUserID}/image?_=${call.receivedAt}`;
+    const avatarUrl = `${apiURL(`/users/${call.hostUserID}/image`)}?_=${call.receivedAt}`;
     const initials = call.hostName.
         split(/\s+/).
         slice(0, 2).

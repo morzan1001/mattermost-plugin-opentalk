@@ -2,9 +2,8 @@ import type {Store, Action} from 'redux';
 
 import type {GlobalState} from '@mattermost/types/store';
 
-import {createMeeting, getOrCreateDeviceSecret} from '../../client/rest';
+import {createMeeting, getOrCreateDeviceSecret, pluginURL} from '../../client/rest';
 import {startConferenceConnection} from '../../conference/controller';
-import manifest from '../../manifest';
 import {noticeSet} from '../../store/slice_notice';
 import {selectCurrentDisplayName} from '../../util/display_name';
 import {t} from '../../util/i18n';
@@ -24,7 +23,7 @@ export function startMeetingAction(store: Store<GlobalState, Action>) {
         if (!selectOAuthConnected(store.getState())) {
             // Not connected: open the OAuth flow directly instead of telling the
             // user to type a slash command.
-            window.open(`/plugins/${manifest.id}/oauth/start`, '_blank', 'noopener');
+            window.open(pluginURL('/oauth/start'), '_blank', 'noopener');
             store.dispatch(noticeSet({
                 kind: 'info',
                 message: t({de: 'Verbinde dein OpenTalk-Konto im neuen Tab, dann erneut starten.', en: 'Connect your OpenTalk account in the new tab, then start again.'}),

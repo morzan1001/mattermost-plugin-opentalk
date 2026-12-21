@@ -1,6 +1,22 @@
 import manifest from '../manifest';
 
+declare global {
+    interface Window {
+
+        // The Mattermost subpath ('' at the root), set before any plugin loads.
+        basename?: string;
+    }
+}
+
 const pluginId: string = manifest.id;
+
+export function pluginURL(path: string): string {
+    return `${window.basename ?? ''}/plugins/${pluginId}${path}`;
+}
+
+export function apiURL(path: string): string {
+    return `${window.basename ?? ''}/api/v4${path}`;
+}
 
 export interface CreateMeetingResponse {
     room_id: string;
@@ -24,10 +40,6 @@ export async function getConnectionStatus(): Promise<MeResponse> {
         return {connected: false};
     }
     return r.json();
-}
-
-function pluginURL(path: string): string {
-    return `/plugins/${pluginId}${path}`;
 }
 
 // Mirrors Client4: with strict CSRF enforcement Mattermost rejects cookie-authenticated writes lacking X-CSRF-Token.

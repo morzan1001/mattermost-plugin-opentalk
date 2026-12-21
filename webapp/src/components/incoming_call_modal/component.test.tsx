@@ -2,7 +2,10 @@ import {render, screen, fireEvent, act} from '@testing-library/react';
 import {Provider} from 'react-redux';
 import {createStore} from 'redux';
 
-jest.mock('../../client/rest');
+jest.mock('../../client/rest', () => ({
+    ...jest.requireActual('../../client/rest'),
+    dismissIncomingCall: jest.fn(),
+}));
 jest.mock('../../conference/controller');
 jest.mock('../../hooks/use_ringtone', () => {
     const start = jest.fn();
@@ -493,6 +496,22 @@ describe('IncomingCallModal', () => {
     });
 
     describe('avatar fallback', () => {
+        it('loads the host avatar under the Mattermost subpath', () => {
+            window.basename = '/chat';
+            try {
+                const receivedAt = Date.now();
+                const store = makeStore(
+                    {status: 'idle'},
+                    {byChannelID: {'ch-1': makeCall({hostName: 'Alice Tester', receivedAt})}},
+                );
+                renderModal(store);
+
+                expect(screen.getByAltText('Alice Tester')).toHaveAttribute('src', `/chat/api/v4/users/host-user-1/image?_=${receivedAt}`);
+            } finally {
+                delete window.basename;
+            }
+        });
+
         it('swaps the avatar image to host initials on image error', () => {
             const store = makeStore(
                 {status: 'idle'},

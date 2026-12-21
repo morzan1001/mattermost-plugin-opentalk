@@ -1,4 +1,32 @@
-import {createMeeting, dismissIncomingCall, endMeeting, heartbeat, joinMeeting, setRingtonePref} from './rest';
+import {apiURL, createMeeting, dismissIncomingCall, endMeeting, heartbeat, joinMeeting, pluginURL, setRingtonePref} from './rest';
+
+describe('URLs under a Mattermost subpath', () => {
+    afterEach(() => {
+        delete window.basename;
+    });
+
+    it('stay root-absolute when Mattermost runs at the root', () => {
+        window.basename = '';
+        expect(pluginURL('/api/v1/me')).toBe('/plugins/com.github.morzan1001.mattermost-plugin-opentalk/api/v1/me');
+        expect(apiURL('/users/me')).toBe('/api/v4/users/me');
+    });
+
+    it('carry the subpath', () => {
+        window.basename = '/chat';
+        expect(pluginURL('/oauth/start')).toBe('/chat/plugins/com.github.morzan1001.mattermost-plugin-opentalk/oauth/start');
+        expect(apiURL('/users/me/status/custom')).toBe('/chat/api/v4/users/me/status/custom');
+    });
+
+    it('reach the plugin API under the subpath', async () => {
+        window.basename = '/chat';
+        const mockFetch = jest.fn().mockResolvedValue({ok: true});
+        global.fetch = mockFetch;
+
+        await heartbeat('ch-1');
+
+        expect(mockFetch.mock.calls[0][0]).toBe('/chat/plugins/com.github.morzan1001.mattermost-plugin-opentalk/api/v1/meetings/heartbeat');
+    });
+});
 
 describe('joinMeeting', () => {
     const mockFetch = jest.fn();
