@@ -15,7 +15,7 @@ import {
     startLocalScreenShare,
     stopLocalScreenShare,
 } from './local_media';
-import {commandErrorMessage, endedNotice, reportFailure} from './notices';
+import {commandErrorMessage, endedNotice, reportFailure, reportMediaFailure} from './notices';
 import {cancelRejoin, noteDrop, rejoinChannelID, resetDrops, startRejoin, type RejoinTarget} from './rejoin';
 import {JoinCancelledError, SessionEndedError, type LivekitAccess} from './signaling/conference_room';
 import type {Participant} from './signaling/modules/core';
@@ -445,10 +445,10 @@ function bringUpLiveKit(access: LivekitAccess, store: AnyStore, opts: LiveKitOpt
                         store.dispatch(setMicEnabled(true));
                     }
                 }).
-                catch((err: Error) => {
-                    // Mic-permission denial just leaves us muted; no need to crash.
-                    // eslint-disable-next-line no-console
-                    console.warn('[opentalk] enableMic failed:', err.message);
+                catch((err: unknown) => {
+                    if (isCurrent()) {
+                        reportMediaFailure(store.dispatch, 'mic', err);
+                    }
                 }).
                 finally(() => {
                     if (isCurrent()) {
@@ -469,9 +469,10 @@ function bringUpLiveKit(access: LivekitAccess, store: AnyStore, opts: LiveKitOpt
                     store.dispatch(setCamEnabled(true));
                 }
             }).
-            catch((err: Error) => {
-                // eslint-disable-next-line no-console
-                console.warn('[opentalk] enableCam failed:', err.message);
+            catch((err: unknown) => {
+                if (isCurrent()) {
+                    reportMediaFailure(store.dispatch, 'cam', err);
+                }
             });
     });
 
@@ -606,12 +607,22 @@ export function toggleMic(): Promise<void> {
         if (!activeLiveKit || !activeStore) {
             return;
         }
+        const store = activeStore;
         const enable = !activeLiveKit.isMicEnabled();
-        if (enable && selectMicBlockedByConsent(activeStore.getState())) {
-            activeStore.dispatch(consentPromptOpened());
+        if (enable && selectMicBlockedByConsent(store.getState())) {
+            store.dispatch(consentPromptOpened());
             return;
         }
-        await setLocalMic(activeLiveKit, activeStore, enable);
+        try {
+            await setLocalMic(activeLiveKit, store, enable);
+        } catch (err) {
+            if (enable) {
+                reportMediaFailure(store.dispatch, 'mic', err);
+            } else {
+                // eslint-disable-next-line no-console
+                console.warn('[opentalk] turning the mic off failed:', err);
+            }
+        }
     })().finally(() => {
         micToggleInFlight = null;
     });
@@ -626,12 +637,22 @@ export function toggleCam(): Promise<void> {
         if (!activeLiveKit || !activeStore) {
             return;
         }
+        const store = activeStore;
         const enable = !activeLiveKit.isCamEnabled();
-        if (enable && selectVideoBlockedByConsent(activeStore.getState())) {
-            activeStore.dispatch(consentPromptOpened());
+        if (enable && selectVideoBlockedByConsent(store.getState())) {
+            store.dispatch(consentPromptOpened());
             return;
         }
-        await setLocalCam(activeLiveKit, activeStore, enable);
+        try {
+            await setLocalCam(activeLiveKit, store, enable);
+        } catch (err) {
+            if (enable) {
+                reportMediaFailure(store.dispatch, 'cam', err);
+            } else {
+                // eslint-disable-next-line no-console
+                console.warn('[opentalk] turning the cam off failed:', err);
+            }
+        }
     })().finally(() => {
         camToggleInFlight = null;
     });

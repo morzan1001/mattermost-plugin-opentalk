@@ -92,3 +92,43 @@ export function reportFailure(dispatch: Dispatch, prefix: Translatable, err: unk
     }
     dispatch(noticeSet({kind: 'error', message: `${t(prefix)}: ${failureReason(err)}`, action: reauth ? 'connect' : undefined}));
 }
+
+type MediaFailure = 'denied' | 'missing' | 'busy' | 'failed';
+
+// getUserMedia DOMException names; livekit-client already retried a stale preferred device without it.
+function mediaFailureOf(err: unknown): MediaFailure {
+    switch ((err as {name?: string} | undefined)?.name) {
+    case 'NotAllowedError':
+    case 'SecurityError':
+        return 'denied';
+    case 'NotFoundError':
+    case 'OverconstrainedError':
+        return 'missing';
+    case 'NotReadableError':
+    case 'AbortError':
+        return 'busy';
+    default:
+        return 'failed';
+    }
+}
+
+const MEDIA_FAILURES: Record<'mic' | 'cam', Record<MediaFailure, Translatable>> = {
+    mic: {
+        denied: {de: 'Der Browser verweigert den Zugriff auf das Mikrofon. Erlaube ihn in den Website-Einstellungen.', en: 'The browser denies access to the microphone. Allow it in the site settings.'},
+        missing: {de: 'Kein Mikrofon gefunden', en: 'No microphone found'},
+        busy: {de: 'Das Mikrofon wird gerade von einer anderen Anwendung verwendet', en: 'The microphone is in use by another application'},
+        failed: {de: 'Das Mikrofon konnte nicht eingeschaltet werden', en: 'The microphone could not be turned on'},
+    },
+    cam: {
+        denied: {de: 'Der Browser verweigert den Zugriff auf die Kamera. Erlaube ihn in den Website-Einstellungen.', en: 'The browser denies access to the camera. Allow it in the site settings.'},
+        missing: {de: 'Keine Kamera gefunden', en: 'No camera found'},
+        busy: {de: 'Die Kamera wird gerade von einer anderen Anwendung verwendet', en: 'The camera is in use by another application'},
+        failed: {de: 'Die Kamera konnte nicht eingeschaltet werden', en: 'The camera could not be turned on'},
+    },
+};
+
+export function reportMediaFailure(dispatch: Dispatch, device: 'mic' | 'cam', err: unknown): void {
+    // eslint-disable-next-line no-console
+    console.warn(`[opentalk] enabling the ${device} failed:`, err);
+    dispatch(noticeSet({kind: 'error', message: t(MEDIA_FAILURES[device][mediaFailureOf(err)])}));
+}

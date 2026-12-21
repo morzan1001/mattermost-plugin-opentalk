@@ -1599,6 +1599,54 @@ describe('toggleCam', () => {
     });
 });
 
+describe('device failures', () => {
+    async function connectWithMedia() {
+        const store = makeTestStore();
+        startConferenceConnection('room-1', 'ch-1', 'Alice', store);
+        await Promise.resolve();
+        c().trigger('connected', joinedEvent({livekit: {url: 'wss://lk.example', token: 'tok'}}));
+        await Promise.resolve();
+        dispatched = [];
+        return store;
+    }
+
+    const notices = () => dispatched.filter((a) => a.type === 'opentalk/notice/set').map((a) => a.payload?.message);
+
+    it('tells a busy microphone apart from a denied one and leaves the button off', async () => {
+        await connectWithMedia();
+        lkRoom().enableMic.mockRejectedValueOnce(new DOMException('Could not start audio source', 'NotReadableError'));
+
+        await expect(toggleMic()).resolves.toBeUndefined();
+
+        expect(notices()).toEqual(['The microphone is in use by another application']);
+        expect(dispatched.find((a) => a.type === 'opentalk/session/set_mic_enabled')).toBeUndefined();
+    });
+
+    it('explains a denied camera', async () => {
+        await connectWithMedia();
+        lkRoom().enableCam.mockRejectedValueOnce(new DOMException('Permission denied', 'NotAllowedError'));
+
+        await expect(toggleCam()).resolves.toBeUndefined();
+
+        expect(notices()).toEqual(['The browser denies access to the camera. Allow it in the site settings.']);
+    });
+
+    it('reports a missing microphone when the join tries to open it', async () => {
+        jest.mocked(getMuteOnJoin).mockReturnValueOnce(false);
+        await connectWithMedia();
+        lkRoom().enableMic.mockRejectedValueOnce(new DOMException('Requested device not found', 'NotFoundError'));
+
+        lkRoom().trigger('connected');
+        for (let i = 0; i < 5; i++) {
+            // eslint-disable-next-line no-await-in-loop
+            await Promise.resolve();
+        }
+
+        expect(notices()).toEqual(['No microphone found']);
+        expect(dispatched.find((a) => a.type === 'opentalk/session/set_livekit_connected')?.payload?.value).toBe(true);
+    });
+});
+
 describe('toggleScreenShare', () => {
     it('is a no-op when activeLiveKit is null', async () => {
         const store = makeTestStore();

@@ -6,26 +6,14 @@ export interface MicOptions {
     deviceId?: string;
 }
 
-export class MicPermissionDeniedError extends Error {
-    constructor(public readonly cause: Error) {
-        super(`mic_permission_denied: ${cause.message}`);
-        this.name = 'MicPermissionDeniedError';
-    }
-}
-
-// Throws MicPermissionDeniedError if the browser denies microphone access.
+// Rejects with the getUserMedia DOMException (NotAllowedError, NotReadableError, ...) when the device cannot be opened.
 export async function publishMic(room: Room, opts: MicOptions = {}): Promise<LocalAudioTrack> {
-    let track: LocalAudioTrack;
-    try {
-        const deviceId = opts.deviceId ?? getPreferredMicId();
-        track = await createLocalAudioTrack({
-            echoCancellation: true,
-            noiseSuppression: true,
-            ...(deviceId ? {deviceId} : {}),
-        });
-    } catch (err) {
-        throw new MicPermissionDeniedError(err as Error);
-    }
+    const deviceId = opts.deviceId ?? getPreferredMicId();
+    const track = await createLocalAudioTrack({
+        echoCancellation: true,
+        noiseSuppression: true,
+        ...(deviceId ? {deviceId} : {}),
+    });
     try {
         await room.localParticipant.publishTrack(track);
     } catch (err) {
@@ -46,24 +34,12 @@ export interface CamOptions {
     deviceId?: string;
 }
 
-export class CamPermissionDeniedError extends Error {
-    constructor(public readonly cause: Error) {
-        super(`cam_permission_denied: ${cause.message}`);
-        this.name = 'CamPermissionDeniedError';
-    }
-}
-
-// Throws CamPermissionDeniedError if the browser denies camera access.
+// Rejects like publishMic when the camera cannot be opened.
 export async function publishCam(room: Room, opts: CamOptions = {}): Promise<LocalVideoTrack> {
-    let track: LocalVideoTrack;
-    try {
-        const deviceId = opts.deviceId ?? getPreferredCamId();
-        track = await createLocalVideoTrack({
-            ...(deviceId ? {deviceId} : {}),
-        });
-    } catch (err) {
-        throw new CamPermissionDeniedError(err as Error);
-    }
+    const deviceId = opts.deviceId ?? getPreferredCamId();
+    const track = await createLocalVideoTrack({
+        ...(deviceId ? {deviceId} : {}),
+    });
     try {
         await room.localParticipant.publishTrack(track);
     } catch (err) {
