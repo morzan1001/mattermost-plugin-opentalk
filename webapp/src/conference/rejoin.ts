@@ -28,8 +28,8 @@ const RETRY_DELAY_MS = 5000;
 const MAX_DROPS = 5;
 const DROP_WINDOW_MS = 5 * 60 * 1000;
 
-const TERMINAL_STATUSES = new Set([401, 403, 404]);
-const TERMINAL_CODES = new Set(['opentalk_token_rejected', 'guests_not_allowed', 'banned', 'room_full']);
+const TERMINAL_STATUSES = new Set([400, 401, 403, 404]);
+const TERMINAL_CODES = new Set(['opentalk_token_rejected', 'guests_not_allowed', 'banned']);
 
 interface Pending extends RejoinTarget {
     attempt: number;

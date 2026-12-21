@@ -11,7 +11,6 @@ import {t, type Translatable} from '../util/i18n';
 
 const MEETING_ENDED: Translatable = {de: 'Das Meeting wurde beendet', en: 'The meeting has ended'};
 const BANNED: Translatable = {de: 'Ein Moderator hat dich aus dem Meeting ausgeschlossen', en: 'A moderator banned you from the meeting'};
-const ROOM_FULL: Translatable = {de: 'Das Meeting ist voll', en: 'The meeting is full'};
 
 const ENDED_NOTICES: Record<EndReason, {kind: NoticeKind; text: Translatable}> = {
     encrypted: {
@@ -24,7 +23,7 @@ const ENDED_NOTICES: Record<EndReason, {kind: NoticeKind; text: Translatable}> =
     kicked: {kind: 'error', text: {de: 'Ein Moderator hat dich aus dem Meeting entfernt', en: 'A moderator removed you from the meeting'}},
     banned: {kind: 'error', text: BANNED},
     guest_access_disabled: {kind: 'error', text: {de: 'Der Gastzugang zum Meeting wurde abgeschaltet', en: 'Guest access to the meeting was turned off'}},
-    room_full: {kind: 'error', text: ROOM_FULL},
+    room_full: {kind: 'error', text: {de: 'Das Meeting ist voll', en: 'The meeting is full'}},
     debriefed: {kind: 'info', text: {de: 'Ein Moderator hat das Meeting beendet', en: 'A moderator ended the meeting'}},
     time_limit_reached: {kind: 'info', text: {de: 'Das Meeting hat sein Zeitlimit erreicht', en: 'The meeting reached its time limit'}},
     room_deleted: {kind: 'info', text: MEETING_ENDED},
@@ -60,6 +59,13 @@ const REST_ERRORS: Record<string, Translatable> = {
         de: 'Deine Mattermost-Sitzung ist nicht mehr gültig. Lade die Seite neu und melde dich erneut an.',
         en: 'Your Mattermost session is no longer valid. Reload the page and sign in again.',
     },
+    bad_request: {de: 'Der Server hat die Anfrage nicht verstanden. Lade die Seite neu und versuche es erneut.', en: 'The server did not understand the request. Reload the page and try again.'},
+    not_configured: {
+        de: 'Das OpenTalk-Plugin ist noch nicht eingerichtet. Bitte wende dich an deine Systemadministration.',
+        en: 'The OpenTalk plugin is not set up yet. Please contact your system administrator.',
+    },
+    internal_error: {de: 'Mattermost konnte die Anfrage nicht bearbeiten. Details stehen im Mattermost-Serverlog.', en: 'Mattermost could not process the request. The Mattermost server log has the details.'},
+    meeting_active: {de: 'In diesem Kanal läuft bereits ein Meeting', en: 'A meeting is already running in this channel'},
     reauth_required: {de: 'Die Verbindung zu deinem OpenTalk-Konto ist abgelaufen', en: 'The connection to your OpenTalk account has expired'},
     opentalk_token_rejected: {
         de: 'OpenTalk lehnt die Anmeldung des Plugins ab. Ein Administrator muss die Keycloak-Einstellungen des Plugins prüfen (Audience-Mapper).',
@@ -71,7 +77,6 @@ const REST_ERRORS: Record<string, Translatable> = {
     not_found: {de: 'Dieses Meeting läuft nicht mehr', en: 'This meeting is no longer running'},
     guests_not_allowed: {de: 'Der OpenTalk-Tarif des Gastgebers lässt keine Gäste zu', en: 'The host\'s OpenTalk plan does not allow guests'},
     banned: BANNED,
-    room_full: ROOM_FULL,
 };
 
 function failureReason(err: unknown): string {
