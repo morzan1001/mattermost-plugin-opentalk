@@ -200,13 +200,29 @@ func TestCreate_StopsWhenTheRecordCannotBeRead(t *testing.T) {
 	assert.Zero(t, e.ctl.callCount(), "an unreadable record must not be taken for a free channel")
 }
 
-func TestCreate_RejectsNonMembers(t *testing.T) {
-	e := newEnv(t)
+func TestCreate_NeedsTheRightToPostInTheChannel(t *testing.T) {
+	cases := []struct {
+		name  string
+		user  string
+		setup func(e *env)
+	}{
+		{"not a member", "carol", func(*env) {}},
+		{"moderated channel", "bob", func(e *env) { e.api.cannotPost["bob town"] = true }},
+		{"archived channel", "bob", func(e *env) { e.api.channels["town"].DeleteAt = 1 }},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newEnv(t)
+			tc.setup(e)
 
-	_, err := e.svc.Create(ctx, "dm", "carol", deviceSecret)
+			_, err := e.svc.Create(ctx, "town", tc.user, deviceSecret)
 
-	require.ErrorIs(t, err, ErrForbidden)
-	assert.Zero(t, e.ctl.callCount())
+			require.ErrorIs(t, err, ErrForbidden)
+			assert.Zero(t, e.ctl.callCount())
+			assert.Empty(t, e.api.posts)
+			assert.Empty(t, e.api.eventsNamed("meeting_started"))
+		})
+	}
 }
 
 func TestJoin_HostStartsWithItsToken(t *testing.T) {

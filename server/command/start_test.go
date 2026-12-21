@@ -42,6 +42,7 @@ func TestStart_ExplainsFailuresWithoutUpstreamDetails(t *testing.T) {
 		text string
 	}{
 		{store.ErrMeetingAlreadyActive, "/opentalk join"},
+		{meeting.ErrForbidden, "cannot start a meeting in this channel"},
 		{connection.ErrNotConnected, "not connected to OpenTalk"},
 		{fmt.Errorf("%w: invalid_grant", connection.ErrReauthRequired), "has expired"},
 		{fmt.Errorf("%w: %w", connection.ErrTokenRejected, upstream), "audience mapper"},

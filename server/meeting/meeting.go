@@ -25,7 +25,7 @@ var (
 	// ErrNoMeeting means the channel has no active meeting, or not the one asked for.
 	ErrNoMeeting = errors.New("no such active meeting")
 	ErrNotHost   = errors.New("only the host can end the meeting")
-	ErrForbidden = errors.New("not a member of the channel")
+	ErrForbidden = errors.New("not allowed in this channel")
 
 	errContention = errors.New("the meeting record kept changing")
 )
@@ -71,6 +71,10 @@ func (s *Service) Create(ctx context.Context, channelID, hostID, deviceSecret st
 	ch, appErr := s.API.GetChannel(channelID)
 	if appErr != nil {
 		return nil, fmt.Errorf("load channel: %w", appErr)
+	}
+	// The bot posts the card for the host, so the host must be allowed to post here.
+	if ch.DeleteAt != 0 || !s.API.HasPermissionToChannel(hostID, channelID, model.PermissionCreatePost) {
+		return nil, ErrForbidden
 	}
 	host, appErr := s.API.GetUser(hostID)
 	if appErr != nil {

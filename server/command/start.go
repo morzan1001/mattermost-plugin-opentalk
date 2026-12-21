@@ -9,6 +9,7 @@ import (
 
 	"github.com/morzan1001/mattermost-plugin-opentalk/server/connection"
 	"github.com/morzan1001/mattermost-plugin-opentalk/server/i18n"
+	"github.com/morzan1001/mattermost-plugin-opentalk/server/meeting"
 	"github.com/morzan1001/mattermost-plugin-opentalk/server/store"
 )
 
@@ -35,6 +36,11 @@ func startFailure(err error) i18n.Translatable {
 		return i18n.Translatable{
 			DE: "In diesem Channel läuft schon ein Meeting. /opentalk join zum Beitreten.",
 			EN: "A meeting is already running in this channel. Use /opentalk join to join it.",
+		}
+	case errors.Is(err, meeting.ErrForbidden):
+		return i18n.Translatable{
+			DE: "In diesem Channel kannst du kein Meeting starten.",
+			EN: "You cannot start a meeting in this channel.",
 		}
 	case errors.Is(err, connection.ErrNotConnected):
 		return notConnected

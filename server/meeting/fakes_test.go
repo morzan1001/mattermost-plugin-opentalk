@@ -52,6 +52,8 @@ type fakeAPI struct {
 	infos    []string
 	warns    []string
 
+	// cannotPost lists "user channel" pairs without the create_post permission.
+	cannotPost map[string]bool
 	// failKey makes reads and writes of this key fail.
 	failKey        string
 	failCreatePost bool
@@ -61,13 +63,14 @@ type fakeAPI struct {
 
 func newFakeAPI() *fakeAPI {
 	return &fakeAPI{
-		kv:       map[string][]byte{},
-		channels: map[string]*model.Channel{},
-		users:    map[string]*model.User{},
-		members:  map[string][]model.ChannelMember{},
-		statuses: map[string]*model.Status{},
-		posts:    map[string]*model.Post{},
-		config:   &model.Config{},
+		kv:         map[string][]byte{},
+		channels:   map[string]*model.Channel{},
+		users:      map[string]*model.User{},
+		members:    map[string][]model.ChannelMember{},
+		statuses:   map[string]*model.Status{},
+		posts:      map[string]*model.Post{},
+		config:     &model.Config{},
+		cannotPost: map[string]bool{},
 	}
 }
 
@@ -190,6 +193,12 @@ func (f *fakeAPI) GetChannelMembers(channelID string, page, perPage int) (model.
 	members := f.members[channelID]
 	start := min(page*perPage, len(members))
 	return members[start:min(start+perPage, len(members))], nil
+}
+
+func (f *fakeAPI) HasPermissionToChannel(userID, channelID string, permission *model.Permission) bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return permission.Id != model.PermissionCreatePost.Id || !f.cannotPost[userID+" "+channelID]
 }
 
 func (f *fakeAPI) GetUserStatus(userID string) (*model.Status, *model.AppError) {
