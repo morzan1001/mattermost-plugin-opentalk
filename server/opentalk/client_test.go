@@ -207,6 +207,13 @@ func TestAPIError_Kind(t *testing.T) {
 			status: 401, ctype: textJSON, wwwAuth: wwwAuthExpired,
 			body: `{"code":"revoked_token","message":"token has been revoked by sub logout"}`,
 		}, KindTokenRejected},
+		{"401 bearer challenge in lower case", controllerReply{
+			status: 401, ctype: textJSON, wwwAuth: `bearer error="invalid_token"`,
+			body: `{"code":"unauthorized","message":"Authentication failed"}`,
+		}, KindTokenRejected},
+		{"401 basic challenge: a reverse proxy, not the controller", controllerReply{
+			status: 401, wwwAuth: `Basic realm="intranet"`, body: "<html>401 Authorization Required</html>",
+		}, KindOther},
 		{"401 wrong_room_password: guest path", controllerReply{
 			status: 401, ctype: textJSON,
 			body: `{"code":"wrong_room_password","message":"The provided password does not match the room password"}`,
@@ -227,7 +234,7 @@ func TestAPIError_Kind(t *testing.T) {
 		{"409 conflict", controllerReply{
 			status: 409, ctype: textJSON,
 			body: `{"code":"conflict","message":"Unable to delete room with id 88b75900-ae55-4f1b-aff6-1a0334ea274a due to conflicting event"}`,
-		}, KindConflict},
+		}, KindOther},
 		{"400 invalid_json", controllerReply{
 			status: 400, ctype: textJSON,
 			body: `{"code":"invalid_json","message":"Json deserialize error: device secret has an invalid length of 5, it must be between 16 and 255 at line 1 column 24"}`,

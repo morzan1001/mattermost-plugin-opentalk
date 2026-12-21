@@ -85,7 +85,6 @@ const (
 	KindFeatureDisabled
 	KindBanned
 	KindNotFound
-	KindConflict
 )
 
 func (e *APIError) Kind() ErrorKind {
@@ -94,7 +93,7 @@ func (e *APIError) Kind() ErrorKind {
 		switch {
 		case e.Code == "wrong_room_password":
 			return KindWrongPassword
-		case e.WWWAuthenticate != "":
+		case isBearerChallenge(e.WWWAuthenticate):
 			return KindTokenRejected
 		case e.Body == "":
 			return KindAuthRequired
@@ -110,10 +109,15 @@ func (e *APIError) Kind() ErrorKind {
 		}
 	case http.StatusNotFound:
 		return KindNotFound
-	case http.StatusConflict:
-		return KindConflict
 	}
 	return KindOther
+}
+
+// isBearerChallenge tells the controller's token rejection apart from a challenge of another
+// scheme, such as a reverse proxy's basic auth. Auth schemes are case-insensitive (RFC 9110 11.1).
+func isBearerChallenge(header string) bool {
+	scheme, _, _ := strings.Cut(strings.TrimSpace(header), " ")
+	return strings.EqualFold(scheme, "Bearer")
 }
 
 // KindOf returns the ErrorKind of an APIError anywhere in err's chain, KindOther otherwise.
