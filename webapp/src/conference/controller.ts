@@ -128,8 +128,11 @@ function disconnectQuietly(lk: LiveKitRoom | null): void {
     lk?.disconnect().catch(() => { /* already disconnecting */ });
 }
 
+type CallTarget = {channelID: string; roomID: string};
+
 // Safe to overlap: each call releases only what was active when it started.
-async function tearDownActiveConference(): Promise<void> {
+// With next the session goes straight to connecting that call, never through idle.
+async function tearDownActiveConference(next?: CallTarget): Promise<void> {
     const c = activeClient;
     activeClient = null;
 
@@ -144,7 +147,7 @@ async function tearDownActiveConference(): Promise<void> {
 
         // A ring ignored during the call must not surface in the idle ring prompt once it ends.
         activeStore.dispatch(incomingCallsExpired({now: Date.now()}));
-        activeStore.dispatch(disconnected());
+        activeStore.dispatch(next ? connectStarted(next) : disconnected());
     }
 
     // leave() drops the signaling listeners before anything here yields, so no
@@ -220,7 +223,14 @@ export async function switchConference(roomID: string, channelID: string, displa
         reportJoinFailure(store.dispatch, {de: 'Wechsel fehlgeschlagen, du bleibst im aktuellen Meeting', en: 'Could not switch, you stay in the current meeting'}, e, {channelID, roomID});
         return;
     }
-    await leaveActiveConference();
+
+    // Straight from the old call to connecting this one: an idle moment would show this very ring in the idle ring prompt.
+    await leaveActiveConference({channelID, roomID});
+
+    // A leave or another join while the old call shut down takes precedence.
+    if (selectRoomID(store.getState()) !== roomID) {
+        return;
+    }
     await startConferenceConnection(roomID, channelID, displayName, store, signalingURL);
 }
 
@@ -551,11 +561,11 @@ export function activeConferenceRoomID(): string | undefined {
     return rejoinTarget()?.roomID ?? selectRoomID(activeStore?.getState());
 }
 
-export async function leaveActiveConference(): Promise<void> {
+export async function leaveActiveConference(next?: CallTarget): Promise<void> {
     cancelPendingRejoin();
     resetDrops();
     activeStore?.dispatch(setReconnectAttempt(0));
-    await tearDownActiveConference();
+    await tearDownActiveConference(next);
 }
 
 export async function endActiveMeeting(): Promise<void> {

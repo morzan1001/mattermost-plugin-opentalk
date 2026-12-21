@@ -1525,7 +1525,7 @@ describe('leaveActiveConference', () => {
 
 describe('switchConference', () => {
     async function inCall() {
-        const store = makeTestStore('ch-1');
+        const store = makeTestStoreWithSession({});
         startConferenceConnection('room-1', 'ch-1', 'Alice', store);
         await Promise.resolve();
         c().trigger('connected', joinedEvent());
@@ -1556,6 +1556,39 @@ describe('switchConference', () => {
         expect(jest.mocked(joinMeeting).mock.invocationCallOrder[0]).toBeLessThan(current.leave.mock.invocationCallOrder[0]);
         expect(c()).not.toBe(current);
         expect(c().connect).toHaveBeenCalledWith('room-2', 'ch-2', 'Alice', 'device-secret-xyz', 'wss://ot.example/v1/signaling/switch-tok');
+    });
+
+    it('goes from the old call straight to connecting the new one, never through idle', async () => {
+        const store = await inCall();
+        const statuses: string[] = [];
+        const unsubscribe = store.subscribe(() => statuses.push(selectSession(store.getState()).status));
+
+        await switchConference('room-2', 'ch-2', 'Alice', store);
+        unsubscribe();
+
+        expect(statuses).not.toContain('idle');
+        expect(selectSession(store.getState())).toMatchObject({status: 'connecting', channelID: 'ch-2', roomID: 'room-2'});
+    });
+
+    it('stays out of the new call when the user leaves while the old one shuts down', async () => {
+        const store = await inCall();
+        const current = c();
+        let finishLeave: () => void = () => undefined;
+        current.leave.mockReturnValueOnce(new Promise<void>((resolve) => {
+            finishLeave = resolve;
+        }));
+
+        const switching = switchConference('room-2', 'ch-2', 'Alice', store);
+        await Promise.resolve();
+        await Promise.resolve();
+        expect(current.leave).toHaveBeenCalled();
+
+        await leaveActiveConference();
+        finishLeave();
+        await switching;
+
+        expect(c()).toBe(current);
+        expect(selectSession(store.getState()).status).toBe('idle');
     });
 });
 
