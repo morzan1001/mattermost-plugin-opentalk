@@ -203,7 +203,7 @@ import {endMeeting, getOrCreateDeviceSecret, heartbeat, joinMeeting, RestError} 
 import pluginReducer from '../store/reducer';
 import {activeMeetingStarted} from '../store/slice_active_meetings';
 import {incomingCallReceived, INCOMING_CALL_FRESHNESS_MS} from '../store/slice_incoming_calls';
-import {sessionReducer, setAudioBlocked, setCamEnabled, setExpanded, setPinnedParticipant} from '../store/slice_session';
+import {sessionReducer, setAudioBlocked, setCamEnabled, setExpanded, setPinnedParticipant, setScreenSharePermitted} from '../store/slice_session';
 import {selectActiveMeetingsByChannelID, selectIncomingCallsByChannelID, selectSession} from '../util/selectors';
 
 const helpers = require('./controller.test.helpers');
@@ -1833,6 +1833,22 @@ describe('toggleScreenShare', () => {
         expect(dispatched.find((a) => a.type === 'opentalk/session/set_screen_share_enabled')).toBeUndefined();
     });
 
+    it('asks for no source without a screen-share grant, as from the keyboard shortcut', async () => {
+        const getDisplayMedia = jest.fn();
+        Object.defineProperty(navigator, 'mediaDevices', {value: {getDisplayMedia}, configurable: true});
+        const store = makeTestStore();
+        startConferenceConnection('room-1', 'ch-1', 'Alice', store);
+        await Promise.resolve();
+        c().trigger('connected', joinedEvent({livekit: {url: 'wss://lk.example', token: 'tok'}}));
+        await Promise.resolve();
+        lkRoom().isScreenShareEnabled.mockReturnValue(false);
+
+        await toggleScreenShare();
+
+        expect(getDisplayMedia).not.toHaveBeenCalled();
+        expect(lkRoom().enableScreenShareFromStream).not.toHaveBeenCalled();
+    });
+
     it('uses getDisplayMedia on the non-Electron path', async () => {
         (isElectron as jest.Mock).mockReturnValue(false);
         const fakeStream = {getVideoTracks: () => [{kind: 'video'}]};
@@ -1841,7 +1857,7 @@ describe('toggleScreenShare', () => {
             configurable: true,
         });
 
-        const store = makeTestStore();
+        const store = makeTestStoreWithSession({});
         startConferenceConnection('room-1', 'ch-1', 'Alice', store);
         await Promise.resolve();
         c().trigger('connected', joinedEvent({
@@ -1850,6 +1866,7 @@ describe('toggleScreenShare', () => {
         await Promise.resolve();
 
         setActiveStore(store);
+        store.dispatch(setScreenSharePermitted(true));
         lkRoom().isScreenShareEnabled.mockReturnValue(false);
         lkRoom().getLocalScreenTrack.mockReturnValue(undefined);
         dispatched = [];
@@ -1871,7 +1888,7 @@ describe('toggleScreenShare', () => {
         (pickScreenSource as jest.Mock).mockResolvedValue('src-1');
         (getDesktopSources as jest.Mock).mockResolvedValue([{id: 'src-1', name: 'Screen 1', thumbnailURL: ''}]);
 
-        const store = makeTestStore();
+        const store = makeTestStoreWithSession({});
         startConferenceConnection('room-1', 'ch-1', 'Alice', store);
         await Promise.resolve();
         c().trigger('connected', joinedEvent({
@@ -1880,6 +1897,7 @@ describe('toggleScreenShare', () => {
         await Promise.resolve();
 
         setActiveStore(store);
+        store.dispatch(setScreenSharePermitted(true));
         lkRoom().isScreenShareEnabled.mockReturnValue(false);
         dispatched = [];
 

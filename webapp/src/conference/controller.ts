@@ -77,6 +77,7 @@ import {
     selectRaiseHandsEnabled,
     selectReconnectAttempt,
     selectRoomID,
+    selectScreenSharePermitted,
     selectSession,
     selectSessionStatus,
     selectVideoBlockedByConsent,
@@ -687,7 +688,14 @@ async function doToggleScreenShare(): Promise<void> {
     const lk = activeLiveKit;
     if (lk.isScreenShareEnabled()) {
         await stopLocalScreenShare(lk, activeStore);
-    } else if (selectVideoBlockedByConsent(activeStore.getState())) {
+        return;
+    }
+
+    // The shortcut bypasses the disabled button; without a grant LiveKit refuses the publish.
+    if (!selectScreenSharePermitted(activeStore.getState())) {
+        return;
+    }
+    if (selectVideoBlockedByConsent(activeStore.getState())) {
         activeStore.dispatch(consentPromptOpened());
     } else {
         await startLocalScreenShare(lk, activeStore);
