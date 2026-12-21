@@ -38,6 +38,7 @@ describe('Plugin', () => {
     });
 
     function setup() {
+        let headerButtons = 0;
         const plugin = new Plugin();
         plugins.push(plugin);
         const registerReducer = jest.fn();
@@ -47,8 +48,9 @@ describe('Plugin', () => {
             registerWebSocketEventHandler,
             registerPostTypeComponent: jest.fn(),
             registerRootComponent: jest.fn(),
-            registerChannelHeaderButtonAction: jest.fn(),
+            registerChannelHeaderButtonAction: jest.fn(() => `header-button-${headerButtons++}`),
             registerReconnectHandler: jest.fn(),
+            unregisterComponent: jest.fn(),
             registerUserSettings: jest.fn(),
         };
         const dispatch = jest.fn();
@@ -112,7 +114,7 @@ describe('Plugin', () => {
         }
     });
 
-    it('follows a language change in imperative text and the settings title', () => {
+    it('follows a language change in imperative text, the settings title and the header tooltip', () => {
         const s = setup();
         let state = stateWith({entities: {users: {currentUserId: 'me', profiles: {me: {locale: 'en'}}}}});
         (s.store.getState as jest.Mock).mockImplementation(() => state);
@@ -122,6 +124,9 @@ describe('Plugin', () => {
             s.plugin.initialize(s.registry, s.store);
             const onStoreChange = (s.store.subscribe as jest.Mock).mock.calls[0][0];
             expect(t({de: 'Hallo', en: 'Hello'})).toBe('Hello');
+            const headerButton = jest.mocked(s.registry.registerChannelHeaderButtonAction);
+            expect(headerButton).toHaveBeenCalledTimes(1);
+            expect(headerButton.mock.calls[0][3]).toBe('Start OpenTalk meeting');
 
             state = stateWith({entities: {users: {currentUserId: 'me', profiles: {me: {locale: 'de'}}}}});
             onStoreChange();
@@ -129,6 +134,10 @@ describe('Plugin', () => {
             expect(t({de: 'Hallo', en: 'Hello'})).toBe('Hallo');
             expect(s.registry.registerUserSettings).toHaveBeenCalledTimes(2);
             expect(jest.mocked(s.registry.registerUserSettings).mock.calls[1][0].sections[0].title).toBe('Anrufe');
+            expect(s.registry.unregisterComponent).toHaveBeenCalledWith('header-button-0');
+            expect(headerButton).toHaveBeenCalledTimes(2);
+            expect(headerButton.mock.calls[1][3]).toBe('OpenTalk-Meeting starten');
+            expect(headerButton.mock.calls[1][1]).toBe(headerButton.mock.calls[0][1]);
 
             s.plugin.uninitialize();
             expect(unsubscribe).toHaveBeenCalled();

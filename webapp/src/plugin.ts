@@ -7,7 +7,6 @@ import {getConnectionStatus} from './client/rest';
 import AudioRenderer from './components/audio_renderer/component';
 import {startMeetingAction} from './components/channel_header_button/action';
 import OpenTalkIcon from './components/channel_header_button/icon';
-import StartMeetingTooltip from './components/channel_header_button/tooltip';
 import ConsentPrompt from './components/consent_prompt/component';
 import ExpandedView from './components/expanded_view/component';
 import IncomingCallModal from './components/incoming_call_modal/component';
@@ -36,7 +35,7 @@ import {incomingCallReceived, incomingCallCleared, incomingCallsReset} from './s
 import {connectionSeeded, connectMethodSet, setConnected} from './store/slice_oauth';
 import type {PluginRegistry} from './types/mattermost-webapp';
 import {registerOpenTalkUserSettings, readRingtone, writeRingtone, applyRingtoneLocal} from './user_settings';
-import {setModuleLocale} from './util/i18n';
+import {setModuleLocale, t} from './util/i18n';
 import {selectCurrentUserId, selectCurrentUserLocale, selectOAuthChanges} from './util/selectors';
 
 declare global {
@@ -122,16 +121,29 @@ export default class Plugin {
     public initialize(registry: PluginRegistry, store: Store<GlobalState, Action>): void {
         setActiveStore(store);
 
+        // Without the App Bar, Mattermost names the header button only after a string tooltip.
+        const startMeeting = startMeetingAction(store);
+        const registerStartMeetingButton = () => registry.registerChannelHeaderButtonAction(
+            React.createElement(OpenTalkIcon),
+            startMeeting,
+            'OpenTalk',
+            t({de: 'OpenTalk-Meeting starten', en: 'Start OpenTalk meeting'}),
+        );
+
         // Mattermost changes the language without re-initializing plugins (and may load the
-        // profile after this call); imperative text and the string-only settings title follow it here.
+        // profile after this call); imperative text and the string-only settings title and
+        // header tooltip follow it here.
         let locale = selectCurrentUserLocale(store.getState());
         setModuleLocale(locale);
+        let startMeetingButtonId = registerStartMeetingButton();
         this.stopFollowingLocale = store.subscribe(() => {
             const next = selectCurrentUserLocale(store.getState());
             if (next !== locale) {
                 locale = next;
                 setModuleLocale(next);
                 registerOpenTalkUserSettings(registry);
+                registry.unregisterComponent(startMeetingButtonId);
+                startMeetingButtonId = registerStartMeetingButton();
             }
         });
 
@@ -274,13 +286,6 @@ export default class Plugin {
         registry.registerRootComponent(WaitingRoomPanel);
         registry.registerRootComponent(ConsentPrompt);
         registry.registerRootComponent(NoticeStack);
-
-        registry.registerChannelHeaderButtonAction(
-            React.createElement(OpenTalkIcon),
-            startMeetingAction(store),
-            'OpenTalk',
-            React.createElement(StartMeetingTooltip),
-        );
 
         // Re-seed the connection snapshot after a websocket reconnect: the
         // custom WS events deliver deltas, not snapshots, so a network blip or
