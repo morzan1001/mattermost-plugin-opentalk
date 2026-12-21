@@ -1,5 +1,5 @@
 import type React from 'react';
-import {useLayoutEffect, useMemo, useRef, useState} from 'react';
+import {useCallback, useMemo, useState} from 'react';
 import {useSelector, useDispatch} from 'react-redux';
 
 import {SelfPreview} from './self_preview';
@@ -42,19 +42,28 @@ const MeetingMiniBar: React.FC = () => {
     // layout. Anything smaller squishes buttons; anything larger creates an
     // empty stripe to the right of the controls. Falls back to a coarse
     // default until the first measurement lands.
-    const rowRef = useRef<HTMLDivElement | null>(null);
     const [measuredMinWidth, setMeasuredMinWidth] = useState<number | null>(null);
 
-    // Re-measure after every render — content width changes when buttons appear/disappear.
-    useLayoutEffect(() => {
-        if (!rowRef.current) {
-            return;
+    // A ref callback, as the row unmounts with the widget; the observer catches buttons appearing or disappearing.
+    const rowRef = useCallback((row: HTMLDivElement | null) => {
+        if (!row) {
+            return undefined;
         }
-        const w = rowRef.current.scrollWidth;
-        if (w > 0 && w !== measuredMinWidth) {
-            setMeasuredMinWidth(w);
+        const measure = () => {
+            if (row.scrollWidth > 0) {
+                setMeasuredMinWidth(row.scrollWidth);
+            }
+        };
+
+        // Measure during commit so the first paint already has the final width.
+        measure();
+        if (typeof ResizeObserver === 'undefined') {
+            return undefined;
         }
-    });
+        const observer = new ResizeObserver(measure);
+        observer.observe(row);
+        return () => observer.disconnect();
+    }, []);
 
     const baseMinWidth = measuredMinWidth ?? 0;
 

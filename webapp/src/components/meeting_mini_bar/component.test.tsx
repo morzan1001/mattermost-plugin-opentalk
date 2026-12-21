@@ -1,4 +1,4 @@
-import {render, screen, fireEvent} from '@testing-library/react';
+import {act, render, screen, fireEvent} from '@testing-library/react';
 import {Provider} from 'react-redux';
 import {createStore} from 'redux';
 
@@ -80,6 +80,37 @@ describe('MeetingMiniBar', () => {
         expect(bar.style.bottom).not.toBe('');
         expect(bar.style.top).toBe('');
         expect(bar.style.right).toBe('');
+    });
+
+    it('sizes the widget to the controls row and follows its width changes', () => {
+        let rowWidth = 400;
+        const scrollWidth = jest.spyOn(Element.prototype, 'scrollWidth', 'get').mockImplementation(() => rowWidth);
+        let notifyResize = () => {};
+        class FakeResizeObserver {
+            constructor(callback: () => void) {
+                notifyResize = callback;
+            }
+            observe() {}
+            disconnect() {}
+        }
+        globalThis.ResizeObserver = FakeResizeObserver as unknown as typeof ResizeObserver;
+
+        try {
+            const {container} = render(
+                <Provider store={makeStore({status: 'connected', participantCount: 1, micEnabled: false, camEnabled: false, screenShareEnabled: false})}>
+                    <MeetingMiniBar/>
+                </Provider>,
+            );
+            const bar = container.querySelector('.opentalk-mini-bar') as HTMLElement;
+            expect(bar.style.width).toBe('400px');
+
+            rowWidth = 460;
+            act(() => notifyResize());
+            expect(bar.style.width).toBe('460px');
+        } finally {
+            delete (globalThis as {ResizeObserver?: typeof ResizeObserver}).ResizeObserver;
+            scrollWidth.mockRestore();
+        }
     });
 
     it('clicking mic button calls toggleMic', () => {
