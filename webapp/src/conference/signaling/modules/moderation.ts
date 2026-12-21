@@ -13,8 +13,15 @@ export type ModeratorRole = 'user' | 'moderator';
 // 3.0 debriefs via sent_to_lobby instead, so it never sends `debriefed`.
 export type KickReason = 'kicked' | 'debriefed' | 'guest_access_disabled';
 
+const KICK_REASONS: ReadonlySet<string> = new Set<KickReason>(['kicked', 'debriefed', 'guest_access_disabled']);
+
+// A reason a later roomserver adds still ends the session as a kick.
+export function kickReason(wire: string): KickReason {
+    return KICK_REASONS.has(wire) ? wire as KickReason : 'kicked';
+}
+
 export interface ModerationKicked {
-    reason: KickReason;
+    reason: string;
 }
 
 export interface ModerationWaitingParticipant {

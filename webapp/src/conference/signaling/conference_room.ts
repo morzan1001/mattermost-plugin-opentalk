@@ -27,6 +27,7 @@ import {
 import {LivekitNamespace, tokenSubject, type LivekitCommand, type LivekitCredentials} from './modules/livekit';
 import {
     ModerationNamespace,
+    kickReason,
     type KickReason,
     type ModerationCommand,
     type ModerationKicked,
@@ -485,7 +486,7 @@ export class ConferenceRoom {
             }
         });
         listener.on(CoreNamespace, 'joinBlocked', () => this.end('room_full'));
-        listener.on(ModerationNamespace, 'kicked', (p: ModerationKicked) => this.end(p.reason));
+        listener.on(ModerationNamespace, 'kicked', (p: ModerationKicked) => this.end(kickReason(p.reason)));
         listener.on(ModerationNamespace, 'banned', () => this.end('banned'));
 
         // A 3.0 debrief: the socket would stay open in the lobby, but for us the meeting is over.

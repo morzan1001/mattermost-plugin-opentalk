@@ -491,6 +491,16 @@ describe('ConferenceRoom close classification', () => {
         expect(onClosed).toHaveBeenCalledWith({recoverable: false, reason});
     });
 
+    it('ends the session as a kick for a reason this client does not know', async () => {
+        const {room, ws} = await makeConnectedRoom();
+        const onClosed = jest.fn();
+        room.on('closed', onClosed);
+
+        emitModeration(ws, {message: 'kicked', reason: 'some_future_reason'});
+
+        expect(onClosed).toHaveBeenCalledWith({recoverable: false, reason: 'kicked'});
+    });
+
     it('ends the session on moderation banned', async () => {
         const {room, ws} = await makeConnectedRoom();
         const onClosed = jest.fn();
