@@ -2,6 +2,7 @@ package command
 
 import (
 	"errors"
+	"fmt"
 	"testing"
 
 	"github.com/mattermost/mattermost/server/public/model"
@@ -21,6 +22,7 @@ func TestEnd_RepliesPerOutcome(t *testing.T) {
 		{"no meeting", meeting.ErrNoMeeting, "no active meeting"},
 		{"not the host", meeting.ErrNotHost, "Only the host"},
 		{"store failure", errors.New("pq: connection to db-7.corp refused"), "try again"},
+		{"OpenTalk not told", fmt.Errorf("%w: db-7.corp timeout", meeting.ErrEventNotDeleted), "anyone still in the OpenTalk room stays connected"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

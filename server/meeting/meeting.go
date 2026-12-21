@@ -27,6 +27,9 @@ var (
 	ErrNoMeeting = errors.New("no such active meeting")
 	ErrNotHost   = errors.New("only the host can end the meeting")
 	ErrForbidden = errors.New("not allowed in this channel")
+	// ErrEventNotDeleted means the meeting ended in Mattermost, but OpenTalk could not be told, so
+	// whoever is in the OpenTalk room stays there.
+	ErrEventNotDeleted = errors.New("the meeting ended, but its OpenTalk event could not be deleted")
 
 	errContention = errors.New("the meeting record kept changing")
 )
@@ -129,7 +132,7 @@ func (s *Service) Create(ctx context.Context, channelID, hostID, deviceSecret st
 
 	started, err := s.provision(ctx, ch, host, event, deviceSecret)
 	if err != nil {
-		s.deleteEvent(ctx, hostID, event.ID)
+		_ = s.deleteEvent(ctx, hostID, event.ID)
 	}
 	return started, err
 }
@@ -292,7 +295,8 @@ func (s *Service) startWithToken(ctx context.Context, userID, roomID, deviceSecr
 	return start, err
 }
 
-// EndByHost ends the channel's meeting for everyone. roomID, when set, must name that meeting.
+// EndByHost ends the channel's meeting for everyone. roomID, when set, must name that meeting. With
+// ErrEventNotDeleted the meeting has ended in Mattermost and the card is returned all the same.
 func (s *Service) EndByHost(ctx context.Context, channelID, roomID, userID string) (*model.Post, error) {
 	for range casAttempts {
 		am, raw, err := s.load(channelID, roomID)
@@ -329,8 +333,8 @@ func (s *Service) EndIfStale(ctx context.Context, channelID string, stale func(*
 	if am.HostHeartbeatReceived {
 		at = am.LastHeartbeat
 	}
-	_, ended, err := s.end(ctx, am, raw, false, at)
-	if err != nil || !ended {
+	// A failed event delete is already logged, and nobody waits for the reaper's answer.
+	if _, ended, err := s.end(ctx, am, raw, false, at); !ended {
 		return nil, err
 	}
 	return am, nil
@@ -381,14 +385,15 @@ func (s *Service) Dismiss(ctx context.Context, channelID, roomID, userID string)
 
 		if s.allDeclined(am) {
 			card, ended, endErr := s.end(ctx, am, raw, true, time.Now().UTC())
-			if endErr != nil {
-				return NothingToDecline, nil, endErr
+			if !ended {
+				if endErr != nil {
+					return NothingToDecline, nil, endErr
+				}
+				continue
 			}
-			if ended {
-				s.stopRinging(am, userID)
-				return Missed, card, nil
-			}
-			continue
+			// Nobody answered, so nobody is in the room a failed event delete leaves open.
+			s.stopRinging(am, userID)
+			return Missed, card, nil
 		}
 		saved, err := s.Store.SaveActiveMeetingCAS(s.EncryptionKey, am, raw)
 		if err != nil {
@@ -470,34 +475,35 @@ func (s *Service) load(channelID, roomID string) (*store.ActiveMeeting, []byte, 
 	return am, raw, nil
 }
 
-// end claims the meeting by deleting its record, then ends it in OpenTalk and on its card. It
-// reports false, and does nothing else, when the record changed meanwhile.
+// end claims the meeting by deleting its record, then ends it in OpenTalk and on its card; false
+// means the record changed meanwhile. A claimed meeting ends in Mattermost even with ErrEventNotDeleted.
 func (s *Service) end(ctx context.Context, am *store.ActiveMeeting, raw []byte, missed bool, at time.Time) (*model.Post, bool, error) {
 	deleted, err := s.Store.DeleteActiveMeetingCAS(am.ChannelID, raw)
 	if err != nil || !deleted {
 		return nil, false, err
 	}
-	s.deleteEvent(ctx, am.HostUserID, am.EventID)
+	eventErr := s.deleteEvent(ctx, am.HostUserID, am.EventID)
 	card := s.markCard(am, missed, at)
 	s.API.PublishWebSocketEvent("meeting_ended", map[string]any{
 		"channel_id": am.ChannelID,
 		"room_id":    am.RoomID,
 	}, &model.WebsocketBroadcast{ChannelId: am.ChannelID})
-	return card, true, nil
+	return card, true, eventErr
 }
 
-// deleteEvent closes the OpenTalk room for everyone still in it and deletes the event. It is best
-// effort: a meeting has to end in Mattermost even when OpenTalk cannot be told.
-func (s *Service) deleteEvent(ctx context.Context, hostID, eventID string) {
+// deleteEvent closes the OpenTalk room for everyone still in it and deletes the event.
+func (s *Service) deleteEvent(ctx context.Context, hostID, eventID string) error {
 	// Runs on when the request is cancelled: the plugin has let go of the meeting, so nothing else would delete the event.
 	err := s.Connections.WithAccessToken(context.WithoutCancel(ctx), hostID, func(token string) error {
 		return s.OpenTalk.DeleteEvent(token, eventID)
 	})
 	switch {
 	case err == nil:
+		return nil
 	case opentalk.KindOf(err) == opentalk.KindForbidden:
 		// The controller answers for a deleted event as for someone else's.
 		s.API.LogInfo("[opentalk] the OpenTalk event is already deleted, or the host's OpenTalk account does not own it", "event", eventID)
+		return nil
 	case errors.Is(err, connection.ErrNotConnected), errors.Is(err, connection.ErrReauthRequired):
 		s.API.LogWarn("[opentalk] the host is not connected to OpenTalk, so the OpenTalk meeting stays open until it is ended in OpenTalk",
 			"event", eventID, "host", hostID)
@@ -505,6 +511,7 @@ func (s *Service) deleteEvent(ctx context.Context, hostID, eventID string) {
 		s.API.LogWarn("[opentalk] deleting the OpenTalk event failed, so the OpenTalk meeting stays open until it is ended in OpenTalk",
 			"event", eventID, "err", err.Error())
 	}
+	return fmt.Errorf("%w: %w", ErrEventNotDeleted, err)
 }
 
 // markCard turns the meeting card into its ended or missed form and returns it, or nil if that failed.

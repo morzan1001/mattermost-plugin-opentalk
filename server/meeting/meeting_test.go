@@ -367,12 +367,12 @@ func TestEndByHost_EndsEvenWhenOpenTalkCannotBeTold(t *testing.T) {
 		name         string
 		notConnected bool
 		deleteStatus int
-		info         bool
+		told         bool
 		want         string
 	}{
 		{name: "host disconnected", notConnected: true, want: "not connected to OpenTalk"},
 		{name: "controller error", deleteStatus: http.StatusInternalServerError, want: "deleting the OpenTalk event failed"},
-		{name: "event already gone", deleteStatus: http.StatusForbidden, info: true, want: "already deleted"},
+		{name: "event already gone", deleteStatus: http.StatusForbidden, told: true, want: "already deleted"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -387,12 +387,16 @@ func TestEndByHost_EndsEvenWhenOpenTalkCannotBeTold(t *testing.T) {
 
 			card, err := e.svc.EndByHost(ctx, "dm", roomID, "host")
 
-			require.NoError(t, err)
+			if tc.told {
+				require.NoError(t, err)
+			} else {
+				require.ErrorIs(t, err, ErrEventNotDeleted, "the host's client then dismisses everyone itself")
+			}
 			assert.Equal(t, "ENDED", card.GetProp("status"))
 			assert.Nil(t, e.stored(t, "dm"))
 			assert.Len(t, e.api.eventsNamed("meeting_ended"), 1)
 			logged := e.api.warns
-			if tc.info {
+			if tc.told {
 				logged = e.api.infos
 			}
 			assert.Contains(t, fmt.Sprint(logged), tc.want)
@@ -427,6 +431,24 @@ func TestEndIfStale_EndsAtTheLastSignOfLife(t *testing.T) {
 	assert.Nil(t, e.stored(t, "dm"))
 	assert.Len(t, e.ctl.callsTo(http.MethodDelete, "/v1/events/"+eventID), 1, "a reaped meeting must close its OpenTalk room too")
 	assert.EqualValues(t, lastHeartbeat.Unix(), e.api.posts[am.PostID].GetProp("ended_at"))
+}
+
+// Nobody waits for the reaper or a decline, so an event OpenTalk kept is only logged.
+func TestEndIfStaleAndMissed_EndEvenWhenOpenTalkCannotBeTold(t *testing.T) {
+	e := newEnv(t)
+	e.seed(t, "dm", nil)
+	e.ctl.fail["DELETE /v1/events/"+eventID] = http.StatusInternalServerError
+
+	ended, err := e.svc.EndIfStale(ctx, "dm", func(*store.ActiveMeeting) bool { return true })
+	require.NoError(t, err)
+	assert.NotNil(t, ended)
+
+	e.seed(t, "dm", nil)
+	outcome, card, err := e.svc.Dismiss(ctx, "dm", roomID, "bob")
+	require.NoError(t, err)
+	assert.Equal(t, Missed, outcome)
+	assert.Equal(t, "MISSED", card.GetProp("status"))
+	assert.Contains(t, fmt.Sprint(e.api.warns), "deleting the OpenTalk event failed")
 }
 
 func TestEndIfStale_KeepsAMeetingThatCameBackToLife(t *testing.T) {

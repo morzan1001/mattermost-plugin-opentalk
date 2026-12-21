@@ -84,3 +84,11 @@ func openTalkFailure(err error) (int, string) {
 	}
 	return nethttp.StatusInternalServerError, codeInternal
 }
+
+// eventNotDeletedCode is the code for an end that Mattermost completed but OpenTalk did not confirm.
+func eventNotDeletedCode(err error) string {
+	if connection.Classify(err) == connection.FailureUnavailable {
+		return codeUnavailable
+	}
+	return codeOpenTalkError
+}

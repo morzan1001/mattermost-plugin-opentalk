@@ -222,6 +222,11 @@ func startRefusal(status int, code string) error {
 	return apiErr
 }
 
+// notTold is how EndByHost reports a meeting that ended in Mattermost but not in OpenTalk.
+func notTold(cause error) error {
+	return fmt.Errorf("%w: %w", meeting.ErrEventNotDeleted, cause)
+}
+
 func TestMeetingsEnd(t *testing.T) {
 	cases := []struct {
 		name   string
@@ -232,6 +237,9 @@ func TestMeetingsEnd(t *testing.T) {
 		{"ended", nil, nethttp.StatusNoContent, ""},
 		{"no meeting", meeting.ErrNoMeeting, nethttp.StatusNotFound, `{"error":"not_found"}`},
 		{"not the host", meeting.ErrNotHost, nethttp.StatusForbidden, `{"error":"forbidden"}`},
+		{"OpenTalk unreachable", notTold(&opentalk.APIError{Status: nethttp.StatusServiceUnavailable}), nethttp.StatusBadGateway, `{"error":"opentalk_unavailable"}`},
+		{"OpenTalk refused", notTold(&opentalk.APIError{Status: nethttp.StatusInternalServerError}), nethttp.StatusBadGateway, `{"error":"opentalk_error"}`},
+		{"host not connected", notTold(connection.ErrNotConnected), nethttp.StatusBadGateway, `{"error":"opentalk_error"}`},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -300,6 +308,8 @@ func TestMeetingsPostActionEnd_Replies(t *testing.T) {
 	}{
 		{"not the host", meeting.ErrNotHost, "Only the host can end this meeting."},
 		{"card not updated", nil, "Meeting ended."},
+		{"OpenTalk not told", notTold(errors.New("timeout")), "The meeting has ended in Mattermost, but ending it in OpenTalk failed: " +
+			"anyone still in the OpenTalk room stays connected."},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -346,6 +356,19 @@ func TestMeetingsPostAction_RequiresChannelAndRoom(t *testing.T) {
 		rr := serve(h, path, "u1", model.PostActionIntegrationRequest{Context: map[string]any{"channel_id": "ch-1"}})
 		assert.Equal(t, nethttp.StatusBadRequest, rr.Code, path)
 	}
+}
+
+func TestMeetingsPostActionEnd_KeepsTheCardWhenOpenTalkWasNotTold(t *testing.T) {
+	ended := &model.Post{Id: "post-1", Props: model.StringInterface{"status": "ENDED"}}
+	h, _ := meetingHandlers(&stubMeetings{t: t, endByHost: func(string, string, string) (*model.Post, error) {
+		return ended, notTold(errors.New("timeout"))
+	}})
+
+	resp := decodePostAction(t, serve(h, "/api/v1/meetings/post-action/end", "host", postAction("ch-1", "room-1", "post-1")))
+
+	require.NotNil(t, resp.Update)
+	assert.Equal(t, "ENDED", resp.Update.GetProp("status"))
+	assert.Contains(t, resp.EphemeralText, "anyone still in the OpenTalk room stays connected")
 }
 
 func TestMeetingsPostActionDismiss(t *testing.T) {

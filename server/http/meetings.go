@@ -120,6 +120,8 @@ type endMeetingRequest struct {
 }
 
 // MeetingsEnd handles POST /api/v1/meetings/end: the host ends the channel's meeting for everyone.
+// A 502 means the meeting ended in Mattermost but not in OpenTalk, so the host's client dismisses
+// everyone in the room itself.
 func (h *Handlers) MeetingsEnd(w nethttp.ResponseWriter, r *nethttp.Request) {
 	mmUserID := r.Header.Get("Mattermost-User-ID")
 	if mmUserID == "" {
@@ -138,6 +140,8 @@ func (h *Handlers) MeetingsEnd(w nethttp.ResponseWriter, r *nethttp.Request) {
 		writeError(w, nethttp.StatusNotFound, codeNotFound)
 	case errors.Is(err, meeting.ErrNotHost):
 		writeError(w, nethttp.StatusForbidden, codeForbidden)
+	case errors.Is(err, meeting.ErrEventNotDeleted):
+		writeError(w, nethttp.StatusBadGateway, eventNotDeletedCode(err))
 	case err != nil:
 		h.internalError(w, "MeetingsEnd", err)
 	default:
@@ -149,8 +153,12 @@ var (
 	replyNoLongerActive = i18n.Translatable{DE: "Dieses Meeting ist nicht mehr aktiv.", EN: "This meeting is no longer active."}
 	replyOnlyHostEnds   = i18n.Translatable{DE: "Nur der Host kann dieses Meeting beenden.", EN: "Only the host can end this meeting."}
 	replyEnded          = i18n.Translatable{DE: "Meeting beendet.", EN: "Meeting ended."}
-	replyYouAreHost     = i18n.Translatable{DE: "Du bist der Host dieses Meetings.", EN: "You are the host of this meeting."}
-	replyDeclined       = i18n.Translatable{DE: "Anruf abgelehnt.", EN: "Call declined."}
+	replyEndedHereOnly  = i18n.Translatable{
+		DE: "Das Meeting ist in Mattermost beendet, in OpenTalk ist das Beenden aber fehlgeschlagen: Wer noch im OpenTalk-Raum ist, bleibt verbunden.",
+		EN: "The meeting has ended in Mattermost, but ending it in OpenTalk failed: anyone still in the OpenTalk room stays connected.",
+	}
+	replyYouAreHost = i18n.Translatable{DE: "Du bist der Host dieses Meetings.", EN: "You are the host of this meeting."}
+	replyDeclined   = i18n.Translatable{DE: "Anruf abgelehnt.", EN: "Call declined."}
 )
 
 // postActionContext returns the channel and room a meeting card's action button names.
@@ -185,6 +193,8 @@ func (h *Handlers) MeetingsPostActionEnd(w nethttp.ResponseWriter, r *nethttp.Re
 		writePostActionResponse(w, h.staleMeetingResponse(channelID, body.PostId, mmUserID, i18n.T(locale, replyNoLongerActive)))
 	case errors.Is(err, meeting.ErrNotHost):
 		writePostActionResponse(w, &model.PostActionIntegrationResponse{EphemeralText: i18n.T(locale, replyOnlyHostEnds)})
+	case errors.Is(err, meeting.ErrEventNotDeleted):
+		writePostActionResponse(w, &model.PostActionIntegrationResponse{Update: card, EphemeralText: i18n.T(locale, replyEndedHereOnly)})
 	case err != nil:
 		h.internalError(w, "MeetingsPostActionEnd", err)
 	case card == nil:
