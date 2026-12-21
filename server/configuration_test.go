@@ -52,21 +52,6 @@ func TestConfiguration_IsValid(t *testing.T) {
 		assert.Contains(t, err.Error(), "OIDCAuthority")
 	})
 
-	t.Run("rejects invite expiration below 1 hour", func(t *testing.T) {
-		c := &Configuration{
-			OpenTalkControllerURL: "https://controller.example",
-			OpenTalkFrontendURL:   "https://opentalk.example",
-			OpenTalkRoomserverURL: "wss://controller.example",
-			OIDCAuthority:         "https://keycloak.example/realms/opentalk",
-			OIDCClientID:          "mattermost-plugin-opentalk",
-			OIDCClientSecret:      "secret",
-			InviteExpirationHours: 0,
-		}
-		err := c.IsValid()
-		assert.Error(t, err)
-		assert.Contains(t, err.Error(), "InviteExpirationHours")
-	})
-
 	t.Run("rejects token encryption key shorter than 32 chars", func(t *testing.T) {
 		c := &Configuration{
 			OpenTalkControllerURL: "https://controller.example",
@@ -75,7 +60,6 @@ func TestConfiguration_IsValid(t *testing.T) {
 			OIDCAuthority:         "https://keycloak.example/realms/opentalk",
 			OIDCClientID:          "mattermost-plugin-opentalk",
 			OIDCClientSecret:      "secret",
-			InviteExpirationHours: 24,
 			TokenEncryptionKey:    "tooshort",
 		}
 		err := c.IsValid()
@@ -91,7 +75,6 @@ func TestConfiguration_IsValid(t *testing.T) {
 			OIDCAuthority:         "https://keycloak.example/realms/opentalk",
 			OIDCClientID:          "mattermost-plugin-opentalk",
 			OIDCClientSecret:      "secret",
-			InviteExpirationHours: 24,
 			TokenEncryptionKey:    "a-32-byte-encryption-key-padded!",
 		}
 		err := c.IsValid()
@@ -106,7 +89,6 @@ func TestConfiguration_IsValid(t *testing.T) {
 			OIDCAuthority:         "https://authentik.example/application/o/opentalk/",
 			OIDCClientID:          "opentalk-frontend",
 			OIDCClientSecret:      "",
-			InviteExpirationHours: 24,
 			TokenEncryptionKey:    "a-32-byte-encryption-key-padded!",
 		}
 		err := c.IsValid()
@@ -164,7 +146,6 @@ func TestPlugin_OnConfigurationChange(t *testing.T) {
 				cfg.OIDCClientID = "mattermost-plugin-opentalk"
 				cfg.OIDCClientSecret = "secret"
 				cfg.OIDCScopes = "openid email profile offline_access"
-				cfg.InviteExpirationHours = 24
 				cfg.TokenEncryptionKey = "a-32-byte-encryption-key-padded!"
 				return nil
 			})

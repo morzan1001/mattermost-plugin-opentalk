@@ -21,9 +21,8 @@ type Configuration struct {
 
 	TokenEncryptionKey string
 
-	DefaultEnableSIP      bool
-	DefaultWaitingRoom    bool
-	InviteExpirationHours int
+	DefaultEnableSIP   bool
+	DefaultWaitingRoom bool
 }
 
 func (c *Configuration) IsValid() error {
@@ -44,9 +43,6 @@ func (c *Configuration) IsValid() error {
 	}
 
 	// OIDCClientSecret may be empty: public clients have no secret.
-	if c.InviteExpirationHours < 1 {
-		return fmt.Errorf("InviteExpirationHours must be >= 1, got %d", c.InviteExpirationHours)
-	}
 	if len(c.TokenEncryptionKey) < 32 {
 		return errors.New("TokenEncryptionKey must be at least 32 characters (used to derive a 32-byte AES key)")
 	}

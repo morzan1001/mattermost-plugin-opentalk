@@ -33,7 +33,7 @@
                      "default": ""},
                     {"key": "OpenTalkFrontendURL", "type": "text",
                      "display_name": "Frontend URL",
-                     "help_text": "Base URL of the OpenTalk Web Frontend, used for guest invite links.",
+                     "help_text": "Base URL of the OpenTalk Web Frontend, used for the meeting links in posts.",
                      "default": ""},
                     {"key": "OpenTalkRoomserverURL", "type": "text",
                      "display_name": "Roomserver URL (WebSocket)",
@@ -73,9 +73,7 @@
                     {"key": "DefaultEnableSIP", "type": "bool",
                      "display_name": "Enable SIP dial-in by default", "default": false},
                     {"key": "DefaultWaitingRoom", "type": "bool",
-                     "display_name": "Enable waiting room by default", "default": false},
-                    {"key": "InviteExpirationHours", "type": "number",
-                     "display_name": "Invite expiration (hours)", "default": 24}
+                     "display_name": "Enable waiting room by default", "default": false}
                 ]
             }
         ]
