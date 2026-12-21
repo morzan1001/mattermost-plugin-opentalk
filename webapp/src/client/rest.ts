@@ -134,8 +134,8 @@ export async function joinMeeting(roomID: string, channelID: string, deviceSecre
     return {websocket_url: body.websocket_url};
 }
 
-export async function heartbeat(channelID: string): Promise<void> {
-    const r = await post('/api/v1/meetings/heartbeat', {channel_id: channelID});
+export async function heartbeat(channelID: string, roomID: string): Promise<void> {
+    const r = await post('/api/v1/meetings/heartbeat', {channel_id: channelID, room_id: roomID});
     if (!r.ok) {
         throw await restError(r);
     }

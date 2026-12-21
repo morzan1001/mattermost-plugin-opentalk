@@ -22,9 +22,10 @@ describe('URLs under a Mattermost subpath', () => {
         const mockFetch = jest.fn().mockResolvedValue({ok: true});
         global.fetch = mockFetch;
 
-        await heartbeat('ch-1');
+        await heartbeat('ch-1', 'room-1');
 
         expect(mockFetch.mock.calls[0][0]).toBe('/chat/plugins/com.github.morzan1001.mattermost-plugin-opentalk/api/v1/meetings/heartbeat');
+        expect(JSON.parse(mockFetch.mock.calls[0][1].body)).toEqual({channel_id: 'ch-1', room_id: 'room-1'});
     });
 });
 
@@ -205,7 +206,7 @@ describe('state-changing requests', () => {
     it.each([
         ['createMeeting', () => createMeeting('ch-1', 'dev')],
         ['joinMeeting', () => joinMeeting('room-1', 'ch-1', 'dev')],
-        ['heartbeat', () => heartbeat('ch-1')],
+        ['heartbeat', () => heartbeat('ch-1', 'room-1')],
         ['dismissIncomingCall', () => dismissIncomingCall('ch-1', 'room-1')],
         ['endMeeting', () => endMeeting('ch-1')],
         ['setRingtonePref', () => setRingtonePref(true)],
@@ -221,7 +222,7 @@ describe('state-changing requests', () => {
     });
 
     it.each([
-        ['heartbeat', () => heartbeat('ch-1')],
+        ['heartbeat', () => heartbeat('ch-1', 'room-1')],
         ['dismissIncomingCall', () => dismissIncomingCall('ch-1', 'room-1')],
         ['endMeeting', () => endMeeting('ch-1')],
         ['setRingtonePref', () => setRingtonePref(true)],
@@ -232,7 +233,7 @@ describe('state-changing requests', () => {
     });
 
     it('omits X-CSRF-Token without an MMCSRF cookie', async () => {
-        await heartbeat('ch-1');
+        await heartbeat('ch-1', 'room-1');
 
         const [, init] = mockFetch.mock.calls[0];
         expect(init.headers).not.toHaveProperty('X-CSRF-Token');

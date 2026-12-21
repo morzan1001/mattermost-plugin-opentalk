@@ -441,6 +441,7 @@ describe('"connected" client event', () => {
 
         // Heartbeat timer started
         expect(jest.getTimerCount()).toBeGreaterThan(0);
+        expect(heartbeat).toHaveBeenCalledWith('ch-1', 'room-1');
 
         // setOpenTalkStatus first GETs /api/v4/users/me to snapshot the
         // user's prior status, then PUTs the OpenTalk one — flush both

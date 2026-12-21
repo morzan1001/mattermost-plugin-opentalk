@@ -33,13 +33,13 @@ describe('heartbeat ticker', () => {
     });
 
     it('beats at once and every 30 seconds', () => {
-        startHeartbeat('ch-1', jest.fn());
+        startHeartbeat('ch-1', 'room-1', jest.fn());
         expect(mockHeartbeat).toHaveBeenCalledTimes(1);
 
         jest.advanceTimersByTime(60 * 1000);
 
         expect(mockHeartbeat).toHaveBeenCalledTimes(3);
-        expect(mockHeartbeat).toHaveBeenCalledWith('ch-1');
+        expect(mockHeartbeat).toHaveBeenCalledWith('ch-1', 'room-1');
     });
 
     it.each([401, 403])('stops and reports once when the server answers %i', async (status) => {
@@ -47,7 +47,7 @@ describe('heartbeat ticker', () => {
         const err = new RestError(status, status === 401 ? 'unauthorized' : 'forbidden');
         mockHeartbeat.mockRejectedValue(err);
 
-        startHeartbeat('ch-1', onRejected);
+        startHeartbeat('ch-1', 'room-1', onRejected);
         await flush();
         jest.advanceTimersByTime(90 * 1000);
         await flush();
@@ -61,7 +61,7 @@ describe('heartbeat ticker', () => {
         const onRejected = jest.fn();
         mockHeartbeat.mockRejectedValueOnce(new RestError(503));
 
-        startHeartbeat('ch-1', onRejected);
+        startHeartbeat('ch-1', 'room-1', onRejected);
         await flush();
         jest.advanceTimersByTime(30 * 1000);
 
@@ -76,15 +76,15 @@ describe('heartbeat ticker', () => {
             rejectFirst = reject;
         }));
         const firstRejected = jest.fn();
-        startHeartbeat('ch-1', firstRejected);
-        startHeartbeat('ch-2', jest.fn());
+        startHeartbeat('ch-1', 'room-1', firstRejected);
+        startHeartbeat('ch-2', 'room-2', jest.fn());
 
         rejectFirst(new RestError(401, 'unauthorized'));
         await flush();
         jest.advanceTimersByTime(30 * 1000);
 
         expect(firstRejected).not.toHaveBeenCalled();
-        expect(mockHeartbeat).toHaveBeenLastCalledWith('ch-2');
+        expect(mockHeartbeat).toHaveBeenLastCalledWith('ch-2', 'room-2');
         expect(mockHeartbeat).toHaveBeenCalledTimes(3);
     });
 });

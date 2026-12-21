@@ -5,13 +5,13 @@ const HEARTBEAT_INTERVAL_MS = 30 * 1000;
 let heartbeatIntervalId: number | null = null;
 
 // Without heartbeats the reaper ends the meeting; a lost session (401) or channel membership (403) does not heal on retry.
-export function startHeartbeat(channelID: string, onRejected: (err: RestError) => void): void {
+export function startHeartbeat(channelID: string, roomID: string, onRejected: (err: RestError) => void): void {
     stopHeartbeat();
     const ticker = window.setInterval(beat, HEARTBEAT_INTERVAL_MS);
     heartbeatIntervalId = ticker;
 
     function beat(): void {
-        heartbeat(channelID).catch((e: unknown) => {
+        heartbeat(channelID, roomID).catch((e: unknown) => {
             if (heartbeatIntervalId !== ticker) {
                 return;
             }
