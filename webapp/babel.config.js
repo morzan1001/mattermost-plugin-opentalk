@@ -1,14 +1,16 @@
 // Copyright (c) 2015-present Mattermost, Inc. All Rights Reserved.
 // See LICENSE.txt for license information.
 
+// Targets match Mattermost 12 (webapp/channels/babel.config.js on release-12.0). No polyfills:
+// the bundle shares the host's window, where global ones would patch Mattermost's built-ins.
 const config = {
     presets: [
         ['@babel/preset-env', {
             targets: {
-                chrome: 66,
-                firefox: 60,
-                edge: 42,
-                safari: 12,
+                chrome: 110,
+                firefox: 102,
+                edge: 110,
+                safari: '16.4',
             },
             modules: false,
             debug: false,
@@ -22,19 +24,12 @@ const config = {
         // imports used only as types even without an explicit `import type`.
         ['@babel/typescript', {onlyRemoveTypeImports: false}],
     ],
-
-    // Babel 8 removed preset-env's useBuiltIns/corejs; core-js usage injection
-    // now lives in this plugin.
-    plugins: [
-        ['polyfill-corejs3', {method: 'usage-global', version: '3.49'}],
-    ],
 };
 
 // Jest needs module transformation
 config.env = {
     test: {
         presets: config.presets,
-        plugins: config.plugins,
     },
 };
 config.env.test.presets[0][1].modules = 'auto';
