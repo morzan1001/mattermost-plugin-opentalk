@@ -10,6 +10,7 @@ import (
 	"github.com/mattermost/mattermost/server/public/model"
 	"github.com/mattermost/mattermost/server/public/plugin"
 
+	"github.com/morzan1001/mattermost-plugin-opentalk/server/connection"
 	"github.com/morzan1001/mattermost-plugin-opentalk/server/i18n"
 	"github.com/morzan1001/mattermost-plugin-opentalk/server/meeting"
 	"github.com/morzan1001/mattermost-plugin-opentalk/server/store"
@@ -21,6 +22,7 @@ const Trigger = "opentalk"
 type Connections interface {
 	Load(mmUserID string) (*store.UserInfo, error)
 	Disconnect(ctx context.Context, mmUserID string) error
+	StartDeviceConnect(ctx context.Context, mmUserID string, notify func(connection.DeviceOutcome)) (*store.DeviceFlow, error)
 }
 
 // Meetings is the meeting lifecycle, implemented by meeting.Service.
@@ -38,6 +40,9 @@ type Handler struct {
 	SiteURL       string
 	PluginID      string
 	FrontendURL   string
+	BotUserID     string
+	// ConnectMethod is the ConnectMethod setting: browser, device or both.
+	ConnectMethod string
 
 	Meetings Meetings
 

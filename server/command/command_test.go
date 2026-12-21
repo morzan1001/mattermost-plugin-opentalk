@@ -59,12 +59,15 @@ func newHandler(api *plugintest.API) *Handler {
 		Store: s,
 		Connections: &connection.Manager{
 			API: api, Store: s, EncryptionKey: encKey,
-			OIDC: oidc.NewClient(oidc.Config{Issuer: testIssuer, ClientID: testClientID}),
+			OIDC:        oidc.NewClient(oidc.Config{Issuer: testIssuer, ClientID: testClientID}),
+			DeviceFlows: connection.NewDeviceFlows(),
 		},
 		EncryptionKey: encKey,
 		SiteURL:       "http://localhost:8065",
 		PluginID:      "com.github.morzan1001.mattermost-plugin-opentalk",
 		FrontendURL:   "https://opentalk.example",
+		BotUserID:     "bot-user",
+		ConnectMethod: connection.ConnectBrowser,
 		Broadcaster:   func(string, map[string]any, *model.WebsocketBroadcast) {},
 		LocaleOf:      func(string) string { return "" },
 	}

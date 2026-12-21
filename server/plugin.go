@@ -39,6 +39,8 @@ type Plugin struct {
 	store *store.Store
 
 	reaper *reaper.Reaper
+
+	deviceFlows *connection.DeviceFlows
 }
 
 func (p *Plugin) OnActivate() error {
@@ -57,6 +59,7 @@ func (p *Plugin) OnActivate() error {
 
 	p.reaper = reaper.New(p.API, p.currentMeetings, 60*time.Second, 5*time.Minute)
 	p.reaper.Start()
+	p.deviceFlows = connection.NewDeviceFlows()
 
 	serverLocale := "en"
 	if cfg := p.API.GetConfig(); cfg != nil && cfg.LocalizationSettings.DefaultServerLocale != nil {
@@ -108,6 +111,8 @@ func (p *Plugin) ExecuteCommand(c *plugin.Context, args *model.CommandArgs) (*mo
 		SiteURL:       p.getSiteURL(),
 		PluginID:      pluginID,
 		FrontendURL:   cfg.OpenTalkFrontendURL,
+		BotUserID:     p.botUserID,
+		ConnectMethod: cfg.ConnectMethod,
 		Meetings:      p.meetings(rc),
 		Broadcaster: func(event string, payload map[string]any, b *model.WebsocketBroadcast) {
 			p.API.PublishWebSocketEvent(event, payload, b)
@@ -119,6 +124,7 @@ func (p *Plugin) ExecuteCommand(c *plugin.Context, args *model.CommandArgs) (*mo
 
 func (p *Plugin) OnDeactivate() error {
 	p.reaper.Stop()
+	p.deviceFlows.Stop()
 	return nil
 }
 
@@ -159,6 +165,7 @@ func (p *Plugin) connections(rc *runtimeConfig) *connection.Manager {
 		OIDC:                 rc.oidc,
 		OpenTalk:             rc.openTalk,
 		RequireMatchingEmail: rc.cfg.RequireMatchingEmail,
+		DeviceFlows:          p.deviceFlows,
 	}
 }
 
@@ -213,9 +220,10 @@ func (p *Plugin) ServeHTTP(c *plugin.Context, w nethttp.ResponseWriter, r *netht
 		BroadcastFunc: func(event string, payload map[string]any, b *model.WebsocketBroadcast) {
 			p.API.PublishWebSocketEvent(event, payload, b)
 		},
-		Connections: p.connections(rc),
-		Meetings:    p.meetings(rc),
-		LocaleOf:    p.localeOf,
+		Connections:   p.connections(rc),
+		Meetings:      p.meetings(rc),
+		ConnectMethod: rc.cfg.ConnectMethod,
+		LocaleOf:      p.localeOf,
 		LogWarn: func(msg string, args ...any) {
 			p.API.LogWarn(msg, args...)
 		},

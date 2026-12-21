@@ -42,6 +42,7 @@ type Manager struct {
 	OpenTalk      *opentalk.Client
 	// RequireMatchingEmail refuses a connect whose OpenTalk email is not the Mattermost user's email.
 	RequireMatchingEmail bool
+	DeviceFlows          *DeviceFlows
 }
 
 // Load returns the user's usable connection. A record that no longer decrypts or was issued by
@@ -160,8 +161,12 @@ func grantsOfflineAccess(tok *oauth2.Token) bool {
 	return !ok || slices.Contains(strings.Fields(scope), "offline_access")
 }
 
-// Disconnect ends the IdP session of the stored refresh token (best effort) and removes the connection.
+// Disconnect ends the IdP session of the stored refresh token (best effort) and removes the connection,
+// after cancelling a device connect that would bring it back.
 func (m *Manager) Disconnect(ctx context.Context, mmUserID string) error {
+	if err := m.CancelDeviceConnect(mmUserID); err != nil {
+		return fmt.Errorf("cancel the pending device connect: %w", err)
+	}
 	if info, _, err := m.Store.LoadUserInfo(m.EncryptionKey, mmUserID); err == nil && m.issuedHere(info) {
 		if rErr := m.OIDC.RevokeRefreshToken(ctx, info.RefreshToken); rErr != nil {
 			m.API.LogWarn("[opentalk] revoking the refresh token failed; its IdP session stays until it expires",

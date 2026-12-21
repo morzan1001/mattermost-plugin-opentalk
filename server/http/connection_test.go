@@ -35,6 +35,7 @@ func meHandlers(api *plugintest.API) *Handlers {
 			API: api, Store: s, EncryptionKey: meEncKey,
 			OIDC: oidc.NewClient(oidc.Config{Issuer: testIssuer, ClientID: testClientID}),
 		},
+		ConnectMethod: connection.ConnectBoth,
 	})
 }
 
@@ -92,6 +93,7 @@ func TestMe_ReportsDisconnectedWhenNoUserInfo(t *testing.T) {
 	require.NoError(t, json.NewDecoder(rr.Body).Decode(&resp))
 	assert.False(t, resp.Connected)
 	assert.Empty(t, resp.Email)
+	assert.Equal(t, "both", resp.ConnectMethod, "the webapp offers the connect UI the administrator chose")
 }
 
 func TestMe_DropsAConnectionOfAnotherIdP(t *testing.T) {
@@ -113,7 +115,7 @@ func TestMe_DropsAConnectionOfAnotherIdP(t *testing.T) {
 	h.Me(rr, req)
 
 	require.Equal(t, http.StatusOK, rr.Code)
-	assert.JSONEq(t, `{"connected":false}`, rr.Body.String())
+	assert.JSONEq(t, `{"connected":false,"connect_method":"both"}`, rr.Body.String())
 	api.AssertExpectations(t)
 }
 

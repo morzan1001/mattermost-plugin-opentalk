@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/morzan1001/mattermost-plugin-opentalk/server/connection"
 	"github.com/morzan1001/mattermost-plugin-opentalk/server/oidc"
 	"github.com/morzan1001/mattermost-plugin-opentalk/server/opentalk"
 )
@@ -64,7 +65,7 @@ func (c *Configuration) IsValid() error {
 	if len(c.TokenEncryptionKey) < 32 {
 		return errors.New("TokenEncryptionKey must be at least 32 characters; use Regenerate in the System Console")
 	}
-	if !slices.Contains([]string{"browser", "device", "both"}, c.ConnectMethod) {
+	if !slices.Contains([]string{connection.ConnectBrowser, connection.ConnectDevice, connection.ConnectBoth}, c.ConnectMethod) {
 		return fmt.Errorf("ConnectMethod must be browser, device or both, not %q", c.ConnectMethod)
 	}
 	return nil
@@ -121,16 +122,22 @@ func (p *Plugin) OnConfigurationChange() error {
 	}
 	p.runtime.Store(rc)
 
-	go p.discoverOIDC(rc.oidc)
+	go p.discoverOIDC(rc.oidc, configuration.ConnectMethod)
 	go p.logControllerVersion(rc.openTalk)
 
 	return nil
 }
 
 // discoverOIDC surfaces an unreachable or misconfigured IdP at configuration time; requests retry discovery on their own.
-func (p *Plugin) discoverOIDC(client *oidc.Client) {
-	if err := client.Discover(context.Background()); err != nil {
+func (p *Plugin) discoverOIDC(client *oidc.Client, connectMethod string) {
+	ctx := context.Background()
+	if err := client.Discover(ctx); err != nil {
 		p.API.LogError("[opentalk] OIDC discovery failed; it is retried when a sign-in or token refresh needs it", "err", err.Error())
+		return
+	}
+	// Discovery succeeded above, so this cannot fail.
+	if offers, _ := client.OffersDeviceGrant(ctx); !offers && connectMethod != connection.ConnectBrowser {
+		p.API.LogError("[opentalk] Connect method offers a device code, but the IdP announces no device_authorization_endpoint")
 	}
 }
 

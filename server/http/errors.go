@@ -10,19 +10,21 @@ import (
 
 // Error codes of the plugin REST contract; the webapp maps each to a message.
 const (
-	codeUnauthorized   = "unauthorized"
-	codeBadRequest     = "bad_request"
-	codeForbidden      = "forbidden"
-	codeNotFound       = "not_found"
-	codeMeetingActive  = "meeting_active"
-	codeReauthRequired = "reauth_required"
-	codeTokenRejected  = "opentalk_token_rejected"
-	codeUnavailable    = "opentalk_unavailable"
-	codeOpenTalkError  = "opentalk_error"
-	codeGuestsDenied   = "guests_not_allowed"
-	codeBanned         = "banned"
-	codeInternal       = "internal_error"
-	codeNotConfigured  = "not_configured"
+	codeUnauthorized      = "unauthorized"
+	codeBadRequest        = "bad_request"
+	codeForbidden         = "forbidden"
+	codeNotFound          = "not_found"
+	codeMeetingActive     = "meeting_active"
+	codeReauthRequired    = "reauth_required"
+	codeTokenRejected     = "opentalk_token_rejected"
+	codeUnavailable       = "opentalk_unavailable"
+	codeOpenTalkError     = "opentalk_error"
+	codeGuestsDenied      = "guests_not_allowed"
+	codeBanned            = "banned"
+	codeInternal          = "internal_error"
+	codeNotConfigured     = "not_configured"
+	codeTooManyRequests   = "too_many_requests"
+	codeDeviceUnavailable = "device_connect_unavailable"
 )
 
 func writeError(w nethttp.ResponseWriter, status int, code string) {

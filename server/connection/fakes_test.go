@@ -7,6 +7,8 @@ import (
 	"maps"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -38,6 +40,7 @@ type fakeAPI struct {
 	events []wsEvent
 	errors []string
 	warns  []string
+	infos  []string
 	users  map[string]*model.User
 	// failSet makes plain and atomic writes to this key fail.
 	failSet string
@@ -117,7 +120,11 @@ func (f *fakeAPI) GetUser(userID string) (*model.User, *model.AppError) {
 	return nil, model.NewAppError("GetUser", "test.not_found", nil, "", http.StatusNotFound)
 }
 
-func (f *fakeAPI) LogInfo(string, ...any) {}
+func (f *fakeAPI) LogInfo(msg string, kv ...any) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.infos = append(f.infos, fmt.Sprint(append([]any{msg}, kv...)...))
+}
 
 func (f *fakeAPI) LogWarn(msg string, kv ...any) {
 	f.mu.Lock()
@@ -139,15 +146,25 @@ func (f *fakeAPI) has(key string) bool {
 }
 
 func (f *fakeAPI) connectedEvents() []wsEvent {
+	return f.eventsNamed(connectedStateEvent)
+}
+
+func (f *fakeAPI) eventsNamed(name string) []wsEvent {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	var out []wsEvent
 	for _, e := range f.events {
-		if e.event == connectedStateEvent {
+		if e.event == name {
 			out = append(out, e)
 		}
 	}
 	return out
+}
+
+func (f *fakeAPI) logs() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Concat(f.infos, f.warns, f.errors)
 }
 
 // fakeIdP serves discovery, the token endpoint and the revocation endpoint.
@@ -159,26 +176,61 @@ type fakeIdP struct {
 	revocations []string
 	token       func(w http.ResponseWriter, refreshToken string)
 	revokeCode  int
+
+	// The device grant: device answers the device authorization request, deviceToken each poll.
+	noDeviceGrant bool
+	device        func(w http.ResponseWriter)
+	deviceToken   func(w http.ResponseWriter)
+	deviceForms   []url.Values
+	devicePolls   []url.Values
+	userinfoEmail string
 }
 
 func newFakeIdP(t *testing.T) *fakeIdP {
 	t.Helper()
-	f := &fakeIdP{revokeCode: http.StatusOK}
+	f := &fakeIdP{revokeCode: http.StatusOK, userinfoEmail: "alice@example.com"}
 	f.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_ = r.ParseForm()
 		w.Header().Set("Content-Type", "application/json")
 		switch r.URL.Path {
 		case "/.well-known/openid-configuration":
-			_ = json.NewEncoder(w).Encode(map[string]any{
+			doc := map[string]any{
 				"issuer":                                f.srv.URL,
 				"authorization_endpoint":                f.srv.URL + "/auth",
 				"token_endpoint":                        f.srv.URL + "/token",
 				"userinfo_endpoint":                     f.srv.URL + "/userinfo",
 				"jwks_uri":                              f.srv.URL + "/jwks",
 				"revocation_endpoint":                   f.srv.URL + "/revoke",
+				"device_authorization_endpoint":         f.srv.URL + "/device",
 				"id_token_signing_alg_values_supported": []string{"RS256"},
-			})
+			}
+			if f.noDeviceGrant {
+				delete(doc, "device_authorization_endpoint")
+			}
+			_ = json.NewEncoder(w).Encode(doc)
+		case "/device":
+			f.mu.Lock()
+			f.deviceForms = append(f.deviceForms, r.PostForm)
+			handler := f.device
+			f.mu.Unlock()
+			if handler == nil {
+				handler = deviceCode("WDJB-MJHT", f.srv.URL)
+			}
+			handler(w)
+		case "/userinfo":
+			f.mu.Lock()
+			email := f.userinfoEmail
+			f.mu.Unlock()
+			_ = json.NewEncoder(w).Encode(map[string]string{"sub": "kc-sub", "email": email})
 		case "/token":
+			if r.PostForm.Get("grant_type") == "urn:ietf:params:oauth:grant-type:device_code" {
+				f.mu.Lock()
+				f.devicePolls = append(f.devicePolls, r.PostForm)
+				handler := f.deviceToken
+				f.mu.Unlock()
+				handler(w)
+				return
+			}
 			rt := r.PostForm.Get("refresh_token")
 			f.mu.Lock()
 			f.refreshes = append(f.refreshes, rt)
@@ -202,6 +254,30 @@ func newFakeIdP(t *testing.T) *fakeIdP {
 	}))
 	t.Cleanup(f.srv.Close)
 	return f
+}
+
+func (f *fakeIdP) revoked() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.revocations)
+}
+
+func (f *fakeIdP) polls() []url.Values {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.devicePolls)
+}
+
+// deviceCode answers a device authorization request with a code to poll every second for a minute.
+func deviceCode(userCode, base string) func(w http.ResponseWriter) {
+	return func(w http.ResponseWriter) {
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"device_code": "device-code-" + userCode, "user_code": userCode,
+			"verification_uri":          base + "/realms/opentalk/device",
+			"verification_uri_complete": base + "/realms/opentalk/device?user_code=" + userCode,
+			"expires_in":                60, "interval": 1,
+		})
+	}
 }
 
 func (f *fakeIdP) client() *oidc.Client {
@@ -265,7 +341,7 @@ func newFakeController(t *testing.T) *fakeController {
 }
 
 func newManager(api *fakeAPI, idp *fakeIdP) *Manager {
-	return &Manager{API: api, Store: store.New(api), EncryptionKey: encKey, OIDC: idp.client()}
+	return &Manager{API: api, Store: store.New(api), EncryptionKey: encKey, OIDC: idp.client(), DeviceFlows: NewDeviceFlows()}
 }
 
 func newConnectingManager(t *testing.T, api *fakeAPI, idp *fakeIdP, ctl *fakeController) *Manager {

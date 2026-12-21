@@ -10,6 +10,7 @@ import (
 	"github.com/mattermost/mattermost/server/public/plugin/plugintest/mock"
 	"github.com/stretchr/testify/assert"
 
+	"github.com/morzan1001/mattermost-plugin-opentalk/server/connection"
 	"github.com/morzan1001/mattermost-plugin-opentalk/server/oidc"
 	"github.com/morzan1001/mattermost-plugin-opentalk/server/post"
 	"github.com/morzan1001/mattermost-plugin-opentalk/server/store"
@@ -77,7 +78,7 @@ func TestPlugin_ServeHTTPWithoutAConfigurationAnswersWithACode(t *testing.T) {
 
 func TestPlugin_OnDeactivate(t *testing.T) {
 	t.Run("returns nil", func(t *testing.T) {
-		p := &Plugin{}
+		p := &Plugin{deviceFlows: connection.NewDeviceFlows()}
 		err := p.OnDeactivate()
 		assert.NoError(t, err)
 	})
@@ -119,10 +120,11 @@ func TestPlugin_UserHasBeenDeactivated(t *testing.T) {
 	t.Run("ends the connection", func(t *testing.T) {
 		api := &plugintest.API{}
 		api.On("KVGet", store.UserInfoKey("u1")).Return([]byte(nil), (*model.AppError)(nil))
+		api.On("KVGet", store.DeviceFlowKey("u1")).Return([]byte(nil), (*model.AppError)(nil))
 		api.On("KVDelete", store.UserInfoKey("u1")).Return((*model.AppError)(nil))
 		api.On("PublishWebSocketEvent", "user_connected_state", map[string]any{"mm_user_id": "u1", "connected": false},
 			&model.WebsocketBroadcast{UserId: "u1"}).Return()
-		p := &Plugin{store: store.New(api)}
+		p := &Plugin{store: store.New(api), deviceFlows: connection.NewDeviceFlows()}
 		p.SetAPI(api)
 		p.runtime.Store(&runtimeConfig{
 			cfg:  &Configuration{TokenEncryptionKey: "0123456789abcdef0123456789abcdef"},

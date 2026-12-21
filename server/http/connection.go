@@ -15,6 +15,7 @@ type meResponse struct {
 	Email           string `json:"email,omitempty"`
 	Sub             string `json:"sub,omitempty"`
 	RingtoneEnabled *bool  `json:"ringtone_enabled,omitempty"`
+	ConnectMethod   string `json:"connect_method"`
 }
 
 // Me handles GET /api/v1/me. It looks up the encrypted UserInfo for the
@@ -30,7 +31,7 @@ func (h *Handlers) Me(w nethttp.ResponseWriter, r *nethttp.Request) {
 	}
 
 	info, err := h.Connections.Load(mmUserID)
-	resp := meResponse{Connected: false}
+	resp := meResponse{ConnectMethod: h.ConnectMethod}
 	switch {
 	case err == nil:
 		resp.Connected = true

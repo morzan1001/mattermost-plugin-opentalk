@@ -9,6 +9,7 @@ import (
 	"github.com/mattermost/mattermost/server/public/model"
 	"golang.org/x/oauth2"
 
+	"github.com/morzan1001/mattermost-plugin-opentalk/server/connection"
 	"github.com/morzan1001/mattermost-plugin-opentalk/server/oidc"
 	"github.com/morzan1001/mattermost-plugin-opentalk/server/store"
 )
@@ -17,6 +18,9 @@ import (
 type Connections interface {
 	Load(mmUserID string) (*store.UserInfo, error)
 	CompleteConnect(ctx context.Context, mmUserID string, tok *oauth2.Token, info *oidc.UserInfo) error
+	StartDeviceConnect(ctx context.Context, mmUserID string, notify func(connection.DeviceOutcome)) (*store.DeviceFlow, error)
+	PendingDeviceConnect(mmUserID string) (*store.DeviceFlow, error)
+	CancelDeviceConnect(mmUserID string) error
 }
 
 // Handlers bundles the dependencies that HTTP handlers need.
@@ -28,6 +32,8 @@ type Handlers struct {
 
 	Connections Connections
 	Meetings    Meetings
+	// ConnectMethod is the ConnectMethod setting: browser, device or both.
+	ConnectMethod string
 
 	// LocaleOf returns the MM locale string for a user. Empty string is
 	// treated as English by i18n.T.
