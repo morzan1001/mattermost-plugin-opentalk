@@ -185,7 +185,19 @@ const MeetingMiniBar: React.FC = () => {
                     }}
                 >
                     {session.status === 'connecting' && (
-                        <span style={{padding: '0 12px', fontSize: 13}}>{t({de: 'Verbinde mit OpenTalk-Meeting …', en: 'Connecting to OpenTalk meeting …'})}</span>
+                        <>
+                            <span style={{padding: '0 12px', fontSize: 13}}>{t({de: 'Verbinde mit OpenTalk-Meeting …', en: 'Connecting to OpenTalk meeting …'})}</span>
+                            <button
+                                type='button'
+                                data-testid='mini-bar-connecting-cancel'
+                                onClick={() => leaveActiveConference()}
+                                title={t({de: 'Beitritt abbrechen', en: 'Cancel joining'})}
+                                aria-label={t({de: 'Beitritt abbrechen', en: 'Cancel joining'})}
+                                style={dangerButtonStyle}
+                            >
+                                <HangupIcon/>
+                            </button>
+                        </>
                     )}
                     {session.status === 'waiting' && (
                         <>

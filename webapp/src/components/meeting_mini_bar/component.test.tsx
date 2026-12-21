@@ -53,6 +53,16 @@ describe('MeetingMiniBar', () => {
         expect(screen.getByText(/Connecting/)).toBeInTheDocument();
     });
 
+    it('lets the user cancel a join that does not complete', () => {
+        render(
+            <Provider store={makeStore({status: 'connecting', participantCount: 0})}>
+                <MeetingMiniBar/>
+            </Provider>,
+        );
+        fireEvent.click(screen.getByLabelText('Cancel joining'));
+        expect(leaveActiveConference).toHaveBeenCalledTimes(1);
+    });
+
     it('renders the waiting room with a way out', () => {
         render(
             <Provider store={makeStore({status: 'waiting', participantCount: 0})}>
