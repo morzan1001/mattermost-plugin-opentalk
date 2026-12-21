@@ -84,7 +84,9 @@ func (f *DeviceFlows) Stop() {
 	f.wg.Wait()
 }
 
-func (f *DeviceFlows) run(mmUserID string, poll func(ctx context.Context)) error {
+// run starts poll for the user's new flow. poll calls settle once a cancel can no longer stop its
+// outcome, so a late cancel neither finds the flow nor reports it as cancelled.
+func (f *DeviceFlows) run(mmUserID string, poll func(ctx context.Context, settle func())) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.ctx.Err() != nil {
@@ -96,9 +98,10 @@ func (f *DeviceFlows) run(mmUserID string, poll func(ctx context.Context)) error
 	ctx, cancel := context.WithCancelCause(f.ctx)
 	flow := &deviceFlow{cancel: cancel}
 	f.pending[mmUserID] = flow
+	settle := func() { f.release(mmUserID, flow) }
 	f.wg.Go(func() {
-		defer f.release(mmUserID, flow)
-		poll(ctx)
+		defer settle()
+		poll(ctx, settle)
 	})
 	return nil
 }
@@ -166,8 +169,8 @@ func (m *Manager) StartDeviceConnect(ctx context.Context, mmUserID string, notif
 	if notify == nil {
 		notify = func(DeviceOutcome) {}
 	}
-	err = m.DeviceFlows.run(mmUserID, func(ctx context.Context) {
-		m.pollDevice(ctx, mmUserID, da, verifier, record, notify)
+	err = m.DeviceFlows.run(mmUserID, func(ctx context.Context, settle func()) {
+		m.pollDevice(ctx, settle, mmUserID, da, verifier, record, notify)
 	})
 	if err != nil {
 		_, _ = m.Store.DeleteDeviceFlowCAS(mmUserID, record)
@@ -181,7 +184,7 @@ func (m *Manager) StartDeviceConnect(ctx context.Context, mmUserID string, notif
 	return flow, nil
 }
 
-func (m *Manager) pollDevice(ctx context.Context, mmUserID string, da *oauth2.DeviceAuthResponse, verifier string, record []byte, notify func(DeviceOutcome)) {
+func (m *Manager) pollDevice(ctx context.Context, settle func(), mmUserID string, da *oauth2.DeviceAuthResponse, verifier string, record []byte, notify func(DeviceOutcome)) {
 	tok, info, err := m.OIDC.DeviceToken(ctx, da, verifier)
 	if err != nil && ctx.Err() != nil {
 		m.endCancelledDevice(ctx, mmUserID, record, notify)
@@ -189,6 +192,7 @@ func (m *Manager) pollDevice(ctx context.Context, mmUserID string, da *oauth2.De
 	}
 	// A cancel from here on comes too late to stop the outcome, which takes only a moment.
 	ctx = context.WithoutCancel(ctx)
+	settle()
 
 	// Only the flow that is still the user's current one may connect or report.
 	current, dErr := m.Store.DeleteDeviceFlowCAS(mmUserID, record)

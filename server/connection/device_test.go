@@ -195,6 +195,31 @@ func TestDeviceConnect_Cancel(t *testing.T) {
 	assert.Len(t, deviceStates(api), 1, "cancelling nothing tells nobody")
 }
 
+func TestDeviceConnect_ACancelTooLateToStopTheConnectReportsNothing(t *testing.T) {
+	t.Parallel()
+	api := newFakeAPI()
+	idp := newFakeIdP(t)
+	ctl := newFakeController(t)
+	m := newConnectingManager(t, api, idp, ctl)
+	t.Cleanup(m.DeviceFlows.Stop)
+	idp.deviceToken = approved
+	release := make(chan struct{})
+	ctl.mu.Lock()
+	ctl.hold = release
+	ctl.mu.Unlock()
+	notify, ended := outcomes()
+	_, err := m.StartDeviceConnect(context.Background(), user, notify)
+	require.NoError(t, err)
+
+	// The poller has its token once it took the flow off the store; it now waits for the controller.
+	require.Eventually(t, func() bool { return !api.has(store.DeviceFlowKey(user)) }, 10*time.Second, 10*time.Millisecond)
+	require.NoError(t, m.CancelDeviceConnect(user))
+	close(release)
+
+	assert.Equal(t, DeviceConnected, awaitOutcome(t, ended).Status)
+	assert.Empty(t, deviceStates(api), "a connect that went through was not cancelled")
+}
+
 func TestDeviceConnect_NewStartReplacesThePendingOne(t *testing.T) {
 	t.Parallel()
 	m, api, idp := newDeviceManager(t)

@@ -314,6 +314,8 @@ type fakeController struct {
 	status  int
 	header  http.Header
 	body    string
+	// hold, if set, delays every answer until it is closed.
+	hold chan struct{}
 }
 
 func newFakeController(t *testing.T) *fakeController {
@@ -324,6 +326,12 @@ func newFakeController(t *testing.T) *fakeController {
 		body:   `{"id":"ac382329-2bea-459a-af36-d9196b758281","email":"alice@example.com","display_name":"Alice"}`,
 	}
 	f.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		f.mu.Lock()
+		hold := f.hold
+		f.mu.Unlock()
+		if hold != nil {
+			<-hold
+		}
 		f.mu.Lock()
 		defer f.mu.Unlock()
 		if r.URL.Path != "/v1/users/me" {
