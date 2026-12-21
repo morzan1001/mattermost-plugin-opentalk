@@ -332,6 +332,18 @@ func TestCompleteConnect_RefusesAndRevokes(t *testing.T) {
 	}
 }
 
+func TestCompleteConnect_RevokesWhenTheConnectionCannotBeStored(t *testing.T) {
+	api := newFakeAPI()
+	idp := newFakeIdP(t)
+	m := newConnectingManager(t, api, idp, newFakeController(t))
+	api.failSet = store.UserInfoKey(user)
+
+	require.Error(t, m.CompleteConnect(context.Background(), user, signIn("unstored-rt"), alice))
+
+	assert.Equal(t, []string{"unstored-rt"}, idp.revocations)
+	assert.Empty(t, api.connectedEvents())
+}
+
 func TestCompleteConnect_EmailCheckCanBeTurnedOff(t *testing.T) {
 	api := newFakeAPI()
 	m := newConnectingManager(t, api, newFakeIdP(t), newFakeController(t))

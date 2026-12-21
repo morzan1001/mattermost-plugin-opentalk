@@ -92,10 +92,7 @@ func (m *Manager) CompleteConnect(ctx context.Context, mmUserID string, tok *oau
 	}
 	profile, err := m.verify(mmUserID, tok, info)
 	if err != nil {
-		// The tokens are not stored, so their IdP session must not outlive this attempt.
-		if rErr := m.OIDC.RevokeRefreshToken(ctx, tok.RefreshToken); rErr != nil {
-			m.API.LogWarn("[opentalk] revoking the refresh token of a refused connect failed", "user", mmUserID, "err", rErr.Error())
-		}
+		m.revokeUnstored(ctx, mmUserID, tok)
 		return err
 	}
 	if !grantsOfflineAccess(tok) {
@@ -116,11 +113,19 @@ func (m *Manager) CompleteConnect(ctx context.Context, mmUserID string, tok *oau
 		ConnectedAt:      time.Now().UTC(),
 	})
 	if err != nil {
+		m.revokeUnstored(ctx, mmUserID, tok)
 		return fmt.Errorf("store OpenTalk connection: %w", err)
 	}
 	m.API.LogInfo("[opentalk] connected to OpenTalk", "user", mmUserID, "sub", info.Sub, "opentalk_user", profile.ID)
 	m.broadcast(mmUserID, map[string]any{"connected": true, "email": info.Email})
 	return nil
+}
+
+// revokeUnstored ends the IdP session of tokens the plugin does not keep, so it does not outlive the attempt.
+func (m *Manager) revokeUnstored(ctx context.Context, mmUserID string, tok *oauth2.Token) {
+	if err := m.OIDC.RevokeRefreshToken(ctx, tok.RefreshToken); err != nil {
+		m.API.LogWarn("[opentalk] revoking the refresh token of a refused connect failed", "user", mmUserID, "err", err.Error())
+	}
 }
 
 // verify ties the sign-in to the Mattermost user and checks that the controller accepts the token.
