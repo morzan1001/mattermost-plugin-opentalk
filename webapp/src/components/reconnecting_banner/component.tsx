@@ -45,6 +45,7 @@ const ReconnectingBanner: React.FC = () => {
     return (
         <div
             data-testid='reconnecting-banner'
+            role='status'
             style={bannerStyle}
         >
             <span>{t({de: 'Verbindung wird wiederhergestellt …', en: 'Restoring connection…'})}</span>

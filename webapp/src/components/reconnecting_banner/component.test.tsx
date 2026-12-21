@@ -54,4 +54,13 @@ describe('ReconnectingBanner', () => {
         fireEvent.click(screen.getByTestId('reconnecting-banner-cancel'));
         expect(leaveActiveConference).toHaveBeenCalledTimes(1);
     });
+
+    it('announces the reconnect as a status', () => {
+        render(
+            <Provider store={makeStore(1)}>
+                <ReconnectingBanner/>
+            </Provider>,
+        );
+        expect(screen.getByRole('status')).toHaveTextContent('Restoring connection');
+    });
 });

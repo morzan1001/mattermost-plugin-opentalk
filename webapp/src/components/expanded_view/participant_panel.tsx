@@ -27,6 +27,20 @@ const avatarStyle: React.CSSProperties = {
     fontWeight: 600,
 };
 
+const rowButtonStyle: React.CSSProperties = {
+    display: 'flex',
+    alignItems: 'center',
+    gap: 8,
+    width: '100%',
+    padding: '6px 32px 6px 10px',
+    border: 'none',
+    background: 'transparent',
+    color: 'inherit',
+    font: 'inherit',
+    textAlign: 'left',
+    cursor: 'pointer',
+};
+
 const nameStyle: React.CSSProperties = {
     flex: 1,
     fontSize: 13,
@@ -56,62 +70,51 @@ const ParticipantRow: React.FC<{participantId: string}> = ({participantId}) => {
     return (
         <div
             data-testid={`participant-row-${participantId}`}
-            role='button'
-            tabIndex={0}
-            onClick={togglePin}
-            onKeyDown={(e) => {
-                // The row wraps the moderation menu's own button; only act on keys aimed at the row itself.
-                if (e.target !== e.currentTarget || (e.key !== 'Enter' && e.key !== ' ')) {
-                    return;
-                }
-                e.preventDefault();
-                togglePin();
-            }}
-            style={{
-                position: 'relative',
-                display: 'flex',
-                alignItems: 'center',
-                gap: 8,
-                padding: '6px 32px 6px 10px',
-                cursor: 'pointer',
-                background: isPinned ? 'rgba(255,255,255,0.10)' : 'transparent',
-            }}
+            style={{position: 'relative', background: isPinned ? 'rgba(255,255,255,0.10)' : 'transparent'}}
         >
-            <span style={avatarStyle}>{initialsOf(displayName)}</span>
-            <span style={nameStyle}>{label}</span>
-            {isSpeaking && (
-                <span
-                    data-testid={`participant-row-speaking-${participantId}`}
-                    style={{width: 6, height: 6, flexShrink: 0, borderRadius: '50%', background: '#00B59C'}}
-                />
-            )}
-            {isMuted && (
-                <span
-                    data-testid={`participant-row-muted-${participantId}`}
-                    style={badgeStyle}
-                >
-                    <MicOffIcon size={14}/>
-                </span>
-            )}
-            {handRaised && (
-                <span
-                    data-testid={`participant-row-hand-${participantId}`}
-                    style={badgeStyle}
-                >
-                    <HandIcon size={14}/>
-                </span>
-            )}
-            {isModerator && (
-                <span
-                    data-testid={`participant-row-moderator-${participantId}`}
-                    style={badgeStyle}
-                >
-                    <CrownIcon size={14}/>
-                </span>
-            )}
-            <span onClick={(e) => e.stopPropagation()}>
-                <ParticipantMenu participantId={participantId}/>
-            </span>
+            <button
+                type='button'
+                aria-pressed={isPinned}
+                aria-label={`${label}, ${t({de: 'für mich anheften', en: 'pin for me'})}`}
+                onClick={togglePin}
+                style={rowButtonStyle}
+            >
+                <span style={avatarStyle}>{initialsOf(displayName)}</span>
+                <span style={nameStyle}>{label}</span>
+                {isSpeaking && (
+                    <span
+                        data-testid={`participant-row-speaking-${participantId}`}
+                        style={{width: 6, height: 6, flexShrink: 0, borderRadius: '50%', background: '#00B59C'}}
+                    />
+                )}
+                {isMuted && (
+                    <span
+                        data-testid={`participant-row-muted-${participantId}`}
+                        style={badgeStyle}
+                    >
+                        <MicOffIcon size={14}/>
+                    </span>
+                )}
+                {handRaised && (
+                    <span
+                        data-testid={`participant-row-hand-${participantId}`}
+                        style={badgeStyle}
+                    >
+                        <HandIcon size={14}/>
+                    </span>
+                )}
+                {isModerator && (
+                    <span
+                        data-testid={`participant-row-moderator-${participantId}`}
+                        style={badgeStyle}
+                    >
+                        <CrownIcon size={14}/>
+                    </span>
+                )}
+            </button>
+
+            {/* A sibling, not a child: a button inside the pin button would be invalid and hidden from assistive tech. */}
+            <ParticipantMenu participantId={participantId}/>
         </div>
     );
 };

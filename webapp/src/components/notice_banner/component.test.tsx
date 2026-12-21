@@ -63,4 +63,16 @@ describe('NoticeBanner', () => {
         expect(mockOpen).not.toHaveBeenCalled();
         expect(screen.getByText('Connect your OpenTalk account with /opentalk connect, then try again.')).toBeInTheDocument();
     });
+
+    it('announces an error at once and an info notice politely', () => {
+        const store = makeStore();
+        store.dispatch(noticeSet({kind: 'error', message: 'Failed'}));
+        const {unmount} = renderBanner(store);
+        expect(screen.getByRole('alert')).toHaveTextContent('Failed');
+        unmount();
+
+        store.dispatch(noticeSet({kind: 'info', message: 'Moved'}));
+        renderBanner(store);
+        expect(screen.getByRole('status')).toHaveTextContent('Moved');
+    });
 });

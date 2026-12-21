@@ -35,8 +35,7 @@ const NoticeBanner: React.FC = () => {
     return (
         <div
             data-testid='opentalk-notice-banner'
-            role='status'
-            aria-live='polite'
+            role={isError ? 'alert' : 'status'}
             style={{
                 pointerEvents: 'auto',
                 display: 'flex',

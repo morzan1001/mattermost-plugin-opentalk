@@ -67,26 +67,23 @@ describe('ParticipantPanel', () => {
 
     it('pins the participant when the row is clicked', () => {
         const store = renderPanel({order: ['p1'], byId: {p1: {id: 'p1', displayName: 'Anna'}}});
-        fireEvent.click(screen.getByTestId('participant-row-p1'));
+        fireEvent.click(screen.getByRole('button', {name: 'Anna, für mich anheften'}));
         expect(store.dispatch).toHaveBeenCalledWith(setPinnedParticipant('p1'));
     });
 
     it('unpins the participant when the pinned row is clicked again', () => {
         const store = renderPanel({order: ['p1'], byId: {p1: {id: 'p1', displayName: 'Anna'}}, pinnedParticipantId: 'p1'});
-        fireEvent.click(screen.getByTestId('participant-row-p1'));
+        fireEvent.click(screen.getByRole('button', {name: 'Anna, für mich anheften'}));
         expect(store.dispatch).toHaveBeenCalledWith(setPinnedParticipant(null));
     });
 
-    it('is reachable by keyboard and pins on Enter and Space', () => {
-        const store = renderPanel({order: ['p1'], byId: {p1: {id: 'p1', displayName: 'Anna'}}});
-        const row = screen.getByTestId('participant-row-p1');
-        expect(row).toHaveAttribute('role', 'button');
-        expect(row).toHaveAttribute('tabindex', '0');
+    it('pins through a native toggle button that announces the pin and keeps the menu outside it', () => {
+        renderPanel({order: ['p1'], byId: {p1: {id: 'p1', displayName: 'Anna'}}, localParticipantId: 'me', isHost: true, pinnedParticipantId: 'p1'});
+        const pin = screen.getByRole('button', {name: 'Anna, für mich anheften'});
 
-        fireEvent.keyDown(row, {key: 'Enter'});
-        fireEvent.keyDown(row, {key: ' '});
-        expect(store.dispatch).toHaveBeenCalledTimes(2);
-        expect(store.dispatch).toHaveBeenCalledWith(setPinnedParticipant('p1'));
+        expect(pin.tagName).toBe('BUTTON');
+        expect(pin).toHaveAttribute('aria-pressed', 'true');
+        expect(pin).not.toContainElement(screen.getByTestId('participant-menu-trigger-p1'));
     });
 
     it('ignores keys that bubble up from the moderation menu', () => {
