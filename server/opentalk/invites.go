@@ -9,7 +9,7 @@ import (
 func (c *Client) CreateInvite(token, roomID string, req CreateInviteRequest) (*Invite, error) {
 	var invite Invite
 	path := fmt.Sprintf("/v1/rooms/%s/invites", roomID)
-	if err := c.doRequest(http.MethodPost, path, token, req, &invite); err != nil {
+	if err := c.do(http.MethodPost, path, token, req, &invite); err != nil {
 		return nil, err
 	}
 	return &invite, nil
@@ -20,5 +20,5 @@ func (c *Client) CreateInvite(token, roomID string, req CreateInviteRequest) (*I
 // local end-flow.
 func (c *Client) DeleteInvite(token, roomID, inviteCode string) error {
 	path := fmt.Sprintf("/v1/rooms/%s/invites/%s", roomID, inviteCode)
-	return c.doRequest(http.MethodDelete, path, token, nil, nil)
+	return c.do(http.MethodDelete, path, token, nil, nil)
 }

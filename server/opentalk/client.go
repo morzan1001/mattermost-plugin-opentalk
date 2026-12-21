@@ -1,10 +1,11 @@
-// Package opentalk is the OpenTalk-Controller REST client. Callers pass
-// per-request auth (Bearer for registered users, invite-code for guests).
+// Package opentalk is the OpenTalk controller REST client (controller 0.35 and 3.0).
+// Callers pass the bearer token per request; an empty token makes an anonymous (guest) call.
 package opentalk
 
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -12,7 +13,15 @@ import (
 	"time"
 )
 
-const defaultTimeout = 10 * time.Second
+const (
+	defaultTimeout = 10 * time.Second
+	// openapi.json, the largest response read, is about 160 KiB on 0.35.
+	maxResponseBytes = 2 << 20
+	maxLoggedBody    = 512
+)
+
+// ErrUnexpectedResponse marks a 2xx response whose body does not match the controller contract.
+var ErrUnexpectedResponse = errors.New("unexpected OpenTalk controller response")
 
 type Client struct {
 	BaseURL string // e.g. "https://controller.opentalk.runforest.run"
@@ -22,26 +31,106 @@ type Client struct {
 func NewClient(baseURL string) *Client {
 	return &Client{
 		BaseURL: strings.TrimRight(baseURL, "/"),
-		HTTP:    &http.Client{Timeout: defaultTimeout},
+		HTTP: &http.Client{
+			Timeout: defaultTimeout,
+			// Go replays a 301 POST as a body-less GET and drops Authorization across hosts; a moved route must surface as an error.
+			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+		},
 	}
 }
 
-// APIError is returned for non-2xx responses from the OpenTalk-Controller.
+// APIError is a non-2xx controller response. Error() never contains the raw body, so it is safe for logs.
 type APIError struct {
-	Status int
-	Body   string
-	URL    string
+	Method          string
+	Path            string
+	Status          int
+	Code            string
+	Message         string
+	WWWAuthenticate string
+	// Body is truncated and for server logs only; empty means the controller sent no body.
+	Body string
 }
 
 func (e *APIError) Error() string {
-	return fmt.Sprintf("opentalk %s: HTTP %d body=%s", e.URL, e.Status, e.Body)
+	var b strings.Builder
+	fmt.Fprintf(&b, "opentalk %s %s: HTTP %d", e.Method, e.Path, e.Status)
+	switch {
+	case e.Code != "":
+		fmt.Fprintf(&b, " %s: %s", e.Code, e.Message)
+	case e.Body == "":
+		b.WriteString(" (empty body)")
+	default:
+		b.WriteString(" (unparsed body)")
+	}
+	if e.WWWAuthenticate != "" {
+		fmt.Fprintf(&b, " (WWW-Authenticate: %s)", e.WWWAuthenticate)
+	}
+	return b.String()
 }
 
-// doRequest performs an HTTP request against the OpenTalk-Controller. If
-// `body` is non-nil it is JSON-encoded; if `out` is non-nil the response is
-// JSON-decoded into it. Any non-2xx status returns an *APIError with the
-// response body so the caller can inspect rate-limits, validation errors etc.
-func (c *Client) doRequest(method, path, token string, body, out any) error {
+// ErrorKind classifies an APIError by the controller's error conventions (0.35 and 3.0).
+type ErrorKind int
+
+const (
+	KindOther ErrorKind = iota
+	// KindAuthRequired is a 401 without body: no bearer, or the ACL refuses anonymous callers
+	// (on /start: room gone, guest access disabled, or the tariff lacks guests_allowed).
+	KindAuthRequired
+	// KindTokenRejected is a 401 with WWW-Authenticate: the bearer failed introspection (expired,
+	// revoked, or the controller client missing from the token audience).
+	KindTokenRejected
+	KindWrongPassword
+	// KindForbidden is a 403 without body: ACL denial, which the controller also answers for resources that do not exist.
+	KindForbidden
+	KindFeatureDisabled
+	KindBanned
+	KindNotFound
+	KindConflict
+)
+
+func (e *APIError) Kind() ErrorKind {
+	switch e.Status {
+	case http.StatusUnauthorized:
+		switch {
+		case e.Code == "wrong_room_password":
+			return KindWrongPassword
+		case e.WWWAuthenticate != "":
+			return KindTokenRejected
+		case e.Body == "":
+			return KindAuthRequired
+		}
+	case http.StatusForbidden:
+		switch {
+		case e.Code == "banned":
+			return KindBanned
+		case e.Code == "feature_disabled":
+			return KindFeatureDisabled
+		case e.Body == "":
+			return KindForbidden
+		}
+	case http.StatusNotFound:
+		return KindNotFound
+	case http.StatusConflict:
+		return KindConflict
+	}
+	return KindOther
+}
+
+// KindOf returns the ErrorKind of an APIError anywhere in err's chain, KindOther otherwise.
+func KindOf(err error) ErrorKind {
+	var apiErr *APIError
+	if errors.As(err, &apiErr) {
+		return apiErr.Kind()
+	}
+	return KindOther
+}
+
+type errorBody struct {
+	Code    string `json:"code"`
+	Message string `json:"message"`
+}
+
+func (c *Client) do(method, path, token string, body, out any) error {
 	var reqBody io.Reader
 	if body != nil {
 		raw, err := json.Marshal(body)
@@ -51,8 +140,7 @@ func (c *Client) doRequest(method, path, token string, body, out any) error {
 		reqBody = bytes.NewReader(raw)
 	}
 
-	url := c.BaseURL + path
-	req, err := http.NewRequest(method, url, reqBody)
+	req, err := http.NewRequest(method, c.BaseURL+path, reqBody)
 	if err != nil {
 		return fmt.Errorf("build request: %w", err)
 	}
@@ -66,19 +154,39 @@ func (c *Client) doRequest(method, path, token string, body, out any) error {
 
 	resp, err := c.HTTP.Do(req)
 	if err != nil {
-		return fmt.Errorf("opentalk request %s %s: %w", method, url, err)
+		return fmt.Errorf("opentalk %s %s: %w", method, path, err)
 	}
 	defer func() { _ = resp.Body.Close() }()
 
-	raw, _ := io.ReadAll(resp.Body)
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return &APIError{Status: resp.StatusCode, Body: string(raw), URL: url}
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseBytes))
+	if err != nil {
+		return fmt.Errorf("opentalk %s %s: read response: %w", method, path, err)
 	}
-	if out == nil || len(raw) == 0 {
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return newAPIError(method, path, resp, raw)
+	}
+	if out == nil {
 		return nil
 	}
 	if err := json.Unmarshal(raw, out); err != nil {
-		return fmt.Errorf("decode response: %w (body=%s)", err, string(raw))
+		return fmt.Errorf("%w: %s %s: %d-byte body: %v", ErrUnexpectedResponse, method, path, len(raw), err)
 	}
 	return nil
+}
+
+func newAPIError(method, path string, resp *http.Response, raw []byte) *APIError {
+	apiErr := &APIError{
+		Method:          method,
+		Path:            path,
+		Status:          resp.StatusCode,
+		WWWAuthenticate: resp.Header.Get("WWW-Authenticate"),
+		Body:            string(raw[:min(len(raw), maxLoggedBody)]),
+	}
+	// Controller errors are sent as text/json, so the body is parsed regardless of Content-Type.
+	var eb errorBody
+	if json.Unmarshal(raw, &eb) == nil {
+		apiErr.Code = eb.Code
+		apiErr.Message = eb.Message
+	}
+	return apiErr
 }

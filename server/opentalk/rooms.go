@@ -8,7 +8,7 @@ import (
 // CreateRoom calls POST /v1/rooms.
 func (c *Client) CreateRoom(token string, req CreateRoomRequest) (*Room, error) {
 	var room Room
-	if err := c.doRequest(http.MethodPost, "/v1/rooms", token, req, &room); err != nil {
+	if err := c.do(http.MethodPost, "/v1/rooms", token, req, &room); err != nil {
 		return nil, err
 	}
 	return &room, nil
@@ -18,7 +18,7 @@ func (c *Client) CreateRoom(token string, req CreateRoomRequest) (*Room, error) 
 func (c *Client) StartRoom(token, roomID string, req StartRequest) (*StartResponse, error) {
 	var out StartResponse
 	path := fmt.Sprintf("/v1/rooms/%s/start", roomID)
-	if err := c.doRequest(http.MethodPost, path, token, req, &out); err != nil {
+	if err := c.do(http.MethodPost, path, token, req, &out); err != nil {
 		return nil, err
 	}
 	return &out, nil
@@ -28,7 +28,7 @@ func (c *Client) StartRoom(token, roomID string, req StartRequest) (*StartRespon
 func (c *Client) StartInvited(roomID string, req StartInvitedRequest) (*StartResponse, error) {
 	var out StartResponse
 	path := fmt.Sprintf("/v1/rooms/%s/start_invited", roomID)
-	if err := c.doRequest(http.MethodPost, path, "", req, &out); err != nil {
+	if err := c.do(http.MethodPost, path, "", req, &out); err != nil {
 		return nil, err
 	}
 	return &out, nil
