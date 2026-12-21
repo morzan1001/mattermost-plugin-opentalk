@@ -109,6 +109,14 @@ export interface CommandErrorEvent {
     error: string;
 }
 
+// The signaling connection failed, as opposed to the REST join before it.
+export class SignalingError extends Error {
+    constructor(message: string) {
+        super(message);
+        this.name = 'SignalingError';
+    }
+}
+
 // Marks a connect() aborted by our own leave(); must not surface as a failed join.
 export class JoinCancelledError extends Error {
     constructor() {
@@ -624,7 +632,7 @@ export class ConferenceRoom {
             this.enter('enterRoom');
             break;
         default:
-            this.failJoin(new Error(`join rejected: ${p.error}`));
+            this.failJoin(new SignalingError(`join rejected: ${p.error}`));
         }
     }
 
@@ -704,7 +712,7 @@ export class ConferenceRoom {
 
     private armJoinDeadline(): void {
         clearTimeout(this.joinDeadline);
-        this.joinDeadline = setTimeout(() => this.failJoin(new Error('no join response from the signaling server')), JOIN_DEADLINE_MS);
+        this.joinDeadline = setTimeout(() => this.failJoin(new SignalingError('no join response from the signaling server')), JOIN_DEADLINE_MS);
     }
 
     private shutdown(): void {
@@ -745,7 +753,7 @@ export class ConferenceRoom {
             return;
         }
         this.shutdown();
-        this.settleJoin?.(new Error('signaling closed before join_success'));
+        this.settleJoin?.(new SignalingError('signaling closed before join_success'));
         const event: ClosedEvent = {recoverable: true};
         this.emit('closed', event);
     }
@@ -754,13 +762,12 @@ export class ConferenceRoom {
         if (this.state === 'closed') {
             return;
         }
-        const err = e instanceof Error ? e : new Error(signalingErrorMessage(this.state));
         if (this.state === 'connected') {
             // The close that follows decides whether to reconnect.
-            this.emit('error', err);
+            this.emit('error', e instanceof Error ? e : new Error(signalingErrorMessage(this.state)));
             return;
         }
-        this.failJoin(err);
+        this.failJoin(new SignalingError(e instanceof Error ? e.message : signalingErrorMessage(this.state)));
     }
 
     // eslint-disable-next-line @typescript-eslint/no-explicit-any

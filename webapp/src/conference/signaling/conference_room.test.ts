@@ -1,4 +1,4 @@
-import {ConferenceRoom, JoinCancelledError, SessionEndedError, type AuthProvider} from './conference_room';
+import {ConferenceRoom, JoinCancelledError, SessionEndedError, SignalingError, type AuthProvider} from './conference_room';
 
 class FakeWebSocket {
     static instances: FakeWebSocket[] = [];
@@ -921,7 +921,7 @@ describe('ConferenceRoom socket errors', () => {
 
         ws.onerror?.(new Event('error'));
 
-        await expect(joined).rejects.toThrow('could not connect to the signaling server');
+        await expect(joined).rejects.toThrow(new SignalingError('could not connect to the signaling server'));
         expect(onError.mock.calls[0][0].message).toBe('could not connect to the signaling server');
     });
 

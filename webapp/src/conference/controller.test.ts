@@ -197,7 +197,7 @@ import {isElectron, getDesktopSources, captureDesktopStream} from './livekit/des
 import {getMuteOnJoin} from './livekit/devices';
 import {pickScreenSource} from './livekit/screen_picker';
 import * as trackRegistryMock from './livekit/track_registry';
-import {JoinCancelledError, SessionEndedError, type ConnectedEvent} from './signaling/conference_room';
+import {JoinCancelledError, SessionEndedError, SignalingError, type ConnectedEvent} from './signaling/conference_room';
 
 import {endMeeting, getOrCreateDeviceSecret, heartbeat, joinMeeting, RestError} from '../client/rest';
 import pluginReducer from '../store/reducer';
@@ -556,11 +556,19 @@ describe('join failures', () => {
         startConferenceConnection('room-1', 'ch-1', 'Alice', store);
         await Promise.resolve();
 
-        rejectConnect(new Error('could not connect to the signaling server'));
+        rejectConnect(new SignalingError('could not connect to the signaling server'));
         await flush();
 
         expect(dispatched.map((a) => a.type)).toContain('opentalk/session/disconnected');
         expect(dispatched.filter((a) => a.type === 'opentalk/notice/set').map((a) => a.payload.message)).toEqual(['Could not join the meeting: The connection to OpenTalk failed']);
+    });
+
+    it('does not blame OpenTalk when the join request itself fails', async () => {
+        const store = makeTestStore();
+        helpers.reg.clientConnectFactory = () => Promise.reject(new TypeError('Failed to fetch'));
+        await startConferenceConnection('room-1', 'ch-1', 'Alice', store);
+
+        expect(dispatched.filter((a) => a.type === 'opentalk/notice/set').map((a) => a.payload.message)).toEqual(['Could not join the meeting: The request failed']);
     });
 });
 
@@ -765,7 +773,7 @@ describe('auto rejoin', () => {
 
         helpers.reg.clientConnectFactory = (): Promise<void> => {
             failures += 1;
-            return Promise.reject(new Error('server down'));
+            return Promise.reject(new SignalingError('server down'));
         };
         dispatched = [];
 

@@ -1,6 +1,6 @@
 import type {Dispatch} from 'redux';
 
-import type {EndReason} from './signaling/conference_room';
+import {SignalingError, type EndReason} from './signaling/conference_room';
 
 import {RestError} from '../client/rest';
 import {activeMeetingEnded} from '../store/slice_active_meetings';
@@ -80,8 +80,13 @@ const REST_ERRORS: Record<string, Translatable> = {
 };
 
 function failureReason(err: unknown): string {
-    if (!(err instanceof RestError)) {
+    if (err instanceof SignalingError) {
         return t({de: 'Die Verbindung zu OpenTalk ist fehlgeschlagen', en: 'The connection to OpenTalk failed'});
+    }
+
+    // Mattermost unreachable, or an answer of unexpected shape.
+    if (!(err instanceof RestError)) {
+        return t({de: 'Die Anfrage ist fehlgeschlagen', en: 'The request failed'});
     }
     const known = err.code === undefined ? undefined : REST_ERRORS[err.code];
     return t(known ?? {de: `Unerwartete Antwort des Servers (HTTP ${err.status})`, en: `Unexpected response from the server (HTTP ${err.status})`});
