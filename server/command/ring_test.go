@@ -199,15 +199,3 @@ func TestRing_UnknownSubcommand_DE_ReturnsGermanUsageLine(t *testing.T) {
 
 	assert.Contains(t, resp.Text, "ring on|off|status")
 }
-
-func TestRing_NilBroadcaster_DoesNotPanic(t *testing.T) {
-	api := &plugintest.API{}
-	var saved []string
-	expectRingtoneSave(t, api, "u1", &saved)
-	h := newHandler(api)
-
-	assert.NotPanics(t, func() {
-		resp, _ := h.Execute(mkArgs("u1", "/opentalk ring on"))
-		assert.NotNil(t, resp)
-	})
-}

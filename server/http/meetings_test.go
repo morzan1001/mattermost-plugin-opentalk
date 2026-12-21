@@ -64,12 +64,12 @@ func (s *stubMeetings) Card(channelID, postID, userID string) *model.Post {
 
 func meetingHandlers(m *stubMeetings) (*Handlers, *[]string) {
 	var logged []string
-	return &Handlers{
+	return testHandlers(&Handlers{
 		Meetings: m,
 		LogWarn: func(msg string, args ...any) {
 			logged = append(logged, fmt.Sprint(append([]any{msg}, args...)...))
 		},
-	}, &logged
+	}), &logged
 }
 
 func serve(h *Handlers, path, mmUserID string, body any) *httptest.ResponseRecorder {

@@ -29,13 +29,13 @@ const (
 
 func meHandlers(api *plugintest.API) *Handlers {
 	s := store.New(api)
-	return &Handlers{
+	return testHandlers(&Handlers{
 		Store: s,
 		Connections: &connection.Manager{
 			API: api, Store: s, EncryptionKey: meEncKey,
 			OIDC: oidc.NewClient(oidc.Config{Issuer: testIssuer, ClientID: testClientID}),
 		},
-	}
+	})
 }
 
 // encryptedUserInfoForMe stores info as a connection issued by the test IdP.
@@ -118,7 +118,7 @@ func TestMe_DropsAConnectionOfAnotherIdP(t *testing.T) {
 }
 
 func TestMe_RejectsMissingUserHeader(t *testing.T) {
-	h := &Handlers{}
+	h := testHandlers(&Handlers{})
 	req := httptest.NewRequest(http.MethodGet, "/api/v1/me", nil)
 	rr := httptest.NewRecorder()
 	h.Me(rr, req)
@@ -187,14 +187,14 @@ func TestRingtone_SavesAndBroadcastsUserScoped(t *testing.T) {
 	var gotEvent string
 	var gotPayload map[string]any
 	var gotBroadcast *model.WebsocketBroadcast
-	h := &Handlers{
+	h := testHandlers(&Handlers{
 		Store: store.New(api),
 		BroadcastFunc: func(event string, payload map[string]any, b *model.WebsocketBroadcast) {
 			gotEvent = event
 			gotPayload = payload
 			gotBroadcast = b
 		},
-	}
+	})
 
 	for _, enabled := range []bool{true, false} {
 		body, err := json.Marshal(map[string]bool{"enabled": enabled})
@@ -215,7 +215,7 @@ func TestRingtone_SavesAndBroadcastsUserScoped(t *testing.T) {
 }
 
 func TestRingtone_RejectsMissingUserHeader(t *testing.T) {
-	h := &Handlers{}
+	h := testHandlers(&Handlers{})
 	req := httptest.NewRequest(http.MethodPost, "/api/v1/ringtone", bytes.NewReader([]byte(`{"enabled":true}`)))
 	rr := httptest.NewRecorder()
 	h.Ringtone(rr, req)
@@ -235,7 +235,7 @@ func TestRingtone_RejectsBadBodies(t *testing.T) {
 			api.On("KVSetWithExpiry", mock.Anything, mock.Anything, mock.Anything).
 				Run(func(mock.Arguments) { saved = true }).Return(nil)
 
-			h := &Handlers{Store: store.New(api)}
+			h := testHandlers(&Handlers{Store: store.New(api)})
 			req := httptest.NewRequest(http.MethodPost, "/api/v1/ringtone", bytes.NewReader([]byte(body)))
 			req.Header.Set("Mattermost-User-ID", "u1")
 			rr := httptest.NewRecorder()

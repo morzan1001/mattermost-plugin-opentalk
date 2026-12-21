@@ -13,7 +13,7 @@ import (
 // connect always offers the sign-in link: a connection that looks fine here can still be dead at
 // the IdP, and signing in again replaces it.
 func (h *Handler) connect(args *model.CommandArgs) (*model.CommandResponse, *model.AppError) {
-	locale := h.localeOf(args.UserId)
+	locale := h.LocaleOf(args.UserId)
 	url := fmt.Sprintf("%s/plugins/%s/oauth/start", h.SiteURL, h.PluginID)
 
 	info, err := h.Connections.Load(args.UserId)

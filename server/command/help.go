@@ -7,7 +7,7 @@ import (
 )
 
 func (h *Handler) help(args *model.CommandArgs) (*model.CommandResponse, *model.AppError) {
-	locale := h.localeOf(args.UserId)
+	locale := h.LocaleOf(args.UserId)
 	return ephemeral(buildHelp(locale)), nil
 }
 

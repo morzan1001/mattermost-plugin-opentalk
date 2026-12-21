@@ -41,7 +41,7 @@ type Handlers struct {
 // and redirecting the browser to the IdP's authorization endpoint.
 func (h *Handlers) OAuthStart(w nethttp.ResponseWriter, r *nethttp.Request) {
 	mmUserID := r.Header.Get("Mattermost-User-ID")
-	locale := h.localeOf(mmUserID)
+	locale := h.LocaleOf(mmUserID)
 	if mmUserID == "" {
 		pageSignedOut.render(w, locale)
 		return
@@ -66,7 +66,7 @@ func (h *Handlers) OAuthStart(w nethttp.ResponseWriter, r *nethttp.Request) {
 func (h *Handlers) OAuthCallback(w nethttp.ResponseWriter, r *nethttp.Request) {
 	q := r.URL.Query()
 	sessionUser := r.Header.Get("Mattermost-User-ID")
-	locale := h.localeOf(sessionUser)
+	locale := h.LocaleOf(sessionUser)
 
 	state := q.Get("state")
 	if state == "" {

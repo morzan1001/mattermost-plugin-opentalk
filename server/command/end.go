@@ -11,7 +11,7 @@ import (
 )
 
 func (h *Handler) end(args *model.CommandArgs) (*model.CommandResponse, *model.AppError) {
-	locale := h.localeOf(args.UserId)
+	locale := h.LocaleOf(args.UserId)
 
 	_, err := h.Meetings.EndByHost(context.Background(), args.ChannelId, "", args.UserId)
 	switch {

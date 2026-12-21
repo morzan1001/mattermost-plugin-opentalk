@@ -76,21 +76,12 @@ func (h *Handler) Execute(args *model.CommandArgs) (*model.CommandResponse, *mod
 	case "help":
 		return h.help(args)
 	default:
-		locale := h.localeOf(args.UserId)
+		locale := h.LocaleOf(args.UserId)
 		return ephemeral(fmt.Sprintf(i18n.T(locale, i18n.Translatable{
 			DE: "Unbekannter Subcommand: %s. /opentalk help für Hilfe.",
 			EN: "Unknown subcommand: %s. Use /opentalk help for help.",
 		}), sub)), nil
 	}
-}
-
-// localeOf is a nil-safe wrapper around h.LocaleOf. Returns "" (→ English)
-// when LocaleOf is not wired or the user ID is empty.
-func (h *Handler) localeOf(mmUserID string) string {
-	if h.LocaleOf == nil || mmUserID == "" {
-		return ""
-	}
-	return h.LocaleOf(mmUserID)
 }
 
 var (

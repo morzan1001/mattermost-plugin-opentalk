@@ -55,10 +55,10 @@ func TestOAuthStart_RedirectsAndStoresState(t *testing.T) {
 	api := &plugintest.API{}
 	api.On("KVSetWithExpiry", mock.AnythingOfType("string"), mock.Anything, int64(600)).Return(nil)
 
-	h := &Handlers{
+	h := testHandlers(&Handlers{
 		Store: store.New(api),
 		OIDC:  stubOIDCClient(t),
-	}
+	})
 
 	req := httptest.NewRequest(nethttp.MethodGet, "/oauth/start", nil)
 	req.Header.Set("Mattermost-User-ID", "mm-user-1")
@@ -76,7 +76,7 @@ func TestOAuthStart_RedirectsAndStoresState(t *testing.T) {
 
 func TestOAuthStart_RejectsMissingUserHeader(t *testing.T) {
 	api := &plugintest.API{}
-	h := &Handlers{Store: store.New(api), OIDC: stubOIDCClient(t)}
+	h := testHandlers(&Handlers{Store: store.New(api), OIDC: stubOIDCClient(t)})
 	req := httptest.NewRequest(nethttp.MethodGet, "/oauth/start", nil)
 	rr := httptest.NewRecorder()
 	h.OAuthStart(rr, req)
@@ -86,11 +86,11 @@ func TestOAuthStart_RejectsMissingUserHeader(t *testing.T) {
 func TestOAuthStart_IdPUnreachableIsServiceUnavailable(t *testing.T) {
 	down := httptest.NewServer(nethttp.NotFoundHandler())
 	down.Close()
-	h := &Handlers{
+	h := testHandlers(&Handlers{
 		Store:   store.New(&plugintest.API{}),
 		OIDC:    oidc.NewClient(oidc.Config{Issuer: down.URL, ClientID: "test-client"}),
 		LogWarn: func(string, ...any) {},
-	}
+	})
 	req := httptest.NewRequest(nethttp.MethodGet, "/oauth/start", nil)
 	req.Header.Set("Mattermost-User-ID", "mm-user-1")
 	rr := httptest.NewRecorder()
@@ -166,7 +166,7 @@ func newCallbackEnv(t *testing.T, connectErr error) *callbackEnv {
 	api.On("KVGet", mock.AnythingOfType("string")).Return([]byte(nil), (*model.AppError)(nil))
 	api.On("KVCompareAndDelete", "oauth_state_state-xyz", mock.Anything).
 		Run(func(mock.Arguments) { env.consumed.Add(1) }).Return(true, (*model.AppError)(nil))
-	env.h = &Handlers{
+	env.h = testHandlers(&Handlers{
 		Store: store.New(api),
 		OIDC:  env.idp.client,
 		Connections: fakeConnections{connect: func(mmUserID string, tok *oauth2.Token, info *oidc.UserInfo) error {
@@ -176,7 +176,7 @@ func newCallbackEnv(t *testing.T, connectErr error) *callbackEnv {
 		LogWarn: func(msg string, args ...any) {
 			env.warns = append(env.warns, fmt.Sprint(append([]any{msg}, args...)...))
 		},
-	}
+	})
 	return env
 }
 

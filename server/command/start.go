@@ -15,7 +15,7 @@ import (
 )
 
 func (h *Handler) start(args *model.CommandArgs) (*model.CommandResponse, *model.AppError) {
-	locale := h.localeOf(args.UserId)
+	locale := h.LocaleOf(args.UserId)
 
 	started, err := h.Meetings.Create(context.Background(), args.ChannelId, args.UserId, "")
 	if err != nil {

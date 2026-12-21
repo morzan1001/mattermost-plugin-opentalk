@@ -30,19 +30,17 @@ func (h *Handler) ring(args *model.CommandArgs) (*model.CommandResponse, *model.
 		sub = strings.ToLower(fields[2])
 	}
 
-	locale := h.localeOf(args.UserId)
+	locale := h.LocaleOf(args.UserId)
 
 	switch sub {
 	case "on", "an", "true", "1":
 		if err := h.Store.SaveRingtone(args.UserId, true); err != nil {
 			return saveFailedResponse(locale, err), nil
 		}
-		if h.Broadcaster != nil {
-			h.Broadcaster("ring_setting_changed", map[string]any{
-				"mm_user_id": args.UserId,
-				"enabled":    true,
-			}, &model.WebsocketBroadcast{UserId: args.UserId})
-		}
+		h.Broadcaster("ring_setting_changed", map[string]any{
+			"mm_user_id": args.UserId,
+			"enabled":    true,
+		}, &model.WebsocketBroadcast{UserId: args.UserId})
 		return ephemeral(i18n.T(locale, i18n.Translatable{
 			DE: "Klingelton eingeschaltet.",
 			EN: "Ringtone enabled.",
@@ -52,12 +50,10 @@ func (h *Handler) ring(args *model.CommandArgs) (*model.CommandResponse, *model.
 		if err := h.Store.SaveRingtone(args.UserId, false); err != nil {
 			return saveFailedResponse(locale, err), nil
 		}
-		if h.Broadcaster != nil {
-			h.Broadcaster("ring_setting_changed", map[string]any{
-				"mm_user_id": args.UserId,
-				"enabled":    false,
-			}, &model.WebsocketBroadcast{UserId: args.UserId})
-		}
+		h.Broadcaster("ring_setting_changed", map[string]any{
+			"mm_user_id": args.UserId,
+			"enabled":    false,
+		}, &model.WebsocketBroadcast{UserId: args.UserId})
 		return ephemeral(i18n.T(locale, i18n.Translatable{
 			DE: "Klingelton ausgeschaltet.",
 			EN: "Ringtone disabled.",

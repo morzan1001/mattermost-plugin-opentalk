@@ -33,17 +33,7 @@ func (h *Handlers) internalError(w nethttp.ResponseWriter, logTag string, err er
 }
 
 func (h *Handlers) logWarn(logTag string, err error) {
-	if h.LogWarn != nil {
-		h.LogWarn("[opentalk] "+logTag, "err", err.Error())
-	}
-}
-
-// localeOf is a nil-safe wrapper around the LocaleOf dependency.
-func (h *Handlers) localeOf(mmUserID string) string {
-	if h.LocaleOf == nil {
-		return ""
-	}
-	return h.LocaleOf(mmUserID)
+	h.LogWarn("[opentalk] "+logTag, "err", err.Error())
 }
 
 type createMeetingRequest struct {
@@ -212,7 +202,7 @@ func (h *Handlers) MeetingsPostActionEnd(w nethttp.ResponseWriter, r *nethttp.Re
 		return
 	}
 
-	locale := h.localeOf(mmUserID)
+	locale := h.LocaleOf(mmUserID)
 	card, err := h.Meetings.EndByHost(r.Context(), channelID, roomID, mmUserID)
 	switch {
 	case errors.Is(err, meeting.ErrNoMeeting):
@@ -246,7 +236,7 @@ func (h *Handlers) MeetingsPostActionDismiss(w nethttp.ResponseWriter, r *nethtt
 		return
 	}
 
-	locale := h.localeOf(mmUserID)
+	locale := h.LocaleOf(mmUserID)
 	outcome, card, err := h.Meetings.Dismiss(r.Context(), channelID, roomID, mmUserID)
 	switch {
 	case errors.Is(err, meeting.ErrForbidden):

@@ -8,7 +8,7 @@ import (
 )
 
 func (h *Handler) dialIn(args *model.CommandArgs) (*model.CommandResponse, *model.AppError) {
-	locale := h.localeOf(args.UserId)
+	locale := h.LocaleOf(args.UserId)
 
 	am, resp := h.requireActiveMeeting(args.ChannelId, locale, i18n.Translatable{
 		DE: "In diesem Channel läuft kein aktives Meeting.",

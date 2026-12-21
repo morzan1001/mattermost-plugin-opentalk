@@ -44,8 +44,8 @@ func (h *Handlers) Me(w nethttp.ResponseWriter, r *nethttp.Request) {
 
 	if ring, rErr := h.Store.LoadRingtone(mmUserID); rErr == nil {
 		resp.RingtoneEnabled = ring
-	} else if h.LogWarn != nil {
-		h.LogWarn("[opentalk] Me: LoadRingtone", "err", rErr.Error())
+	} else {
+		h.logWarn("Me: LoadRingtone", rErr)
 	}
 
 	w.Header().Set("Content-Type", "application/json")
@@ -78,12 +78,10 @@ func (h *Handlers) Ringtone(w nethttp.ResponseWriter, r *nethttp.Request) {
 		return
 	}
 
-	if h.BroadcastFunc != nil {
-		h.BroadcastFunc("ring_setting_changed", map[string]any{
-			"mm_user_id": mmUserID,
-			"enabled":    *body.Enabled,
-		}, &model.WebsocketBroadcast{UserId: mmUserID})
-	}
+	h.BroadcastFunc("ring_setting_changed", map[string]any{
+		"mm_user_id": mmUserID,
+		"enabled":    *body.Enabled,
+	}, &model.WebsocketBroadcast{UserId: mmUserID})
 
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(map[string]bool{"enabled": *body.Enabled})

@@ -9,7 +9,7 @@ import (
 )
 
 func (h *Handler) disconnect(args *model.CommandArgs) (*model.CommandResponse, *model.AppError) {
-	locale := h.localeOf(args.UserId)
+	locale := h.LocaleOf(args.UserId)
 
 	if err := h.Connections.Disconnect(context.Background(), args.UserId); err != nil {
 		h.API.LogWarn("[opentalk] /opentalk disconnect failed", "user", args.UserId, "err", err.Error())

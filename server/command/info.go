@@ -11,7 +11,7 @@ import (
 )
 
 func (h *Handler) info(args *model.CommandArgs) (*model.CommandResponse, *model.AppError) {
-	locale := h.localeOf(args.UserId)
+	locale := h.LocaleOf(args.UserId)
 
 	info, err := h.Connections.Load(args.UserId)
 	if errors.Is(err, connection.ErrNotConnected) || errors.Is(err, connection.ErrReauthRequired) {

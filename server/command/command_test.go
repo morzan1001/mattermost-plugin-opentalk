@@ -65,6 +65,8 @@ func newHandler(api *plugintest.API) *Handler {
 		SiteURL:       "http://localhost:8065",
 		PluginID:      "com.github.morzan1001.mattermost-plugin-opentalk",
 		FrontendURL:   "https://opentalk.example",
+		Broadcaster:   func(string, map[string]any, *model.WebsocketBroadcast) {},
+		LocaleOf:      func(string) string { return "" },
 	}
 }
 
