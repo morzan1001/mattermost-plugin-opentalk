@@ -10,9 +10,9 @@
     "lint": "eslint --ignore-pattern node_modules --ignore-pattern dist --ext=.js,.jsx,tsx,ts . --max-warnings=0 --cache",
     "fix": "eslint --ignore-pattern node_modules --ignore-pattern dist --ext=.js,.jsx,tsx,ts . --fix --cache",
     "pretest": "make -C .. apply",
-    "test": "jest --forceExit --detectOpenHandles --verbose",
+    "test": "jest --detectOpenHandles --verbose",
     "test:watch": "jest --watch",
-    "test-ci": "jest --forceExit --detectOpenHandles --maxWorkers=2",
+    "test-ci": "jest --detectOpenHandles --maxWorkers=2",
     "precheck-types": "make -C .. apply",
     "check-types": "tsc"
   },
