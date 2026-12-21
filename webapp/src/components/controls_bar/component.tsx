@@ -252,5 +252,3 @@ export const ControlsBar: React.FC<ControlsBarProps> = ({showExpand, onLeave, on
         </>
     );
 };
-
-export default ControlsBar;

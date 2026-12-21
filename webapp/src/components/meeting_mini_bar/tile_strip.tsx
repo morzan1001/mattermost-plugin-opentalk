@@ -7,6 +7,7 @@ import type {GlobalState} from '@mattermost/types/store';
 import * as trackRegistry from '../../conference/livekit/track_registry';
 import {useAttachTrack} from '../../hooks/use_attach_track';
 import type {ParticipantInfo} from '../../store/slice_participants';
+import {initialsOf} from '../../util/initials';
 import {selectIsSpeaking, selectParticipantOrder, selectParticipantsById, selectTracksPerParticipant, selectLocalParticipantId} from '../../util/selectors';
 
 const MAX_VISIBLE = 4;
@@ -48,18 +49,6 @@ const badgeStyle: React.CSSProperties = {
     ...tileStyle,
     background: 'rgba(255,255,255,0.16)',
 };
-
-function initialsOf(name: string | undefined): string {
-    const safe = (name ?? '').trim();
-    if (!safe) {
-        return '';
-    }
-    const parts = safe.split(/\s+/);
-    if (parts.length >= 2) {
-        return (parts[0][0] + parts[1][0]).toUpperCase();
-    }
-    return (parts[0]?.slice(0, 2) ?? '').toUpperCase();
-}
 
 const VideoTile: React.FC<{trackId: string; participantId: string}> = ({trackId, participantId}) => {
     const elRef = useRef<HTMLVideoElement | null>(null);
@@ -153,5 +142,3 @@ export const TileStrip: React.FC = () => {
         </div>
     );
 };
-
-export default TileStrip;

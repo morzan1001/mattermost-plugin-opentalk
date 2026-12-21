@@ -247,5 +247,3 @@ export const ParticipantMenu: React.FC<ParticipantMenuProps> = ({participantId})
         </>
     );
 };
-
-export default ParticipantMenu;

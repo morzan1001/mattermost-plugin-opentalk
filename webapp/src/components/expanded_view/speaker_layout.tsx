@@ -68,5 +68,3 @@ export const SpeakerLayout: React.FC = () => {
         </div>
     );
 };
-
-export default SpeakerLayout;

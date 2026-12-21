@@ -20,7 +20,7 @@ import type {ParticipantInfo} from '../../store/slice_participants';
 import type {SessionStatus} from '../../store/slice_session';
 import {setExpanded} from '../../store/slice_session';
 import {useT} from '../../util/i18n';
-import {selectIsExpanded, selectIsHost, selectIsRoomOwner, selectLocalParticipantId, selectSessionStatus, selectParticipantOrder, selectParticipantsById, selectChannelID, selectChannelType} from '../../util/selectors';
+import {selectIsExpanded, selectIsHost, selectIsRoomOwner, selectLocalParticipantId, selectSessionStatus, selectParticipantOrder, selectParticipantsById, selectSessionChannelType} from '../../util/selectors';
 import {ControlsBar} from '../controls_bar/component';
 import {HandIcon} from '../icons';
 import {LeaveCallModal} from '../leave_call_modal';
@@ -31,9 +31,7 @@ const ExpandedView: React.FC = () => {
     const status = useSelector(selectSessionStatus) as SessionStatus;
     const isHost = useSelector(selectIsHost);
     const isRoomOwner = useSelector(selectIsRoomOwner);
-    const channelID = useSelector(selectChannelID);
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const channelType = useSelector((s: any) => selectChannelType(s, channelID));
+    const channelType = useSelector(selectSessionChannelType);
     const isDM = channelType === 'D' || channelType === 'G';
 
     const order = useSelector(selectParticipantOrder);

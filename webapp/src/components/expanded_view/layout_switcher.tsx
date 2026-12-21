@@ -62,5 +62,3 @@ export const LayoutSwitcher: React.FC<LayoutSwitcherProps> = ({mode, onChange}) 
         </div>
     );
 };
-
-export default LayoutSwitcher;

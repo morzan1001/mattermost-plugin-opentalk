@@ -3,11 +3,10 @@ import {useDispatch, useSelector} from 'react-redux';
 
 import type {GlobalState} from '@mattermost/types/store';
 
-import {initialsOf} from './participant_tile';
-
 import {setRaiseHandsAllowed} from '../../conference/controller';
 import {setPinnedParticipant} from '../../store/slice_session';
 import {useT} from '../../util/i18n';
+import {initialsOf} from '../../util/initials';
 import {selectIsHost, selectIsSpeaking, selectLocalParticipantId, selectParticipantOrder, selectParticipantsById, selectPinnedParticipantId, selectRaiseHandsEnabled} from '../../util/selectors';
 import {CrownIcon, HandIcon, MicOffIcon} from '../icons';
 import {ParticipantMenu} from '../participant_menu/component';
@@ -164,5 +163,3 @@ export const ParticipantPanel: React.FC = () => {
         </div>
     );
 };
-
-export default ParticipantPanel;

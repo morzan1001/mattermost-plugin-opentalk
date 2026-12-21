@@ -8,7 +8,9 @@ import {
     selectCurrentDisplayName,
     selectPinnedParticipantId,
     selectScreenSharerId,
-    selectChannelDisplayName,
+    selectCurrentChannelType,
+    selectSessionChannelDisplayName,
+    selectSessionChannelType,
     selectCurrentUserId,
     selectCurrentUserLocale,
     selectOAuthConnection,
@@ -119,11 +121,21 @@ describe('selectScreenSharerId', () => {
     });
 });
 
-describe('selectChannelDisplayName', () => {
-    it('selectChannelDisplayName reads the Mattermost channel entity', () => {
-        const state = {entities: {channels: {channels: {c1: {display_name: 'Team'}}}}};
-        expect(selectChannelDisplayName(state, 'c1')).toBe('Team');
-        expect(selectChannelDisplayName(state, undefined)).toBeUndefined();
+describe('channel selectors', () => {
+    const state = {
+        entities: {channels: {currentChannelId: 'c2', channels: {c1: {type: 'O', display_name: 'Team'}, c2: {type: 'D', display_name: 'alice'}}}},
+        [PLUGIN_STATE_KEY]: {session: {channelID: 'c1'}},
+    };
+
+    it('read the channel of the session', () => {
+        expect(selectSessionChannelType(state)).toBe('O');
+        expect(selectSessionChannelDisplayName(state)).toBe('Team');
+        expect(selectSessionChannelType({})).toBeUndefined();
+    });
+
+    it('read the channel Mattermost shows', () => {
+        expect(selectCurrentChannelType(state)).toBe('D');
+        expect(selectCurrentChannelType({})).toBeUndefined();
     });
 });
 

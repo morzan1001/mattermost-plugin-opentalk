@@ -4,7 +4,7 @@ import {useDispatch, useSelector, useStore} from 'react-redux';
 import {startConferenceConnection, switchConference} from '../../conference/controller';
 import {activeMeetingDismissed, type ActiveMeeting} from '../../store/slice_active_meetings';
 import {useT} from '../../util/i18n';
-import {selectCurrentDisplayName, selectSessionStatus, selectCurrentChannelId, selectChannelType, selectActiveMeetingsByChannelID, selectChannelID, selectIsExpanded, selectReconnectAttempt} from '../../util/selectors';
+import {selectCurrentDisplayName, selectSessionStatus, selectCurrentChannelId, selectCurrentChannelType, selectActiveMeetingsByChannelID, selectChannelID, selectIsExpanded, selectReconnectAttempt} from '../../util/selectors';
 import {PhoneIcon} from '../icons';
 
 const toastStyle: React.CSSProperties = {
@@ -50,8 +50,7 @@ const ChannelCallToast: React.FC = () => {
     const t = useT();
 
     const currentChannelID = useSelector(selectCurrentChannelId);
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const channelType = useSelector((s: any) => selectChannelType(s, currentChannelID));
+    const channelType = useSelector(selectCurrentChannelType);
     const activeMeetings = useSelector(selectActiveMeetingsByChannelID);
     const meeting: ActiveMeeting | null = currentChannelID ? (activeMeetings[currentChannelID] ?? null) : null;
 

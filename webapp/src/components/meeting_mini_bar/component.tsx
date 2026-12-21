@@ -12,7 +12,7 @@ import {useMeetingDuration} from '../../hooks/use_meeting_duration';
 import {useResizable} from '../../hooks/use_resizable';
 import {setMinimized} from '../../store/slice_session';
 import {useT} from '../../util/i18n';
-import {selectChannelType, selectIsRoomOwner, selectIsMinimized, selectLocalParticipantId, selectSession, selectParticipantOrder} from '../../util/selectors';
+import {selectSessionChannelType, selectIsRoomOwner, selectIsMinimized, selectLocalParticipantId, selectSession, selectParticipantOrder} from '../../util/selectors';
 import {ControlsBar, dangerButtonStyle} from '../controls_bar/component';
 import {HangupIcon} from '../icons';
 import {LeaveCallModal} from '../leave_call_modal';
@@ -23,8 +23,7 @@ const MeetingMiniBar: React.FC = () => {
     const session = useSelector(selectSession);
     const isRoomOwner = useSelector(selectIsRoomOwner);
     const isMinimized = useSelector(selectIsMinimized);
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const channelType = useSelector((s: any) => selectChannelType(s, session.channelID));
+    const channelType = useSelector(selectSessionChannelType);
     const isDM = channelType === 'D' || channelType === 'G';
     const [showLeavePrompt, setShowLeavePrompt] = useState(false);
 

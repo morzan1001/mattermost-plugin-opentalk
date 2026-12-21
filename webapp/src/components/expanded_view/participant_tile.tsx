@@ -8,21 +8,10 @@ import * as trackRegistry from '../../conference/livekit/track_registry';
 import {useAttachTrack} from '../../hooks/use_attach_track';
 import {setPinnedParticipant} from '../../store/slice_session';
 import {useT} from '../../util/i18n';
+import {initialsOf} from '../../util/initials';
 import {selectIsSpeaking, selectParticipantsById, selectPinnedParticipantId, selectTracksPerParticipant} from '../../util/selectors';
 import {CrownIcon, HandIcon, MicOffIcon, PinIcon, PinOffIcon} from '../icons';
 import {ParticipantMenu} from '../participant_menu/component';
-
-export function initialsOf(name: string | undefined): string {
-    const safe = (name ?? '').trim();
-    if (!safe) {
-        return '';
-    }
-    const parts = safe.split(/\s+/);
-    if (parts.length >= 2) {
-        return (parts[0][0] + parts[1][0]).toUpperCase();
-    }
-    return (parts[0]?.slice(0, 2) ?? '').toUpperCase();
-}
 
 const VideoTileInner: React.FC<{trackId: string; participantId: string}> = ({trackId, participantId}) => {
     const elRef = useRef<HTMLVideoElement | null>(null);
@@ -192,5 +181,3 @@ export const ParticipantTile: React.FC<ParticipantTileProps> = ({participantId, 
         </div>
     );
 };
-
-export default ParticipantTile;

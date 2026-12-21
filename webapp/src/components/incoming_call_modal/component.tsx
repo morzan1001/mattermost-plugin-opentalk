@@ -15,6 +15,7 @@ import {
 } from '../../store/slice_incoming_calls';
 import {readRingtone, RINGTONE_CHANGED_EVENT, ringtoneSettingKey} from '../../user_settings';
 import {useT} from '../../util/i18n';
+import {initialsOf} from '../../util/initials';
 import {selectCurrentDisplayName, selectSessionStatus, selectIncomingCallsByChannelID} from '../../util/selectors';
 
 const IncomingCallModal: React.FC = () => {
@@ -172,12 +173,6 @@ const IncomingCallModal: React.FC = () => {
     }
 
     const avatarUrl = `${apiURL(`/users/${call.hostUserID}/image`)}?_=${call.receivedAt}`;
-    const initials = call.hostName.
-        split(/\s+/).
-        slice(0, 2).
-        map((w) => w[0] ?? '').
-        join('').
-        toUpperCase();
 
     return (
         <div
@@ -241,7 +236,7 @@ const IncomingCallModal: React.FC = () => {
                                 flexShrink: 0,
                             }}
                         >
-                            {initials}
+                            {initialsOf(call.hostName)}
                         </div>
                     ) : (
                         <img

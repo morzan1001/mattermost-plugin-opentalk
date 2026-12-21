@@ -52,5 +52,3 @@ export const SelfPreview: React.FC = () => {
         </div>
     );
 };
-
-export default SelfPreview;

@@ -6,7 +6,7 @@ import {LayoutSwitcher} from './layout_switcher';
 import type {LayoutMode} from '../../hooks/use_layout_mode';
 import {useMeetingDuration} from '../../hooks/use_meeting_duration';
 import {useT} from '../../util/i18n';
-import {selectChannelDisplayName, selectChannelID, selectJoinedAt, selectParticipantsById, selectScreenSharerId, selectSession} from '../../util/selectors';
+import {selectSessionChannelDisplayName, selectJoinedAt, selectParticipantsById, selectScreenSharerId, selectSession} from '../../util/selectors';
 import {mutedButtonStyle} from '../controls_bar/component';
 import {FullscreenExitIcon, FullscreenIcon, PanelIcon} from '../icons';
 
@@ -23,10 +23,7 @@ const metaStyle: React.CSSProperties = {fontSize: 13, opacity: 0.7};
 
 export const ExpandedHeader: React.FC<ExpandedHeaderProps> = ({mode, onModeChange, panelOpen, onTogglePanel, isFullscreen, onToggleFullscreen}) => {
     const t = useT();
-    const channelID = useSelector(selectChannelID);
-
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const channelName = useSelector((s: any) => selectChannelDisplayName(s, channelID));
+    const channelName = useSelector(selectSessionChannelDisplayName);
     const {participantCount} = useSelector(selectSession);
     const joinedAt = useSelector(selectJoinedAt);
     const sharerId = useSelector(selectScreenSharerId);

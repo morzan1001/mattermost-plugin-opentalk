@@ -42,5 +42,3 @@ export const ScreenFocusLayout: React.FC = () => {
         </div>
     );
 };
-
-export default ScreenFocusLayout;

@@ -193,16 +193,18 @@ export function selectCurrentChannelId(state: AnyState): string | undefined {
     return state?.entities?.channels?.currentChannelId as string | undefined;
 }
 
-export function selectChannelType(state: AnyState, channelId: string | undefined): string | undefined {
-    if (!channelId) {
-        return undefined;
-    }
-    return state?.entities?.channels?.channels?.[channelId]?.type as string | undefined;
+function channelEntity(state: AnyState, channelId: string | undefined): {type?: string; display_name?: string} | undefined {
+    return channelId ? state?.entities?.channels?.channels?.[channelId] : undefined;
 }
 
-export function selectChannelDisplayName(state: AnyState, channelId: string | undefined): string | undefined {
-    if (!channelId) {
-        return undefined;
-    }
-    return state?.entities?.channels?.channels?.[channelId]?.display_name as string | undefined;
+export function selectCurrentChannelType(state: AnyState): string | undefined {
+    return channelEntity(state, selectCurrentChannelId(state))?.type;
+}
+
+export function selectSessionChannelType(state: AnyState): string | undefined {
+    return channelEntity(state, selectChannelID(state))?.type;
+}
+
+export function selectSessionChannelDisplayName(state: AnyState): string | undefined {
+    return channelEntity(state, selectChannelID(state))?.display_name;
 }
