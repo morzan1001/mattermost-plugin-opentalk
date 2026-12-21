@@ -195,7 +195,7 @@ import {pickScreenSource} from './livekit/screen_picker';
 import * as trackRegistryMock from './livekit/track_registry';
 import {JoinCancelledError, SessionEndedError, type ConnectedEvent} from './signaling/conference_room';
 
-import {endMeeting, RestError} from '../client/rest';
+import {endMeeting, getOrCreateDeviceSecret, RestError} from '../client/rest';
 import pluginReducer from '../store/reducer';
 import {sessionReducer, setCamEnabled} from '../store/slice_session';
 import {selectSession} from '../util/selectors';
@@ -336,6 +336,12 @@ describe('startConferenceConnection', () => {
         const store = makeTestStore();
         await startConferenceConnection('room-1', 'ch-1', 'Alice', store);
         expect(c().connect).toHaveBeenCalledWith('room-1', 'ch-1', 'Alice', 'device-secret-xyz');
+    });
+
+    it("joins with the current Mattermost account's device secret", async () => {
+        const store = createStore(() => ({entities: {users: {currentUserId: 'user-9'}}}));
+        await startConferenceConnection('room-1', 'ch-1', 'Alice', store);
+        expect(getOrCreateDeviceSecret).toHaveBeenCalledWith('user-9');
     });
 
     it('is a no-op when already connected (duplicate call)', async () => {

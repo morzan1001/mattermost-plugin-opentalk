@@ -9,7 +9,7 @@ import {reportFailure} from '../../conference/notices';
 import {noticeSet} from '../../store/slice_notice';
 import {selectCurrentDisplayName} from '../../util/display_name';
 import {t} from '../../util/i18n';
-import {selectConnectMethod, selectOAuthConnected} from '../../util/selectors';
+import {selectConnectMethod, selectCurrentUserId, selectOAuthConnected} from '../../util/selectors';
 
 export function startMeetingAction(store: Store<GlobalState, Action>) {
     return async (channel?: {id: string}) => {
@@ -27,7 +27,7 @@ export function startMeetingAction(store: Store<GlobalState, Action>) {
             return;
         }
         try {
-            await createMeeting(channel.id, getOrCreateDeviceSecret());
+            await createMeeting(channel.id, getOrCreateDeviceSecret(selectCurrentUserId(store.getState())!));
 
             // Success: the bot-post arrives via the channel WebSocket from
             // Mattermost; nothing else to do here.

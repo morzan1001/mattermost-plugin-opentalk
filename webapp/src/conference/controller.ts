@@ -66,6 +66,7 @@ import {
     selectCamEnabled,
     selectChannelID,
     selectConsent,
+    selectCurrentUserId,
     selectLocalParticipantId,
     selectMicBlockedByConsent,
     selectMicEnabled,
@@ -466,7 +467,7 @@ async function establishConference(
     store.dispatch(connectStarted({channelID, roomID}));
 
     try {
-        await client.connect(roomID, channelID, displayName, getOrCreateDeviceSecret());
+        await client.connect(roomID, channelID, displayName, getOrCreateDeviceSecret(selectCurrentUserId(store.getState())!));
         joinSettled = true;
         return true;
     } catch (e: unknown) {

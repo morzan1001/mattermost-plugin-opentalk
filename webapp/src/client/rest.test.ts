@@ -1,4 +1,4 @@
-import {apiURL, createMeeting, dismissIncomingCall, endMeeting, heartbeat, joinMeeting, MeetingActiveError, pluginURL, RestError, setRingtonePref} from './rest';
+import {apiURL, createMeeting, dismissIncomingCall, endMeeting, getOrCreateDeviceSecret, heartbeat, joinMeeting, MeetingActiveError, pluginURL, RestError, setRingtonePref} from './rest';
 
 describe('URLs under a Mattermost subpath', () => {
     afterEach(() => {
@@ -215,5 +215,23 @@ describe('state-changing requests', () => {
         const [, init] = mockFetch.mock.calls[0];
         expect(init.headers).not.toHaveProperty('X-CSRF-Token');
         expect(init.headers['X-Requested-With']).toBe('XMLHttpRequest');
+    });
+});
+
+describe('getOrCreateDeviceSecret', () => {
+    beforeEach(() => {
+        window.localStorage.clear();
+    });
+
+    it('keeps one 32-byte hex secret per Mattermost account', () => {
+        const alice = getOrCreateDeviceSecret('alice');
+
+        expect(alice).toMatch(/^[0-9a-f]{64}$/);
+        expect(getOrCreateDeviceSecret('alice')).toBe(alice);
+        expect(window.localStorage.getItem('opentalk:device-secret:v2:alice')).toBe(alice);
+    });
+
+    it('gives another account in the same browser its own secret', () => {
+        expect(getOrCreateDeviceSecret('bob')).not.toBe(getOrCreateDeviceSecret('alice'));
     });
 });

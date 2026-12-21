@@ -159,14 +159,15 @@ export async function setRingtonePref(enabled: boolean): Promise<void> {
     }
 }
 
-export function getOrCreateDeviceSecret(): string {
-    const KEY = 'opentalk:device-secret:v1';
-    let s = localStorage.getItem(KEY);
+// Guests are identified by this secret, so two Mattermost accounts in one browser must not share it.
+export function getOrCreateDeviceSecret(mmUserID: string): string {
+    const key = `opentalk:device-secret:v2:${mmUserID}`;
+    let s = localStorage.getItem(key);
     if (!s) {
         s = Array.from(crypto.getRandomValues(new Uint8Array(32))).
             map((b) => b.toString(16).padStart(2, '0')).
             join('');
-        localStorage.setItem(KEY, s);
+        localStorage.setItem(key, s);
     }
     return s;
 }

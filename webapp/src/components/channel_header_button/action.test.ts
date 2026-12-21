@@ -19,6 +19,7 @@ function makeStore(connected: boolean, connectMethod = 'browser') {
     const store = {
         getState: () => ({
             'plugins-com.github.morzan1001.mattermost-plugin-opentalk': {oauth: {connected, connectMethod}},
+            entities: {users: {currentUserId: 'user-1'}},
         }),
         dispatch: jest.fn(),
         subscribe: jest.fn(),
@@ -63,8 +64,7 @@ describe('startMeetingAction', () => {
         expect(init.method).toBe('POST');
         const body = JSON.parse(init.body);
         expect(body.channel_id).toBe('ch-1');
-        expect(typeof body.device_secret).toBe('string');
-        expect(body.device_secret.length).toBe(64); // 32 bytes hex
+        expect(body.device_secret).toBe(window.localStorage.getItem('opentalk:device-secret:v2:user-1'));
     });
 
     it('points to the slash command instead of a browser tab when only the device flow is allowed', async () => {
