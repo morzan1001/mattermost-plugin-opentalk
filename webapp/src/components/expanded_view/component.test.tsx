@@ -301,6 +301,27 @@ describe('ExpandedView', () => {
             expect(store.dispatch).not.toHaveBeenCalledWith(setExpanded(false));
         });
 
+        it('closes an open participant menu on Escape without collapsing', () => {
+            localStorage.setItem('opentalk:panel-open:v1', 'false');
+            const store = makeStore(
+                {expanded: true, status: 'connected', isHost: true, localParticipantId: 'me'},
+                {participants: {byId: {me: {id: 'me', displayName: 'Me'}, p1: {id: 'p1', displayName: 'Anna'}}, order: ['me', 'p1']}},
+            );
+            store.dispatch = jest.fn();
+            render(
+                <Provider store={store}>
+                    <ExpandedView/>
+                </Provider>,
+            );
+            fireEvent.click(screen.getByTestId('participant-menu-trigger-p1'));
+            expect(screen.getByTestId('participant-menu-mute-p1')).toBeInTheDocument();
+
+            fireEvent.keyDown(window, {key: 'Escape'});
+
+            expect(screen.queryByTestId('participant-menu-mute-p1')).toBeNull();
+            expect(store.dispatch).not.toHaveBeenCalledWith(setExpanded(false));
+        });
+
         it('toggles the microphone on M', () => {
             renderExpanded({});
             fireEvent.keyDown(window, {key: 'm'});

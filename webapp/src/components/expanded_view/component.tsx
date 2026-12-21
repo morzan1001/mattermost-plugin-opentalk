@@ -12,6 +12,7 @@ import {SpeakerLayout} from './speaker_layout';
 import {leaveActiveConference, endActiveMeeting, lowerAllHands, resetHand, toggleMic, toggleCam, toggleScreenShare, raiseLocalHand, lowerLocalHand} from '../../conference/controller';
 import {useAutoHide} from '../../hooks/use_auto_hide';
 import {useCallShortcuts} from '../../hooks/use_call_shortcuts';
+import {useEscapeLayer} from '../../hooks/use_escape_layer';
 import {useFullscreen} from '../../hooks/use_fullscreen';
 import {useLayoutMode} from '../../hooks/use_layout_mode';
 import {usePanelOpen} from '../../hooks/use_panel_open';
@@ -64,9 +65,9 @@ const ExpandedView: React.FC = () => {
         onToggleScreen: () => toggleScreenShare(),
         onToggleHand: () => (isRaised ? lowerLocalHand() : raiseLocalHand()),
         onToggleFullscreen: toggleFullscreen,
-        onCollapse: () => (showLeavePrompt ? setShowLeavePrompt(false) : collapse()),
         onSetLayout: setMode,
     });
+    useEscapeLayer(active, collapse);
 
     // This root component never unmounts, so a meeting ended from outside would
     // otherwise carry an open prompt into the next call.

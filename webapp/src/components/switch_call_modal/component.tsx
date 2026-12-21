@@ -4,6 +4,7 @@ import {useDispatch, useSelector, useStore} from 'react-redux';
 
 import {dismissIncomingCall} from '../../client/rest';
 import {switchConference} from '../../conference/controller';
+import {useEscapeLayer} from '../../hooks/use_escape_layer';
 import {
     incomingCallDismissed,
     incomingCallCleared,
@@ -59,37 +60,14 @@ const SwitchCallModal: React.FC = () => {
         setBusy(false);
     }, [call?.channelID, call?.roomID]);
 
-    // Keyboard access: focus Switch, Enter switches, Escape cancels. Clicking
-    // the refs runs the current onSwitch/onCancel (defined after this hook).
-    const switchBtnRef = useRef<HTMLButtonElement>(null);
-    const cancelBtnRef = useRef<HTMLButtonElement>(null);
-
     // A ring for the channel the session is connecting to is the very call
     // being accepted, not a switch offer -- Escape would decline it as MISSED.
     const visible = session.status !== 'idle' && call !== null && call.channelID !== session.channelID;
-    useEffect(() => {
-        if (!visible) {
-            return undefined;
-        }
-        switchBtnRef.current?.focus();
-        const onKey = (e: KeyboardEvent) => {
-            if (e.key === 'Enter') {
-                e.preventDefault();
-                switchBtnRef.current?.click();
-            } else if (e.key === 'Escape') {
-                e.preventDefault();
-                cancelBtnRef.current?.click();
-            }
-        };
-        window.addEventListener('keydown', onKey);
-        return () => window.removeEventListener('keydown', onKey);
-    }, [visible, call?.channelID]);
-
-    if (session.status === 'idle' || call === null || call.channelID === session.channelID) {
-        return null;
-    }
 
     const onCancel = async () => {
+        if (!call) {
+            return;
+        }
         setBusy(true);
         dispatch(incomingCallDismissed({channelID: call.channelID}));
         try {
@@ -104,6 +82,9 @@ const SwitchCallModal: React.FC = () => {
     };
 
     const onSwitch = async () => {
+        if (!call) {
+            return;
+        }
         setBusy(true);
         await switchConference(call.roomID, call.channelID, selectCurrentDisplayName(store.getState()), store);
 
@@ -114,6 +95,20 @@ const SwitchCallModal: React.FC = () => {
         }
         dispatch(incomingCallCleared({channelID: call.channelID, roomID: call.roomID}));
     };
+
+    // Enter is left to the focused button: a window-wide Enter also caught the
+    // composer, where Mattermost's type-to-focus puts the user's typing.
+    const switchBtnRef = useRef<HTMLButtonElement>(null);
+    useEffect(() => {
+        if (visible) {
+            switchBtnRef.current?.focus();
+        }
+    }, [visible, call?.channelID]);
+    useEscapeLayer(visible, onCancel);
+
+    if (!visible) {
+        return null;
+    }
 
     return (
         <div
@@ -150,7 +145,6 @@ const SwitchCallModal: React.FC = () => {
                 </div>
                 <div style={{display: 'flex', gap: 8, justifyContent: 'flex-end'}}>
                     <button
-                        ref={cancelBtnRef}
                         type='button'
                         onClick={onCancel}
                         style={cancelStyle}

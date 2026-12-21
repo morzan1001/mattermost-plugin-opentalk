@@ -4,6 +4,7 @@ import {useDispatch, useSelector, useStore} from 'react-redux';
 
 import {apiURL, dismissIncomingCall} from '../../client/rest';
 import {startConferenceConnection} from '../../conference/controller';
+import {useEscapeLayer} from '../../hooks/use_escape_layer';
 import {useRingtone} from '../../hooks/use_ringtone';
 import {
     incomingCallDismissed,
@@ -129,10 +130,8 @@ const IncomingCallModal: React.FC = () => {
     // when the timer was armed; route through a ref so it always declines the
     // *current* call.
     const onDeclineRef = useRef(onDecline);
-    const onAcceptRef = useRef(onAccept);
     useEffect(() => {
         onDeclineRef.current = onDecline;
-        onAcceptRef.current = onAccept;
     });
 
     // Countdown bar and auto-decline share one clock (time left until
@@ -164,26 +163,15 @@ const IncomingCallModal: React.FC = () => {
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [isShowingCall, call?.channelID, call?.receivedAt]);
 
-    // Keyboard access to a ringing call: focus Accept, answer with Enter,
-    // decline with Escape.
+    // Enter is left to the focused button: a window-wide Enter also caught the
+    // composer, where Mattermost's type-to-focus puts the user's typing.
     const acceptBtnRef = useRef<HTMLButtonElement>(null);
     useEffect(() => {
-        if (!isShowingCall) {
-            return undefined;
+        if (isShowingCall) {
+            acceptBtnRef.current?.focus();
         }
-        acceptBtnRef.current?.focus();
-        const onKey = (e: KeyboardEvent) => {
-            if (e.key === 'Enter') {
-                e.preventDefault();
-                onAcceptRef.current();
-            } else if (e.key === 'Escape') {
-                e.preventDefault();
-                onDeclineRef.current();
-            }
-        };
-        window.addEventListener('keydown', onKey);
-        return () => window.removeEventListener('keydown', onKey);
     }, [isShowingCall, call?.channelID]);
+    useEscapeLayer(isShowingCall, () => onDeclineRef.current());
 
     if (!isShowingCall || call === null) {
         return null;

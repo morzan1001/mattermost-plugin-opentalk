@@ -11,7 +11,6 @@ function makeHandlers() {
         onToggleScreen: jest.fn(),
         onToggleHand: jest.fn(),
         onToggleFullscreen: jest.fn(),
-        onCollapse: jest.fn(),
         onSetLayout: jest.fn(),
     };
 }
@@ -30,8 +29,6 @@ it('maps each key to its action', () => {
     expect(h.onToggleHand).toHaveBeenCalled();
     window.dispatchEvent(new KeyboardEvent('keydown', {key: 'f'}));
     expect(h.onToggleFullscreen).toHaveBeenCalled();
-    window.dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape'}));
-    expect(h.onCollapse).toHaveBeenCalled();
     window.dispatchEvent(new KeyboardEvent('keydown', {key: '2'}));
     expect(h.onSetLayout).toHaveBeenCalledWith('grid');
 });

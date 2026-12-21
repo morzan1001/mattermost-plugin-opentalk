@@ -8,7 +8,6 @@ export interface CallShortcutHandlers {
     onToggleScreen: () => void;
     onToggleHand: () => void;
     onToggleFullscreen: () => void;
-    onCollapse: () => void;
     onSetLayout: (mode: LayoutMode) => void;
 }
 
@@ -55,9 +54,6 @@ export function useCallShortcuts(enabled: boolean, handlers: CallShortcutHandler
                 break;
             case 'f':
                 h.onToggleFullscreen();
-                break;
-            case 'escape':
-                h.onCollapse();
                 break;
             default:
                 break;

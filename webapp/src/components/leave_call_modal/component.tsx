@@ -1,5 +1,7 @@
 import type React from 'react';
+import {useEffect, useRef} from 'react';
 
+import {useEscapeLayer} from '../../hooks/use_escape_layer';
 import {useT} from '../../util/i18n';
 
 export interface LeaveCallModalProps {
@@ -11,6 +13,15 @@ export interface LeaveCallModalProps {
 
 export const LeaveCallModal: React.FC<LeaveCallModalProps> = ({open, onClose, onLeaveOnly, onEndForAll}) => {
     const t = useT();
+    const cancelRef = useRef<HTMLButtonElement>(null);
+
+    // Focus the harmless choice: Enter right after opening must not end anything.
+    useEffect(() => {
+        if (open) {
+            cancelRef.current?.focus();
+        }
+    }, [open]);
+    useEscapeLayer(open, onClose);
 
     if (!open) {
         return null;
@@ -43,6 +54,7 @@ export const LeaveCallModal: React.FC<LeaveCallModalProps> = ({open, onClose, on
                     zIndex: 10001,
                 }}
                 role='dialog'
+                aria-modal={true}
                 aria-label={t({de: 'Meeting verlassen oder beenden?', en: 'Leave or end meeting?'})}
                 onClick={(e) => e.stopPropagation()}
             >
@@ -83,6 +95,7 @@ export const LeaveCallModal: React.FC<LeaveCallModalProps> = ({open, onClose, on
                         {t({de: 'Meeting für alle beenden', en: 'End meeting for everyone'})}
                     </button>
                     <button
+                        ref={cancelRef}
                         type='button'
                         style={{
                             padding: '6px 12px',

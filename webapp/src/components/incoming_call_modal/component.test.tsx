@@ -450,23 +450,46 @@ describe('IncomingCallModal', () => {
             expect(document.activeElement).toBe(screen.getByRole('button', {name: 'Accept'}));
         });
 
-        it('Enter accepts the current call', async () => {
+        it('leaves Enter to the focused button, so Enter in the composer or on Decline never accepts', async () => {
             const store = makeStore(
                 {status: 'idle'},
                 {byChannelID: {'ch-1': makeCall()}},
             );
             renderModal(store);
+            const composer = document.createElement('textarea');
+            document.body.appendChild(composer);
 
-            await act(async () => {
-                fireEvent.keyDown(window, {key: 'Enter'});
-            });
+            try {
+                await act(async () => {
+                    fireEvent.keyDown(composer, {key: 'Enter'});
+                    fireEvent.keyDown(screen.getByRole('button', {name: 'Decline'}), {key: 'Enter'});
+                    fireEvent.keyDown(window, {key: 'Enter'});
+                });
+            } finally {
+                composer.remove();
+            }
 
-            expect(startConferenceConnection).toHaveBeenCalledWith(
-                'room-1',
-                'ch-1',
-                'tester',
-                expect.any(Object),
+            expect(startConferenceConnection).not.toHaveBeenCalled();
+        });
+
+        it('does not decline on Escape typed into a text field', async () => {
+            const store = makeStore(
+                {status: 'idle'},
+                {byChannelID: {'ch-1': makeCall()}},
             );
+            renderModal(store);
+            const composer = document.createElement('textarea');
+            document.body.appendChild(composer);
+
+            try {
+                await act(async () => {
+                    fireEvent.keyDown(composer, {key: 'Escape'});
+                });
+            } finally {
+                composer.remove();
+            }
+
+            expect(dismissIncomingCall).not.toHaveBeenCalled();
         });
 
         it('Escape declines the current call', async () => {

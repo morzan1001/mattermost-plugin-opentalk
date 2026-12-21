@@ -3,6 +3,7 @@ import {useEffect, useState} from 'react';
 
 import type {DesktopSource} from '../../conference/livekit/desktop_capturer';
 import {subscribeScreenPicker, resolveScreenPicker} from '../../conference/livekit/screen_picker';
+import {useEscapeLayer} from '../../hooks/use_escape_layer';
 import {useT} from '../../util/i18n';
 
 const ScreenPickerModal: React.FC = () => {
@@ -17,18 +18,7 @@ const ScreenPickerModal: React.FC = () => {
         });
     }, []);
 
-    useEffect(() => {
-        if (!open) {
-            return undefined;
-        }
-        const onKey = (e: KeyboardEvent) => {
-            if (e.key === 'Escape') {
-                resolveScreenPicker(null);
-            }
-        };
-        window.addEventListener('keydown', onKey);
-        return () => window.removeEventListener('keydown', onKey);
-    }, [open]);
+    useEscapeLayer(open, () => resolveScreenPicker(null));
 
     if (!open) {
         return null;

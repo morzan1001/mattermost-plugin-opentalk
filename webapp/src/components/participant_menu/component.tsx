@@ -13,6 +13,7 @@ import {
     grantScreenShare,
     revokeScreenShare,
 } from '../../conference/controller';
+import {useEscapeLayer} from '../../hooks/use_escape_layer';
 import {useT} from '../../util/i18n';
 import {selectIsHost, selectIsRoomOwner, selectLocalParticipantId, selectParticipantsById} from '../../util/selectors';
 import {MoreVerticalIcon} from '../icons';
@@ -101,18 +102,10 @@ export const ParticipantMenu: React.FC<ParticipantMenuProps> = ({participantId})
             }
             setPosition(null);
         };
-        const onKeyDown = (e: KeyboardEvent) => {
-            if (e.key === 'Escape') {
-                setPosition(null);
-            }
-        };
         window.addEventListener('mousedown', onMouseDown);
-        window.addEventListener('keydown', onKeyDown);
-        return () => {
-            window.removeEventListener('mousedown', onMouseDown);
-            window.removeEventListener('keydown', onKeyDown);
-        };
+        return () => window.removeEventListener('mousedown', onMouseDown);
     }, [open]);
+    useEscapeLayer(open, () => setPosition(null));
 
     if (!isHost || participantId === localParticipantId) {
         return null;
