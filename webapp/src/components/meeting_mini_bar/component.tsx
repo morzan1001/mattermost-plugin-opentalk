@@ -1,12 +1,13 @@
 import type React from 'react';
 import {useCallback, useMemo, useState} from 'react';
+import {flushSync} from 'react-dom';
 import {useSelector, useDispatch} from 'react-redux';
 
 import {SelfPreview} from './self_preview';
 import {TileStrip} from './tile_strip';
 
 import {leaveActiveConference, endActiveMeeting} from '../../conference/controller';
-import {useDraggable} from '../../hooks/use_draggable';
+import {APP_BAR_INSET, MARGIN, useDraggable} from '../../hooks/use_draggable';
 import {useMeetingDuration} from '../../hooks/use_meeting_duration';
 import {useResizable} from '../../hooks/use_resizable';
 import {setMinimized} from '../../store/slice_session';
@@ -58,7 +59,10 @@ const MeetingMiniBar: React.FC = () => {
 
         // Measure during commit so the first paint already has the final width.
         measure();
-        const observer = new ResizeObserver(measure);
+
+        // Observer callbacks run between layout and paint; a plain state update would
+        // land a frame later and clip the controls that just appeared at the old width.
+        const observer = new ResizeObserver(() => flushSync(measure));
         observer.observe(row);
         return () => observer.disconnect();
     }, []);
@@ -98,16 +102,19 @@ const MeetingMiniBar: React.FC = () => {
     };
 
     if (session.status === 'connected' && isMinimized) {
+        const restoreLabel = t({de: `OpenTalk-Meeting wiederherstellen (${session.participantCount} Teilnehmer)`, en: `Restore OpenTalk meeting (${session.participantCount} participants)`});
         return (
             <button
                 type='button'
+                data-testid='mini-bar-restore'
                 onClick={() => dispatch(setMinimized(false))}
-                title={t({de: 'Wiederherstellen', en: 'Restore'})}
-                aria-label={t({de: 'Wiederherstellen', en: 'Restore'})}
+                title={restoreLabel}
+                aria-label={restoreLabel}
                 style={{
                     position: 'fixed',
-                    bottom: 16,
-                    right: 16,
+                    bottom: MARGIN,
+                    right: APP_BAR_INSET,
+                    zIndex: 9999,
                     width: 60,
                     height: 60,
                     borderRadius: '50%',

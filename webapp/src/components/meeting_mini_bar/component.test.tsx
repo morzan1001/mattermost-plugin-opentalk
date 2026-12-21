@@ -132,10 +132,33 @@ describe('MeetingMiniBar', () => {
             rowWidth = 460;
             act(() => notifyResize());
             expect(bar.style.width).toBe('460px');
+
+            // Observer callbacks run before paint; outside act, as in a browser, the new
+            // width must be committed by the time the callback returns.
+            const actEnvironment = globalThis as {IS_REACT_ACT_ENVIRONMENT?: boolean};
+            actEnvironment.IS_REACT_ACT_ENVIRONMENT = false;
+            try {
+                rowWidth = 520;
+                notifyResize();
+                expect(bar.style.width).toBe('520px');
+            } finally {
+                actEnvironment.IS_REACT_ACT_ENVIRONMENT = true;
+            }
         } finally {
             globalThis.ResizeObserver = stubResizeObserver;
             scrollWidth.mockRestore();
         }
+    });
+
+    it('keeps the minimized button above the page and clear of the App Bar, naming the meeting', () => {
+        render(
+            <Provider store={makeStore({status: 'connected', participantCount: 3, minimized: true})}>
+                <MeetingMiniBar/>
+            </Provider>,
+        );
+        const restore = screen.getByRole('button', {name: 'Restore OpenTalk meeting (3 participants)'});
+        expect(restore.style.zIndex).toBe('9999');
+        expect(restore.style.right).toBe('60px');
     });
 
     it('clicking mic button calls toggleMic', () => {
