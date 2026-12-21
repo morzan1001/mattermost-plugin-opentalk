@@ -1,11 +1,10 @@
 package command
 
 import (
-	"fmt"
-
 	"github.com/mattermost/mattermost/server/public/model"
 
 	"github.com/morzan1001/mattermost-plugin-opentalk/server/i18n"
+	"github.com/morzan1001/mattermost-plugin-opentalk/server/post"
 )
 
 func (h *Handler) dialIn(args *model.CommandArgs) (*model.CommandResponse, *model.AppError) {
@@ -18,14 +17,11 @@ func (h *Handler) dialIn(args *model.CommandArgs) (*model.CommandResponse, *mode
 	if resp != nil {
 		return resp, nil
 	}
-	if !am.EnableSIP {
+	if am.DialInNumber == "" {
 		return ephemeral(i18n.T(locale, i18n.Translatable{
-			DE: "Dieses Meeting hat kein SIP/Dial-In aktiviert.",
-			EN: "This meeting does not have SIP/Dial-In enabled.",
+			DE: "Für dieses Meeting gibt es keine Einwahl per Telefon.",
+			EN: "This meeting has no phone dial-in.",
 		})), nil
 	}
-	return ephemeral(fmt.Sprintf(i18n.T(locale, i18n.Translatable{
-		DE: "Einwahl: %s · PIN %s",
-		EN: "Dial-in: %s · PIN %s",
-	}), am.DialInNumber, am.DialInPIN)), nil
+	return ephemeral(post.DialInLine(am, locale)), nil
 }

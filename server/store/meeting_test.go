@@ -39,8 +39,8 @@ func TestActiveMeeting_RoundTrip(t *testing.T) {
 		RungAt:                time.Date(2026, 5, 5, 18, 0, 0, 0, time.UTC),
 		Joiners:               []string{"u2"},
 		Dismissed:             []string{"u3"},
-		EnableSIP:             true,
 		DialInNumber:          "+49 30 555 1234",
+		DialInID:              "1234567890",
 		DialInPIN:             "4242",
 		HostHeartbeatReceived: true,
 	}

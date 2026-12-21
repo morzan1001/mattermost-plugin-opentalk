@@ -55,7 +55,8 @@ type Service struct {
 	SignalingURLOverride string
 	// WaitingRoom holds guests in the waiting room until a moderator admits them.
 	WaitingRoom bool
-	EnableSIP   bool
+	// ShowDialInDetails puts the event's call-in number, ID and PIN on the card and into /opentalk dial-in.
+	ShowDialInDetails bool
 }
 
 // Started is a created meeting. WebSocketURL is where the host's client connects, when the host was started too.
@@ -156,7 +157,10 @@ func (s *Service) provision(ctx context.Context, ch *model.Channel, host *model.
 		CreatedAt:     now,
 		LastHeartbeat: now,
 		RungAt:        now,
-		EnableSIP:     s.EnableSIP,
+	}
+	// The controller sends call-in details only when call-in is configured and the tariff allows it.
+	if callIn := event.Room.CallIn; callIn != nil && s.ShowDialInDetails {
+		am.DialInNumber, am.DialInID, am.DialInPIN = callIn.Tel, callIn.ID, callIn.Password
 	}
 	card := post.BuildMeetingPost(am, s.FrontendURL, host.Username, displayName(host), host.Locale, isDirect(ch))
 	card.UserId = s.BotUserID

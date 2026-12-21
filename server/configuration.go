@@ -29,7 +29,7 @@ type Configuration struct {
 	ConnectMethod        string
 	RequireMatchingEmail bool
 
-	DefaultEnableSIP   bool
+	ShowDialInDetails  bool
 	DefaultWaitingRoom bool
 }
 

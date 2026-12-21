@@ -159,7 +159,7 @@ func (p *Plugin) meetings(rc *runtimeConfig) *meeting.Service {
 		FrontendURL:          rc.cfg.OpenTalkFrontendURL,
 		SignalingURLOverride: rc.cfg.SignalingURLOverride,
 		WaitingRoom:          rc.cfg.DefaultWaitingRoom,
-		EnableSIP:            rc.cfg.DefaultEnableSIP,
+		ShowDialInDetails:    rc.cfg.ShowDialInDetails,
 	}
 }
 

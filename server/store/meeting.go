@@ -30,10 +30,11 @@ type ActiveMeeting struct {
 	// Joiners are the users other than the host who asked to join. A call someone answered can no longer be missed.
 	Joiners []string `json:"joiners,omitempty"`
 	// Dismissed are the recipients who declined the call.
-	Dismissed    []string `json:"dismissed,omitempty"`
-	EnableSIP    bool     `json:"enable_sip"`
-	DialInNumber string   `json:"dial_in_number,omitempty"`
-	DialInPIN    string   `json:"dial_in_pin,omitempty"`
+	Dismissed []string `json:"dismissed,omitempty"`
+	// DialInNumber, DialInID and DialInPIN are the event's call-in details, set only when they are shown.
+	DialInNumber string `json:"dial_in_number,omitempty"`
+	DialInID     string `json:"dial_in_id,omitempty"`
+	DialInPIN    string `json:"dial_in_pin,omitempty"`
 
 	// HostHeartbeatReceived flips to true the first time any participant's
 	// webapp reports a heartbeat against this meeting. Until then (e.g. a

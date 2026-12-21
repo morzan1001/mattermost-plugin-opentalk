@@ -20,27 +20,26 @@ func TestDialIn_NoActiveMeeting(t *testing.T) {
 	assert.Contains(t, resp.Text, "no active meeting")
 }
 
-func TestDialIn_ShowsSIPInfo(t *testing.T) {
+func TestDialIn_ShowsTheCallInDetails(t *testing.T) {
 	api := &plugintest.API{}
 	am := &store.ActiveMeeting{
 		ChannelID:    "ch",
-		EnableSIP:    true,
 		DialInNumber: "+49 30 555 1234",
+		DialInID:     "1234567890",
 		DialInPIN:    "4242",
 		CreatedAt:    time.Now().UTC(),
 	}
 	api.On("KVGet", mock.AnythingOfType("string")).Return(storedMeeting(t, am), nil)
 	h := newHandler(api)
 	resp, _ := h.Execute(&model.CommandArgs{UserId: "u", ChannelId: "ch", Command: "/opentalk dial-in"})
-	assert.Contains(t, resp.Text, "+49 30 555 1234")
-	assert.Contains(t, resp.Text, "4242")
+	assert.Equal(t, "Dial-in: +49 30 555 1234 · conference ID 1234567890 · PIN 4242", resp.Text)
 }
 
-func TestDialIn_NoSIPHint(t *testing.T) {
+func TestDialIn_WithoutCallInDetails(t *testing.T) {
 	api := &plugintest.API{}
-	am := &store.ActiveMeeting{ChannelID: "ch", EnableSIP: false, CreatedAt: time.Now()}
+	am := &store.ActiveMeeting{ChannelID: "ch", CreatedAt: time.Now()}
 	api.On("KVGet", mock.AnythingOfType("string")).Return(storedMeeting(t, am), nil)
 	h := newHandler(api)
 	resp, _ := h.Execute(&model.CommandArgs{UserId: "u", ChannelId: "ch", Command: "/opentalk dial-in"})
-	assert.Contains(t, resp.Text, "SIP/Dial-In")
+	assert.Contains(t, resp.Text, "no phone dial-in")
 }

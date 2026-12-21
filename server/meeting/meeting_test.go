@@ -94,6 +94,29 @@ func TestCreate_WaitingRoomHoldsGuests(t *testing.T) {
 	assert.Equal(t, "waiting_room", e.ctl.callsTo(http.MethodPost, "/v1/events")[0].body["guest_access"])
 }
 
+func TestCreate_DialInDetailsOnlyWhenShown(t *testing.T) {
+	for _, show := range []bool{true, false} {
+		t.Run(fmt.Sprint("show=", show), func(t *testing.T) {
+			e := newEnv(t)
+			e.svc.ShowDialInDetails = show
+			e.ctl.callIn = `{"tel":"+493012345678","id":"7787582435","password":"4858609251"}`
+
+			_, err := e.svc.Create(ctx, "town", "host", "")
+			require.NoError(t, err)
+
+			am := e.stored(t, "town")
+			card := e.api.posts[am.PostID]
+			if show {
+				assert.Equal(t, []string{"+493012345678", "7787582435", "4858609251"}, []string{am.DialInNumber, am.DialInID, am.DialInPIN})
+				assert.Equal(t, "7787582435", card.GetProp("dial_in_id"))
+			} else {
+				assert.Empty(t, am.DialInNumber)
+				assert.Nil(t, card.GetProp("dial_in_number"))
+			}
+		})
+	}
+}
+
 func TestCreate_DeletesTheEventWhenAnyLaterStepFails(t *testing.T) {
 	cases := []struct {
 		name  string

@@ -91,13 +91,10 @@ func BuildMeetingPost(am *store.ActiveMeeting, frontendURL, hostUsername, hostDi
 		"status":            "STARTED",
 		"started_at":        am.CreatedAt.Unix(),
 	}
-	if am.EnableSIP {
-		if am.DialInNumber != "" {
-			props["dial_in_number"] = am.DialInNumber
-		}
-		if am.DialInPIN != "" {
-			props["dial_in_pin"] = am.DialInPIN
-		}
+	if am.DialInNumber != "" {
+		props["dial_in_number"] = am.DialInNumber
+		props["dial_in_id"] = am.DialInID
+		props["dial_in_pin"] = am.DialInPIN
 	}
 	props["attachments"] = buildStartedAttachment(am, frontendURL, hostDisplayName, locale, isDM)
 
@@ -107,6 +104,14 @@ func BuildMeetingPost(am *store.ActiveMeeting, frontendURL, hostUsername, hostDi
 		Type:      MeetingPostType,
 		Props:     props,
 	}
+}
+
+// DialInLine is how to dial into the meeting: the number, then the conference ID and the PIN.
+func DialInLine(am *store.ActiveMeeting, locale string) string {
+	return i18n.T(locale, i18n.Translatable{
+		DE: fmt.Sprintf("Einwahl: %s · Konferenz-ID %s · PIN %s", am.DialInNumber, am.DialInID, am.DialInPIN),
+		EN: fmt.Sprintf("Dial-in: %s · conference ID %s · PIN %s", am.DialInNumber, am.DialInID, am.DialInPIN),
+	})
 }
 
 // buildStartedAttachment returns the Slack-style card for the initial meeting post.
@@ -131,12 +136,8 @@ func buildStartedAttachment(am *store.ActiveMeeting, frontendURL, hostDisplayNam
 	})
 
 	body := hostLine + "\n" + startedLine
-	if am.EnableSIP && (am.DialInNumber != "" || am.DialInPIN != "") {
-		dialLine := i18n.T(locale, i18n.Translatable{
-			DE: fmt.Sprintf("Einwahl: %s · PIN %s", am.DialInNumber, am.DialInPIN),
-			EN: fmt.Sprintf("Dial-in: %s · PIN %s", am.DialInNumber, am.DialInPIN),
-		})
-		body += "\n" + dialLine
+	if am.DialInNumber != "" {
+		body += "\n" + DialInLine(am, locale)
 	}
 	// Extra blank line after the join link so the action buttons below are
 	// visually separated and harder to mis-tap on mobile.

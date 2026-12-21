@@ -338,6 +338,9 @@ func (c *fakeController) serve(w http.ResponseWriter, r *http.Request) {
 	}
 	switch {
 	case r.Method == http.MethodPost && r.URL.Path == "/v1/events":
+		if callIn != "" {
+			callIn = `,"call_in":` + callIn
+		}
 		_, _ = fmt.Fprintf(w, `{"id":%q,"title":"Mattermost meeting","description":"",
 			"room":{"id":%q,"waiting_room":false,"guest_access":"direct_access","e2e_encryption":false%s},
 			"is_adhoc":true,"is_time_independent":true}`, eventID, roomID, callIn)

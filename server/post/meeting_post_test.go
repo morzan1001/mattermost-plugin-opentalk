@@ -17,8 +17,8 @@ func TestBuildMeetingPost_Initial(t *testing.T) {
 		RoomID:       "room-1",
 		HostUserID:   "host-uid",
 		CreatedAt:    time.Date(2026, 5, 5, 18, 0, 0, 0, time.UTC),
-		EnableSIP:    true,
 		DialInNumber: "+49 30 555 1234",
+		DialInID:     "1234567890",
 		DialInPIN:    "4242",
 	}
 
@@ -32,6 +32,7 @@ func TestBuildMeetingPost_Initial(t *testing.T) {
 	assert.Equal(t, "Alice Tester", post.GetProp("host_display_name"))
 	assert.Equal(t, "https://opentalk.example", post.GetProp("frontend_url"))
 	assert.Equal(t, "+49 30 555 1234", post.GetProp("dial_in_number"))
+	assert.Equal(t, "1234567890", post.GetProp("dial_in_id"))
 	assert.Equal(t, "4242", post.GetProp("dial_in_pin"))
 	assert.Equal(t, "STARTED", post.GetProp("status"))
 }
@@ -48,14 +49,13 @@ func TestBuildMeetingPost_LocaleDE(t *testing.T) {
 	assert.Equal(t, "OpenTalk meeting", postEN.Message)
 }
 
-func TestBuildMeetingPost_NoSIPLeavesDialInProps(t *testing.T) {
-	am := &store.ActiveMeeting{
-		ChannelID: "ch-1", RoomID: "r",
-		EnableSIP: false,
-	}
+func TestBuildMeetingPost_WithoutDialInHasNoDialInProps(t *testing.T) {
+	am := &store.ActiveMeeting{ChannelID: "ch-1", RoomID: "r"}
 	post := BuildMeetingPost(am, "https://o.example", "u", "u", "", false)
 	assert.Nil(t, post.GetProp("dial_in_number"))
+	assert.Nil(t, post.GetProp("dial_in_id"))
 	assert.Nil(t, post.GetProp("dial_in_pin"))
+	assert.NotContains(t, post.Attachments()[0].Text, "Dial-in")
 }
 
 func TestApplyEndedStatus_UpdatesProps(t *testing.T) {
@@ -91,8 +91,8 @@ func TestBuildMeetingPost_AttachmentSTARTED_Channel(t *testing.T) {
 		RoomID:       "room-1",
 		HostUserID:   "host-uid",
 		CreatedAt:    time.Date(2026, 5, 5, 18, 0, 0, 0, time.UTC),
-		EnableSIP:    true,
 		DialInNumber: "+49 30 555 1234",
+		DialInID:     "1234567890",
 		DialInPIN:    "4242",
 	}
 
@@ -110,8 +110,8 @@ func TestBuildMeetingPost_AttachmentSTARTED_Channel(t *testing.T) {
 	assert.Contains(t, att.Text, "https://opentalk.example/room/room-1",
 		"attachment text must include the join URL as a markdown link")
 	assert.Contains(t, att.Text, "[", "join URL must be wrapped in markdown link syntax")
-	assert.Contains(t, att.Text, "+49 30 555 1234", "dial-in number must appear when EnableSIP")
-	assert.Contains(t, att.Text, "4242", "dial-in PIN must appear when EnableSIP")
+	assert.Contains(t, att.Text, "Dial-in: +49 30 555 1234 · conference ID 1234567890 · PIN 4242",
+		"mobile shows only the attachment, so it needs everything to dial in")
 
 	require.Len(t, att.Actions, 1, "channel post: only End meeting button, no Decline")
 	endAction := att.Actions[0]
