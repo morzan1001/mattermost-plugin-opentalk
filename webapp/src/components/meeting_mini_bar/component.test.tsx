@@ -161,6 +161,23 @@ describe('MeetingMiniBar', () => {
         expect(restore.style.right).toBe('60px');
     });
 
+    it('counts a single participant in the singular', () => {
+        const {unmount} = render(
+            <Provider store={makeStore({status: 'connected', participantCount: 1})}>
+                <MeetingMiniBar/>
+            </Provider>,
+        );
+        expect(screen.getByText('1 participant')).toBeInTheDocument();
+        unmount();
+
+        render(
+            <Provider store={makeStore({status: 'connected', participantCount: 1, minimized: true})}>
+                <MeetingMiniBar/>
+            </Provider>,
+        );
+        expect(screen.getByRole('button', {name: 'Restore OpenTalk meeting (1 participant)'})).toBeInTheDocument();
+    });
+
     it('clicking mic button calls toggleMic', () => {
         render(
             <Provider store={makeStore({status: 'connected', participantCount: 1, micEnabled: false, camEnabled: false, screenShareEnabled: false})}>

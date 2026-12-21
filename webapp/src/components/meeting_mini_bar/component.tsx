@@ -100,8 +100,10 @@ const MeetingMiniBar: React.FC = () => {
         }
     };
 
+    const participantsLabel = `${session.participantCount} ${t({de: 'Teilnehmer', en: session.participantCount === 1 ? 'participant' : 'participants'})}`;
+
     if (session.status === 'connected' && isMinimized) {
-        const restoreLabel = t({de: `OpenTalk-Meeting wiederherstellen (${session.participantCount} Teilnehmer)`, en: `Restore OpenTalk meeting (${session.participantCount} participants)`});
+        const restoreLabel = `${t({de: 'OpenTalk-Meeting wiederherstellen', en: 'Restore OpenTalk meeting'})} (${participantsLabel})`;
         return (
             <button
                 type='button'
@@ -238,7 +240,7 @@ const MeetingMiniBar: React.FC = () => {
                                 }}
                             >
                                 <span style={{fontSize: 13, fontWeight: 500}}>
-                                    {`${session.participantCount} ${t({de: 'Teilnehmer', en: 'participants'})}`}
+                                    {participantsLabel}
                                 </span>
                                 {duration && (
                                     <span style={{fontSize: 11, opacity: 0.65}}>{duration}</span>
