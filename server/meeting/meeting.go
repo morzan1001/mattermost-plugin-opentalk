@@ -65,9 +65,8 @@ type Started struct {
 	WebSocketURL string
 }
 
-// Create starts a meeting hosted by hostID: the OpenTalk event, the meeting card and the ring or
-// toast. With a device secret the host is started as well, so its client can connect right away.
-// When the channel already has a meeting, that one is returned with store.ErrMeetingAlreadyActive.
+// Create starts a meeting hosted by hostID, and the host too when a device secret is given. A
+// running meeting of the channel comes back with store.ErrMeetingAlreadyActive.
 func (s *Service) Create(ctx context.Context, channelID, hostID, deviceSecret string) (*Started, error) {
 	if !s.isMember(channelID, hostID) {
 		return nil, ErrForbidden
@@ -205,10 +204,8 @@ func (s *Service) ringAgain(ch *model.Channel, host *model.User, am *store.Activ
 	}
 }
 
-// Join starts userID in the channel's meeting roomID and returns where its client connects. The
-// host starts with its own token and so becomes moderator; everyone else starts as a guest without
-// one, so they need no OpenTalk account, and a stale token of theirs cannot turn the room's guest
-// access into a refusal.
+// Join returns where userID's client connects to roomID. Only the host starts with a token (and
+// becomes moderator): guests need no OpenTalk account, and no stale token of theirs gets refused.
 func (s *Service) Join(ctx context.Context, channelID, roomID, userID, deviceSecret string) (string, error) {
 	if !s.isMember(channelID, userID) {
 		return "", ErrForbidden
@@ -262,8 +259,8 @@ func (s *Service) websocketURL(start *opentalk.StartResponse) (string, error) {
 	return u.String(), nil
 }
 
-// recordJoin returns the meeting and, for anyone but the host, records that they answered. It runs
-// before the start, so a decline arriving meanwhile can no longer end the call as missed.
+// recordJoin records that a non-host answered, before the start: a decline meanwhile cannot make the
+// call missed. A failed start keeps the record, so such a call cannot become missed either.
 func (s *Service) recordJoin(channelID, roomID, userID string) (*store.ActiveMeeting, error) {
 	for range casAttempts {
 		am, raw, err := s.load(channelID, roomID)
@@ -531,8 +528,7 @@ func (s *Service) markCard(am *store.ActiveMeeting, missed bool, at time.Time) *
 	return updated
 }
 
-// Card returns postID if it is a meeting card of this plugin in channelID and userID is a member
-// there, nil otherwise; a post action can therefore not be used to read any other post.
+// Card returns postID only as a meeting card in channelID that userID can read, so a post action cannot read other posts.
 func (s *Service) Card(channelID, postID, userID string) *model.Post {
 	card, appErr := s.API.GetPost(postID)
 	if appErr != nil || card.ChannelId != channelID || card.Type != post.MeetingPostType || card.UserId != s.BotUserID {

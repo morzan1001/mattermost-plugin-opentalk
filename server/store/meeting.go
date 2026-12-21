@@ -35,9 +35,8 @@ type ActiveMeeting struct {
 	DialInID     string `json:"dial_in_id,omitempty"`
 	DialInPIN    string `json:"dial_in_pin,omitempty"`
 
-	// HostHeartbeatReceived flips to true the first time any participant's
-	// webapp reports a heartbeat against this meeting. Until then (e.g. a
-	// mobile-only host) the reaper grants a longer initial grace before reaping.
+	// HostHeartbeatReceived is set by the first heartbeat of the host or a joiner; until then
+	// (a mobile-only host, say) the reaper grants a longer grace.
 	HostHeartbeatReceived bool `json:"host_heartbeat_received,omitempty"`
 }
 
