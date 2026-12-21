@@ -97,10 +97,11 @@ func deviceCodeText(locale string, flow *store.DeviceFlow) string {
 		link = flow.VerificationURI
 	}
 	minutes := int(math.Ceil(time.Until(flow.ExpiresAt).Minutes()))
+	// Shortened for typing on a phone; browsers assume https for an address without a scheme.
 	return fmt.Sprintf(i18n.T(locale, i18n.Translatable{
 		DE: "Öffne [%s](%s), melde dich an und bestätige den Code **%s**. Der Code ist %d Minuten gültig.",
 		EN: "Open [%s](%s), sign in and confirm the code **%s**. The code is valid for %d minutes.",
-	}), strings.TrimPrefix(strings.TrimPrefix(flow.VerificationURI, "https://"), "http://"), link, flow.UserCode, minutes)
+	}), strings.TrimPrefix(flow.VerificationURI, "https://"), link, flow.UserCode, minutes)
 }
 
 func deviceStartFailure(err error) i18n.Translatable {
