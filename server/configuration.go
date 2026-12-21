@@ -120,7 +120,10 @@ func (p *Plugin) OnConfigurationChange() error {
 			Scopes:       splitScopes(configuration.OIDCScopes),
 		}),
 	}
-	p.runtime.Store(rc)
+	previous := p.runtime.Swap(rc)
+	if previous != nil && *previous.cfg != *configuration {
+		p.deviceFlows.CancelAll()
+	}
 
 	go p.discoverOIDC(rc.oidc, configuration.ConnectMethod)
 	go p.logControllerVersion(rc.openTalk)

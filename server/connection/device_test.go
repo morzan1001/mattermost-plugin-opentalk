@@ -294,6 +294,24 @@ func TestDeviceConnect_StopEndsEveryFlow(t *testing.T) {
 	assert.False(t, api.has(store.DeviceFlowKey(user)))
 }
 
+func TestDeviceConnect_CancelAllEndsEveryFlowAndAllowsNewOnes(t *testing.T) {
+	t.Parallel()
+	m, api, idp := newDeviceManager(t)
+	idp.deviceToken = pollError("authorization_pending")
+	notify, ended := outcomes()
+	_, err := m.StartDeviceConnect(context.Background(), user, notify)
+	require.NoError(t, err)
+
+	m.DeviceFlows.CancelAll()
+
+	assert.Equal(t, DeviceCancelled, awaitOutcome(t, ended).Status)
+	assert.False(t, api.has(store.DeviceFlowKey(user)))
+	assert.Equal(t, []string{"cancelled"}, deviceStates(api), "an open dialog must learn that its code is dead")
+	allowRestart(api)
+	_, err = m.StartDeviceConnect(context.Background(), user, nil)
+	assert.NoError(t, err)
+}
+
 func TestDisconnect_CancelsAPendingDeviceConnect(t *testing.T) {
 	t.Parallel()
 	m, api, idp := newDeviceManager(t)
@@ -318,6 +336,9 @@ func TestStartDeviceConnect_WithoutTheGrant(t *testing.T) {
 	assert.False(t, api.has(store.DeviceFlowKey(user)))
 	require.Len(t, api.errors, 1)
 	assert.Contains(t, api.errors[0], "Device Authorization Grant")
+
+	_, err = m.StartDeviceConnect(context.Background(), user, nil)
+	assert.ErrorIs(t, err, oidc.ErrDeviceGrantUnavailable, "a retry must name the cause again, not the restart limit")
 }
 
 func TestPendingDeviceConnect_AnExpiredCodeIsNotPending(t *testing.T) {

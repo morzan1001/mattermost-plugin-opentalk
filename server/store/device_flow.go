@@ -104,6 +104,11 @@ func (s *Store) ClaimDeviceFlowStart(mmUserID string, window time.Duration) (boo
 	return ok, nil
 }
 
+// ReleaseDeviceFlowStart gives a claim back whose start produced no code.
+func (s *Store) ReleaseDeviceFlowStart(mmUserID string) error {
+	return s.Delete(deviceFlowLimitKey(mmUserID))
+}
+
 func expirySeconds(d time.Duration) int64 {
 	return int64(math.Ceil(d.Seconds()))
 }

@@ -54,6 +54,7 @@ var (
 	errDeviceReplaced  = errors.New("device connect replaced")
 	errDeviceCancelled = errors.New("device connect cancelled")
 	errDeviceStopped   = errors.New("plugin stopped")
+	errDeviceOutdated  = errors.New("plugin settings changed")
 )
 
 // DeviceFlows runs the device-code connects started on this node, at most one per user. It lives as
@@ -82,6 +83,16 @@ func (f *DeviceFlows) Stop() {
 	f.stop(errDeviceStopped)
 	f.mu.Unlock()
 	f.wg.Wait()
+}
+
+// CancelAll ends every flow: each polls and connects with the settings it started with.
+func (f *DeviceFlows) CancelAll() {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, flow := range f.pending {
+		flow.cancel(errDeviceOutdated)
+	}
+	clear(f.pending)
 }
 
 // run starts poll for the user's new flow. poll calls settle once a cancel can no longer stop its
@@ -145,6 +156,9 @@ func (m *Manager) StartDeviceConnect(ctx context.Context, mmUserID string, notif
 			"OAuth 2.0 Device Authorization Grant on the Keycloak client or set Connect method to Browser sign-in", "err", err.Error())
 	}
 	if err != nil {
+		if rErr := m.Store.ReleaseDeviceFlowStart(mmUserID); rErr != nil {
+			m.API.LogWarn("[opentalk] releasing a device connect claim failed", "user", mmUserID, "err", rErr.Error())
+		}
 		return nil, err
 	}
 	interval := da.Interval
@@ -251,6 +265,15 @@ func (m *Manager) endCancelledDevice(ctx context.Context, mmUserID string, recor
 		// Nobody polls for it any more, so it must not look pending.
 		if _, err := m.Store.DeleteDeviceFlowCAS(mmUserID, record); err != nil {
 			m.API.LogWarn("[opentalk] removing a device connect on deactivation failed", "user", mmUserID, "err", err.Error())
+		}
+		notify(DeviceOutcome{Status: DeviceCancelled})
+	case errors.Is(cause, errDeviceOutdated):
+		current, err := m.Store.DeleteDeviceFlowCAS(mmUserID, record)
+		if err != nil {
+			m.API.LogWarn("[opentalk] removing a device connect after a settings change failed", "user", mmUserID, "err", err.Error())
+		}
+		if current {
+			m.broadcastDeviceState(mmUserID, DeviceCancelled)
 		}
 		notify(DeviceOutcome{Status: DeviceCancelled})
 	default:

@@ -15,6 +15,9 @@ import (
 	"github.com/mattermost/mattermost/server/public/plugin/plugintest/mock"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/morzan1001/mattermost-plugin-opentalk/server/connection"
+	"github.com/morzan1001/mattermost-plugin-opentalk/server/store"
 )
 
 func validConfiguration() *Configuration {
@@ -251,4 +254,87 @@ func TestPlugin_OnConfigurationChange(t *testing.T) {
 		assert.Error(t, err)
 		assert.Contains(t, err.Error(), "load failed")
 	})
+}
+
+func TestPlugin_OnConfigurationChange_CancelsPendingDeviceCodes(t *testing.T) {
+	var idp *httptest.Server
+	idp = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/.well-known/openid-configuration":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"issuer":                                idp.URL,
+				"authorization_endpoint":                idp.URL + "/auth",
+				"token_endpoint":                        idp.URL + "/token",
+				"jwks_uri":                              idp.URL + "/jwks",
+				"device_authorization_endpoint":         idp.URL + "/device",
+				"id_token_signing_alg_values_supported": []string{"RS256"},
+			})
+		case "/device":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"device_code": "dc", "user_code": "WDJB-MJHT", "verification_uri": idp.URL + "/verify", "expires_in": 60, "interval": 1,
+			})
+		case "/token":
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = w.Write([]byte(`{"error":"authorization_pending"}`))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer idp.Close()
+
+	siteURL := "http://localhost:8065"
+	mmConfig := &model.Config{}
+	mmConfig.ServiceSettings.SiteURL = &siteURL
+	current := validConfiguration()
+	current.OpenTalkControllerURL = idp.URL
+	current.OIDCAuthority = idp.URL
+	current.ConnectMethod = connection.ConnectDevice
+
+	api := &plugintest.API{}
+	api.On("LoadPluginConfiguration", mock.AnythingOfType("*main.Configuration")).
+		Return(func(dest any) error {
+			*dest.(*Configuration) = *current
+			return nil
+		})
+	api.On("GetConfig").Return(mmConfig)
+	versionChecked := make(chan struct{}, 1)
+	api.On("LogInfo", "[opentalk] controller version not published (OpenAPI document disabled)").
+		Run(func(mock.Arguments) { versionChecked <- struct{}{} }).Return()
+	api.On("LogInfo", "[opentalk] device connect started", "user", "u1").Return()
+	api.On("KVSetWithOptions", mock.Anything, mock.Anything, mock.Anything).Return(true, nil)
+	api.On("KVSetWithExpiry", mock.Anything, mock.Anything, mock.Anything).Return(nil)
+	api.On("KVGet", mock.Anything).Return(nil, nil)
+	api.On("KVCompareAndDelete", mock.Anything, mock.Anything).Return(true, nil)
+	api.On("PublishWebSocketEvent", mock.Anything, mock.Anything, mock.Anything).Return()
+
+	p := &Plugin{store: store.New(api), deviceFlows: connection.NewDeviceFlows()}
+	p.SetAPI(api)
+	defer p.deviceFlows.Stop()
+	// Waits for the background checks of the new configuration, so none of them logs after the test.
+	reload := func() {
+		require.NoError(t, p.OnConfigurationChange())
+		require.NoError(t, p.runtime.Load().oidc.Discover(context.Background()))
+		<-versionChecked
+	}
+	reload()
+	ended := make(chan connection.DeviceOutcome, 1)
+	_, err := p.connections(p.runtime.Load()).StartDeviceConnect(context.Background(), "u1", func(o connection.DeviceOutcome) { ended <- o })
+	require.NoError(t, err)
+
+	reload()
+	select {
+	case o := <-ended:
+		t.Fatalf("a change of other Mattermost settings ended the device connect: %v", o.Status)
+	case <-time.After(300 * time.Millisecond):
+	}
+
+	current.TokenEncryptionKey = "another-32-byte-encryption-key-!"
+	reload()
+	select {
+	case o := <-ended:
+		assert.Equal(t, connection.DeviceCancelled, o.Status)
+	case <-time.After(5 * time.Second):
+		t.Fatal("the device connect went on with the old settings")
+	}
 }
