@@ -1985,6 +1985,46 @@ describe('media at join', () => {
         expect(lkRoom().enableMic).toHaveBeenCalled();
     });
 
+    it('drops a mic publish that completes after the call ended', async () => {
+        const store = makePluginStore();
+        startConferenceConnection('room-1', 'ch-1', 'Alice', store);
+        await Promise.resolve();
+        c().trigger('connected', joinedEvent({livekit: {url: 'wss://lk.example', token: 'tok'}}));
+        const lk = lkRoom();
+        let grantMic!: () => void;
+        lk.enableMic.mockReturnValue(new Promise<void>((resolve) => {
+            grantMic = resolve;
+        }));
+        lk.trigger('connected');
+        await leaveActiveConference();
+        dispatched = [];
+
+        grantMic();
+        for (let i = 0; i < 5; i++) {
+            // eslint-disable-next-line no-await-in-loop
+            await Promise.resolve();
+        }
+
+        expect(dispatched).toEqual([]);
+        expect(selectSession(store.getState()).livekitConnected).toBe(false);
+    });
+
+    it('ignores a media room that connects after the call ended', async () => {
+        const store = makePluginStore();
+        startConferenceConnection('room-1', 'ch-1', 'Alice', store);
+        await Promise.resolve();
+        c().trigger('connected', joinedEvent({livekit: {url: 'wss://lk.example', token: 'tok'}}));
+        const lk = lkRoom();
+        await leaveActiveConference();
+        dispatched = [];
+
+        lk.trigger('connected');
+        lk.trigger('permissions_changed');
+
+        expect(lk.enableMic).not.toHaveBeenCalled();
+        expect(dispatched).toEqual([]);
+    });
+
     it('honours join_muted_and_camera_off of the room', async () => {
         const store = await joinWith({joinMutedAndCameraOff: true});
         expect(lkRoom().enableMic).not.toHaveBeenCalled();

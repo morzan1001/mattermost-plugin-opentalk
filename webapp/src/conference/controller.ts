@@ -493,7 +493,13 @@ function bringUpLiveKit(access: LivekitAccess, store: AnyStore, opts: LiveKitOpt
     const lk = new LiveKitRoom();
     activeLiveKit = lk;
 
+    // Teardown or a media recovery replaces the room while device prompts and publishes are pending.
+    const isCurrent = () => activeLiveKit === lk;
+
     lk.on('connected', () => {
+        if (!isCurrent()) {
+            return;
+        }
         store.dispatch(setScreenSharePermitted(lk.canShareScreen()));
 
         // Restore the pre-drop camera; the mic only if mute-on-join permits.
@@ -511,7 +517,9 @@ function bringUpLiveKit(access: LivekitAccess, store: AnyStore, opts: LiveKitOpt
             // Publish before surfacing connected so a racing user toggle cannot double-publish.
             lk.enableMic().
                 then(() => {
-                    store.dispatch(setMicEnabled(true));
+                    if (isCurrent()) {
+                        store.dispatch(setMicEnabled(true));
+                    }
                 }).
                 catch((err: Error) => {
                     // Mic-permission denial just leaves us muted; no need to crash.
@@ -519,7 +527,9 @@ function bringUpLiveKit(access: LivekitAccess, store: AnyStore, opts: LiveKitOpt
                     console.warn('[opentalk] enableMic failed:', err.message);
                 }).
                 finally(() => {
-                    store.dispatch(setLivekitConnected(true));
+                    if (isCurrent()) {
+                        store.dispatch(setLivekitConnected(true));
+                    }
                 });
         } else {
             store.dispatch(setLivekitConnected(true));
@@ -530,8 +540,10 @@ function bringUpLiveKit(access: LivekitAccess, store: AnyStore, opts: LiveKitOpt
         }
         lk.enableCam().
             then(() => {
-                registerLocalCamTrack(store, lk);
-                store.dispatch(setCamEnabled(true));
+                if (isCurrent()) {
+                    registerLocalCamTrack(store, lk);
+                    store.dispatch(setCamEnabled(true));
+                }
             }).
             catch((err: Error) => {
                 // eslint-disable-next-line no-console
@@ -540,12 +552,14 @@ function bringUpLiveKit(access: LivekitAccess, store: AnyStore, opts: LiveKitOpt
     });
 
     lk.on('permissions_changed', () => {
-        store.dispatch(setScreenSharePermitted(lk.canShareScreen()));
+        if (isCurrent()) {
+            store.dispatch(setScreenSharePermitted(lk.canShareScreen()));
+        }
     });
 
     lk.on('disconnected', (data) => {
         // Teardown nulls activeLiveKit first; only an unexpected drop sees it.
-        if (activeLiveKit !== lk) {
+        if (!isCurrent()) {
             return;
         }
         if ((data as DisconnectedEvent).recoverable) {
@@ -561,7 +575,7 @@ function bringUpLiveKit(access: LivekitAccess, store: AnyStore, opts: LiveKitOpt
     bindTrackEvents(lk, store);
 
     lk.connect(access.url, access.token).catch((err: Error) => {
-        if (activeLiveKit !== lk) {
+        if (!isCurrent()) {
             return;
         }
         // eslint-disable-next-line no-console
