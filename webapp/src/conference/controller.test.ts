@@ -72,7 +72,6 @@ jest.mock('./client', () => {
             return Promise.resolve({url: 'wss://lk.example', token: 'fresh-tok'});
         });
         getParticipants = jest.fn().mockReturnValue([]);
-        getState = jest.fn().mockReturnValue('connected');
     }
 
     return {OpenTalkConferenceClient: MockClient};

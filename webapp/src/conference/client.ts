@@ -5,7 +5,6 @@ import {
     type CommandErrorEvent,
     type ConnectedEvent,
     type LivekitAccess,
-    type RoomState,
     type WaitingParticipant,
 } from './signaling/conference_room';
 import type {ConsentFeature} from './signaling/modules/consent';
@@ -131,13 +130,7 @@ export class OpenTalkConferenceClient {
         this.room.giveConsent(features);
     }
 
-    public getState(): RoomState {
-        return this.room.getState();
-    }
-
     public getParticipants(): Participant[] {
         return this.room.getParticipants();
     }
 }
-
-export type {RoomState, Participant};

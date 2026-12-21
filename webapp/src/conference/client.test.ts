@@ -91,7 +91,6 @@ describe('OpenTalkConferenceClient', () => {
 
         await connectPromise;
         expect(onConnected).toHaveBeenCalled();
-        expect(client.getState()).toBe('connected');
         expect(client.getParticipants()).toEqual([
             {id: 'self-id', displayName: 'self-name', role: 'moderator', kind: undefined, isRoomOwner: true, handRaised: false},
             {id: 'u', displayName: 'alice', role: 'user', kind: 'guest', isRoomOwner: false, handRaised: false},
@@ -114,7 +113,6 @@ describe('OpenTalkConferenceClient', () => {
         await client.leave();
         expect(ws.sent.length).toBe(sentBefore);
         expect(ws.readyState).toBe(3);
-        expect(client.getState()).toBe('closed');
     });
 
     it('connect() rejects when REST returns a non-ok response', async () => {
@@ -125,7 +123,7 @@ describe('OpenTalkConferenceClient', () => {
         });
         const client = new OpenTalkConferenceClient();
         await expect(client.connect('room-1', 'ch-1', 'alice', 'dev-1')).rejects.toThrow(/502/);
-        expect(client.getState()).toBe('closed');
+        expect(FakeWebSocket.instances).toHaveLength(0);
     });
 
     it('forwards participant_joined / participant_left from underlying ConferenceRoom', async () => {

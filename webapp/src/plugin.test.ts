@@ -138,10 +138,6 @@ describe('Plugin', () => {
             (leaveActiveConference as jest.Mock).mockClear();
         });
 
-        afterEach(() => {
-            Reflect.deleteProperty(navigator, 'mediaDevices');
-        });
-
         it('leaves the active conference and drops the devtools handle', () => {
             const s = setup();
             s.plugin.initialize(s.registry, s.store);
@@ -151,22 +147,6 @@ describe('Plugin', () => {
 
             expect(leaveActiveConference).toHaveBeenCalledTimes(1);
             expect(window).not.toHaveProperty('opentalk');
-        });
-
-        it('removes the devicechange listener initialize installed', () => {
-            const addEventListener = jest.fn();
-            const removeEventListener = jest.fn();
-            Object.defineProperty(navigator, 'mediaDevices', {
-                configurable: true,
-                value: {enumerateDevices: jest.fn().mockResolvedValue([]), addEventListener, removeEventListener},
-            });
-            const s = setup();
-            s.plugin.initialize(s.registry, s.store);
-
-            s.plugin.uninitialize();
-
-            expect(addEventListener).toHaveBeenCalledWith('devicechange', expect.any(Function));
-            expect(removeEventListener).toHaveBeenCalledWith('devicechange', addEventListener.mock.calls[0][1]);
         });
     });
 

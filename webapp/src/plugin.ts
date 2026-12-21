@@ -28,7 +28,6 @@ import {
     endActiveMeeting,
     debugState,
 } from './conference/controller';
-import {disposeDeviceCache, initDeviceCache} from './conference/livekit/devices';
 import manifest from './manifest';
 import reducer from './store/reducer';
 import {activeMeetingStarted, activeMeetingEnded} from './store/slice_active_meetings';
@@ -123,8 +122,6 @@ export default class Plugin {
 
         // Initial seed; the hook-based useT() picks up live changes.
         setModuleLocale(selectCurrentUserLocale(store.getState()));
-
-        initDeviceCache();
 
         // Browser-devtools handle: window.opentalk.state() / toggleMic() etc.
         window.opentalk = {
@@ -307,7 +304,6 @@ export default class Plugin {
     // Mattermost unmounts our components on disable, upgrade or failed init, but module state such as a live call survives.
     public uninitialize(): void {
         leaveActiveConference();
-        disposeDeviceCache();
         delete window.opentalk;
     }
 }

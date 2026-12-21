@@ -72,7 +72,7 @@ const REST_ERRORS: Record<string, Translatable> = {
     room_full: ROOM_FULL,
 };
 
-export function failureReason(err: unknown): string {
+function failureReason(err: unknown): string {
     if (!(err instanceof RestError)) {
         return t({de: 'Die Verbindung zu OpenTalk ist fehlgeschlagen', en: 'The connection to OpenTalk failed'});
     }
