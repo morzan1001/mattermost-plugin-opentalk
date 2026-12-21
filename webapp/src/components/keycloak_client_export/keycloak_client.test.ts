@@ -48,6 +48,14 @@ describe('keycloakClient', () => {
         expect(client.attributes['oauth2.device.authorization.grant.enabled']).toBe('true');
     });
 
+    it('fills in values that contain replacement patterns such as $& and $$ literally', () => {
+        const client = keycloakClient({...options, siteURL: 'https://example.com/a$&b$$c', controllerClientID: "Ot$'$`$$"});
+
+        expect(client.redirectUris).toEqual([`https://example.com/a$&b$$c/plugins/${manifest.id}/oauth/callback`]);
+        expect(client.name).toBe('Mattermost (https://example.com/a$&b$$c)');
+        expect(client.protocolMappers.find((m) => m.protocolMapper === 'oidc-audience-mapper')?.config['included.client.audience']).toBe("Ot$'$`$$");
+    });
+
     // Keycloak must never call Mattermost; the stored tokens carry no realm roles but stay full (not lightweight) tokens.
     it('keeps the template a confidential PKCE client without extra grants, role scope, logout URLs or a secret', () => {
         const template = JSON.parse(templateText);

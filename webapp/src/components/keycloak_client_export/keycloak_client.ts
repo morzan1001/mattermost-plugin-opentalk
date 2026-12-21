@@ -20,8 +20,10 @@ export function keycloakClient({siteURL, clientID, controllerClientID, deviceGra
         ['__MATTERMOST_ORIGIN__', new URL(base).origin],
         ['__OPENTALK_CONTROLLER_CLIENT_ID__', controllerClientID],
     ];
+
+    // A replacer function, because a replacement string would expand $& and $$ in admin input.
     const filled: KeycloakClient = JSON.parse(JSON.stringify(template), (_key, value) => (
-        typeof value === 'string' ? values.reduce((s, [placeholder, v]) => s.replaceAll(placeholder, v), value) : value
+        typeof value === 'string' ? values.reduce((s, [placeholder, v]) => s.replaceAll(placeholder, () => v), value) : value
     ));
     return {
         ...filled,
