@@ -18,7 +18,7 @@ export interface RejoinTarget {
 }
 
 // Resolves true once joined, false when superseded; rejects with what made the attempt fail.
-export type JoinAttempt = (target: RejoinTarget) => Promise<boolean>;
+type JoinAttempt = (target: RejoinTarget) => Promise<boolean>;
 
 // Each attempt is a fresh REST join and signaling session.
 const MAX_ATTEMPTS = 5;

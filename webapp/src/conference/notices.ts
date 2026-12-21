@@ -95,7 +95,7 @@ export function reportFailure(dispatch: Dispatch, prefix: Translatable, err: unk
 
 type MediaFailure = 'denied' | 'missing' | 'busy' | 'failed';
 
-// getUserMedia DOMException names; livekit-client already retried a stale preferred device without it.
+// getUserMedia DOMException names. livekit-client retries a stale preferred device id as a mere hint, so OverconstrainedError means none fits.
 function mediaFailureOf(err: unknown): MediaFailure {
     switch ((err as {name?: string} | undefined)?.name) {
     case 'NotAllowedError':
