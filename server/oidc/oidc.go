@@ -232,14 +232,19 @@ func checkDeviceAuth(da *oauth2.DeviceAuthResponse) error {
 	if da.DeviceCode == "" || da.UserCode == "" || da.Expiry.IsZero() {
 		return errors.New("the answer lacks device_code, user_code or expires_in")
 	}
-	links := []string{da.VerificationURI}
+	type link struct{ field, uri string }
+	links := []link{{"verification_uri", da.VerificationURI}}
 	if da.VerificationURIComplete != "" {
-		links = append(links, da.VerificationURIComplete)
+		links = append(links, link{"verification_uri_complete", da.VerificationURIComplete})
 	}
-	for _, link := range links {
-		u, err := url.Parse(link)
-		if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" {
-			return fmt.Errorf("verification URI %q is not an absolute http(s) URL", link)
+	// Names only the field and scheme: verification_uri_complete carries the user code, which must not reach a log.
+	for _, l := range links {
+		u, err := url.Parse(l.uri)
+		if err != nil {
+			return fmt.Errorf("%s is not a URL", l.field)
+		}
+		if (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" {
+			return fmt.Errorf("%s (scheme %q) is not an absolute http(s) URL", l.field, u.Scheme)
 		}
 	}
 	return nil

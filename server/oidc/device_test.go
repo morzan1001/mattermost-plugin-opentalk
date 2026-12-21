@@ -90,6 +90,28 @@ func TestDeviceAuth_Failures(t *testing.T) {
 	}
 }
 
+func TestDeviceAuth_RejectedLinkKeepsTheUserCodeOutOfTheError(t *testing.T) {
+	for name, complete := range map[string]string{
+		"wrong scheme": "ftp://kc.example/device?user_code=WDJB-MJHT",
+		"unparsable":   "https://kc example/device?user_code=WDJB-MJHT",
+	} {
+		t.Run(name, func(t *testing.T) {
+			idp := newFakeIdP(t)
+			idp.device = func(w http.ResponseWriter) {
+				_ = json.NewEncoder(w).Encode(map[string]any{
+					"device_code": "dc", "user_code": "WDJB-MJHT", "verification_uri": "https://kc.example/device",
+					"verification_uri_complete": complete, "expires_in": 600, "interval": 5,
+				})
+			}
+
+			_, err := idp.client("test-secret").DeviceAuth(context.Background(), GenerateVerifier())
+			require.ErrorIs(t, err, ErrRejected)
+			assert.Contains(t, err.Error(), "verification_uri_complete")
+			assert.NotContains(t, err.Error(), "WDJB-MJHT")
+		})
+	}
+}
+
 func TestOffersDeviceGrant(t *testing.T) {
 	idp := newFakeIdP(t)
 	offers, err := idp.client("s").OffersDeviceGrant(context.Background())
