@@ -78,8 +78,9 @@ const VideoTile: React.FC<{trackId: string; participantId: string}> = ({trackId,
 const Tile: React.FC<{participant: ParticipantInfo; videoTrackId?: string}> = ({participant, videoTrackId}) => {
     const isSpeaking = participant.isSpeaking === true;
 
+    // A muted camera keeps its subscribed track (LiveKit's default camera-off), which renders black.
     const hasRegistryTrack = videoTrackId != null && trackRegistry.get(videoTrackId) != null;
-    const showVideo = videoTrackId != null && hasRegistryTrack;
+    const showVideo = videoTrackId != null && hasRegistryTrack && participant.cameraOff !== true;
 
     const speakingStyle: React.CSSProperties = isSpeaking ? {outline: '2px solid #00B59C', outlineOffset: 1} : {};
 

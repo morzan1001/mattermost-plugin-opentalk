@@ -152,6 +152,21 @@ describe('TileStrip', () => {
         expect(screen.getByTestId('tile-video-v1')).toBeInTheDocument();
     });
 
+    it('shows initials for a camera the participant muted but still publishes', () => {
+        const byId = {v1: {id: 'v1', displayName: 'Video User', cameraOff: true}};
+        const store = makeStore(
+            {byId, order: ['v1']},
+            {perParticipant: {v1: {videoTrackId: 'track-v1'}}},
+        );
+        render(
+            <Provider store={store}>
+                <TileStrip/>
+            </Provider>,
+        );
+        expect(screen.queryByTestId('tile-video-v1')).not.toBeInTheDocument();
+        expect(screen.getByText('VU')).toBeInTheDocument();
+    });
+
     it('falls back to initials when videoTrackId exists in store but registry has no track', () => {
         (trackRegistry.get as jest.Mock).mockImplementation(() => undefined);
 

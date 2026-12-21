@@ -78,6 +78,42 @@ describe('ParticipantTile', () => {
         expect(screen.getByTestId('participant-tile-video-p2')).toBeInTheDocument();
     });
 
+    it('shows initials for a camera the participant muted but still publishes', () => {
+        const store = makeStore({
+            participants: {byId: {p2: {id: 'p2', displayName: 'Bob Smith', cameraOff: true}}},
+            tracks: {perParticipant: {p2: {videoTrackId: 'track-p2'}}},
+        });
+        render(
+            <Provider store={store}>
+                <ParticipantTile
+                    participantId='p2'
+                    width={128}
+                    height={72}
+                />
+            </Provider>,
+        );
+        expect(screen.queryByTestId('participant-tile-video-p2')).not.toBeInTheDocument();
+        expect(screen.getByText('BS')).toBeInTheDocument();
+    });
+
+    it('keeps showing a screen share while the sharer has their camera off', () => {
+        const store = makeStore({
+            participants: {byId: {p2: {id: 'p2', displayName: 'Bob Smith', cameraOff: true}}},
+            tracks: {perParticipant: {p2: {videoTrackId: 'track-p2', screenTrackId: 'screen-p2'}}},
+        });
+        render(
+            <Provider store={store}>
+                <ParticipantTile
+                    participantId='p2'
+                    overrideTrackId='screen-p2'
+                    width={128}
+                    height={72}
+                />
+            </Provider>,
+        );
+        expect(screen.getByTestId('participant-tile-video-p2')).toBeInTheDocument();
+    });
+
     it('falls back to initials if registry does not have the track for that id', () => {
         (trackRegistry.get as jest.Mock).mockImplementation(() => undefined);
 

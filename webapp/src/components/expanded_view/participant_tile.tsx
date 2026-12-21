@@ -56,8 +56,11 @@ export const ParticipantTile: React.FC<ParticipantTileProps> = ({participantId, 
     const sliceTrackId: string | undefined = perParticipant[participantId]?.videoTrackId;
     const trackId = overrideTrackId ?? sliceTrackId;
 
+    // A muted camera keeps its subscribed track (LiveKit's default camera-off), which renders black.
+    // The override is a screen share, which the camera state does not affect.
+    const cameraOff = overrideTrackId === undefined && participant?.cameraOff === true;
     const hasRegistryTrack = trackId != null && trackRegistry.get(trackId) != null;
-    const showVideo = trackId != null && hasRegistryTrack;
+    const showVideo = trackId != null && hasRegistryTrack && !cameraOff;
 
     const displayName: string = participant?.displayName ?? '';
     const isSpeaking = participant?.isSpeaking === true;
