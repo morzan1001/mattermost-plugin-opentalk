@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/mattermost/mattermost/server/public/model"
@@ -26,8 +27,10 @@ type UserInfo struct {
 	ConnectedAt    time.Time `json:"connected_at"`
 }
 
+const userInfoKeyPrefix = "user_info_v2_"
+
 func UserInfoKey(mmUserID string) string {
-	return hashKey("user_info_v2_", mmUserID)
+	return hashKey(userInfoKeyPrefix, mmUserID)
 }
 
 func encodeUserInfo(encKey []byte, info *UserInfo) ([]byte, error) {
@@ -99,4 +102,24 @@ func (s *Store) DeleteUserInfoCAS(mmUserID string, prev []byte) (bool, error) {
 		return false, appErr
 	}
 	return ok, nil
+}
+
+// DeleteLegacyUserInfo removes the connections of plugin versions before the v2 records. Nothing
+// reads them, but each still holds an offline refresh token under the unchanged encryption key.
+func (s *Store) DeleteLegacyUserInfo() (int, error) {
+	keys, err := s.keysWithPrefix("user_info_")
+	if err != nil {
+		return 0, err
+	}
+	deleted := 0
+	for _, k := range keys {
+		if strings.HasPrefix(k, userInfoKeyPrefix) {
+			continue
+		}
+		if err := s.Delete(k); err != nil {
+			return deleted, err
+		}
+		deleted++
+	}
+	return deleted, nil
 }

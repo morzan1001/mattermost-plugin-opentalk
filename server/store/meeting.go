@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"strings"
 	"time"
 
 	"github.com/mattermost/mattermost/server/public/model"
@@ -144,22 +143,9 @@ func (s *Store) DeleteActiveMeetingCAS(channelID string, prev []byte) (bool, err
 // ListActiveMeetings returns every meeting record. Records that no longer decrypt, which happens
 // after TokenEncryptionKey was regenerated, are removed: nothing could read, end or replace them.
 func (s *Store) ListActiveMeetings(encKey []byte) ([]*ActiveMeeting, error) {
-	const perPage = 200
-	var keys []string
-	// All keys are listed before any is deleted, because a delete shifts the pages.
-	for page := 0; ; page++ {
-		batch, appErr := s.api.KVList(page, perPage)
-		if appErr != nil {
-			return nil, appErr
-		}
-		for _, k := range batch {
-			if strings.HasPrefix(k, meetingKeyPrefix) {
-				keys = append(keys, k)
-			}
-		}
-		if len(batch) < perPage {
-			break
-		}
+	keys, err := s.keysWithPrefix(meetingKeyPrefix)
+	if err != nil {
+		return nil, err
 	}
 
 	out := make([]*ActiveMeeting, 0, len(keys))

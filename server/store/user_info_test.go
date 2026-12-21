@@ -111,3 +111,16 @@ func TestUserInfo_Delete(t *testing.T) {
 	assert.True(t, ok)
 	api.AssertExpectations(t)
 }
+
+func TestDeleteLegacyUserInfo_RemovesOnlyRecordsBeforeV2(t *testing.T) {
+	api := &plugintest.API{}
+	api.On("KVList", 0, 200).Return([]string{"user_info_0123456789abcdef", UserInfoKey("u1"), "meeting_ch-1", "user_info_fedcba9876543210"}, nil)
+	api.On("KVDelete", "user_info_0123456789abcdef").Return(nil).Once()
+	api.On("KVDelete", "user_info_fedcba9876543210").Return(nil).Once()
+
+	deleted, err := New(api).DeleteLegacyUserInfo()
+	require.NoError(t, err)
+
+	assert.Equal(t, 2, deleted)
+	api.AssertExpectations(t)
+}

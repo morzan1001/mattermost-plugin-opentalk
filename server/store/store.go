@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"strings"
 
 	"github.com/mattermost/mattermost/server/public/plugin"
 )
@@ -52,4 +53,25 @@ func (s *Store) Delete(key string) error {
 		return appErr
 	}
 	return nil
+}
+
+// keysWithPrefix lists every key of the plugin that starts with prefix. All pages are read before
+// the caller deletes any key, because a delete shifts the pages.
+func (s *Store) keysWithPrefix(prefix string) ([]string, error) {
+	const perPage = 200
+	var keys []string
+	for page := 0; ; page++ {
+		batch, appErr := s.api.KVList(page, perPage)
+		if appErr != nil {
+			return nil, appErr
+		}
+		for _, k := range batch {
+			if strings.HasPrefix(k, prefix) {
+				keys = append(keys, k)
+			}
+		}
+		if len(batch) < perPage {
+			return keys, nil
+		}
+	}
 }

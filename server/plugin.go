@@ -53,6 +53,7 @@ func (p *Plugin) OnActivate() error {
 	p.botUserID = botID
 
 	p.store = store.New(p.API)
+	p.removeLegacyConnections()
 
 	p.reaper = reaper.New(p.API, p.currentMeetings, 60*time.Second, 5*time.Minute)
 	p.reaper.Start()
@@ -72,6 +73,19 @@ func (p *Plugin) OnActivate() error {
 	}
 
 	return nil
+}
+
+// removeLegacyConnections deletes the OpenTalk connections of plugin versions before 0.0.8, which
+// every user has to replace by connecting again.
+func (p *Plugin) removeLegacyConnections() {
+	deleted, err := p.store.DeleteLegacyUserInfo()
+	if deleted > 0 {
+		p.API.LogInfo("[opentalk] removed OpenTalk connections of an earlier plugin version", "count", deleted)
+	}
+	if err != nil {
+		p.API.LogWarn("[opentalk] removing OpenTalk connections of an earlier plugin version failed; it is retried on the next activation",
+			"err", err.Error())
+	}
 }
 
 func (p *Plugin) ExecuteCommand(c *plugin.Context, args *model.CommandArgs) (*model.CommandResponse, *model.AppError) {

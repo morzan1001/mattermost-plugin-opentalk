@@ -24,12 +24,17 @@ func TestPlugin_OnActivate(t *testing.T) {
 			return cmd.Trigger == "opentalk"
 		})).Return(nil)
 
+		api.On("KVList", 0, 200).Return([]string{"user_info_0123456789abcdef", store.UserInfoKey("u1")}, nil)
+		api.On("KVDelete", "user_info_0123456789abcdef").Return(nil).Once()
+		api.On("LogInfo", "[opentalk] removed OpenTalk connections of an earlier plugin version", "count", 1).Return().Once()
+
 		p := &Plugin{}
 		p.SetAPI(api)
 
 		err := p.OnActivate()
 		assert.NoError(t, err)
 		assert.Equal(t, "bot-user-id", p.botUserID)
+		api.AssertExpectations(t)
 
 		// Stop the reaper so its goroutine doesn't outlive the test.
 		_ = p.OnDeactivate()
