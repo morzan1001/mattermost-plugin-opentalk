@@ -1,0 +1,84 @@
+{
+    "clientId": "mattermost-plugin-opentalk",
+    "name": "Mattermost (__MATTERMOST_SITE_URL__)",
+    "description": "OpenTalk plugin for Mattermost (com.github.morzan1001.mattermost-plugin-opentalk)",
+    "protocol": "openid-connect",
+    "enabled": true,
+    "publicClient": false,
+    "clientAuthenticatorType": "client-secret",
+    "standardFlowEnabled": true,
+    "implicitFlowEnabled": false,
+    "directAccessGrantsEnabled": false,
+    "serviceAccountsEnabled": false,
+    "frontchannelLogout": false,
+    "fullScopeAllowed": false,
+    "redirectUris": [
+        "__MATTERMOST_SITE_URL__/plugins/com.github.morzan1001.mattermost-plugin-opentalk/oauth/callback"
+    ],
+    "webOrigins": [
+        "__MATTERMOST_ORIGIN__"
+    ],
+    "attributes": {
+        "pkce.code.challenge.method": "S256",
+        "oauth2.device.authorization.grant.enabled": "false",
+        "oidc.ciba.grant.enabled": "false",
+        "standard.token.exchange.enabled": "false",
+        "client.use.lightweight.access.token.enabled": "false",
+        "use.refresh.tokens": "true"
+    },
+    "protocolMappers": [
+        {
+            "name": "opentalk-controller-audience",
+            "protocol": "openid-connect",
+            "protocolMapper": "oidc-audience-mapper",
+            "consentRequired": false,
+            "config": {
+                "included.client.audience": "__OPENTALK_CONTROLLER_CLIENT_ID__",
+                "access.token.claim": "true",
+                "introspection.token.claim": "true",
+                "id.token.claim": "false"
+            }
+        },
+        {
+            "name": "group membership",
+            "protocol": "openid-connect",
+            "protocolMapper": "oidc-group-membership-mapper",
+            "consentRequired": false,
+            "config": {
+                "claim.name": "x_grp",
+                "full.path": "true",
+                "access.token.claim": "true",
+                "id.token.claim": "true",
+                "userinfo.token.claim": "true"
+            }
+        },
+        {
+            "name": "phone number",
+            "protocol": "openid-connect",
+            "protocolMapper": "oidc-usermodel-attribute-mapper",
+            "consentRequired": false,
+            "config": {
+                "user.attribute": "phone",
+                "claim.name": "phone_number",
+                "jsonType.label": "String",
+                "multivalued": "false",
+                "aggregate.attrs": "false",
+                "access.token.claim": "true",
+                "id.token.claim": "true",
+                "userinfo.token.claim": "true"
+            }
+        }
+    ],
+    "defaultClientScopes": [
+        "web-origins",
+        "acr",
+        "basic",
+        "roles",
+        "profile",
+        "email",
+        "phone"
+    ],
+    "optionalClientScopes": [
+        "offline_access"
+    ]
+}
