@@ -1,4 +1,5 @@
 import type React from 'react';
+import {useEffect, useState} from 'react';
 import {useStore, useSelector} from 'react-redux';
 
 import {startConferenceConnection} from '../../conference/controller';
@@ -8,7 +9,6 @@ import {OpenTalkLogoIcon, VideoIcon} from '../icons';
 
 interface PostProps {
     room_id: string;
-    invite_code: string;
     host_username: string;
     host_display_name?: string;
     frontend_url: string;
@@ -17,6 +17,7 @@ interface PostProps {
     ended_at?: number;
     duration_seconds?: number;
     dial_in_number?: string;
+    dial_in_id?: string;
     dial_in_pin?: string;
 }
 
@@ -97,6 +98,33 @@ const dialinStyle: React.CSSProperties = {
     color: 'var(--center-channel-color, #3f4350)',
 };
 
+const guestLinkStyle: React.CSSProperties = {
+    display: 'flex',
+    alignItems: 'center',
+    gap: 8,
+    fontSize: 12,
+    color: 'rgba(63, 67, 80, 0.7)',
+};
+
+const guestURLStyle: React.CSSProperties = {
+    flex: 1,
+    minWidth: 0,
+    overflowWrap: 'anywhere',
+    userSelect: 'all',
+    fontFamily: 'ui-monospace, SFMono-Regular, monospace',
+};
+
+const copyButtonStyle: React.CSSProperties = {
+    flexShrink: 0,
+    background: 'transparent',
+    border: '1px solid rgba(63, 67, 80, 0.24)',
+    borderRadius: 4,
+    padding: '2px 8px',
+    fontSize: 12,
+    color: 'var(--center-channel-color, #3f4350)',
+    cursor: 'pointer',
+};
+
 const joinButtonStyle: React.CSSProperties = {
     display: 'inline-flex',
     alignItems: 'center',
@@ -155,6 +183,22 @@ const PostTypeMeeting: React.FC<Props> = ({post}) => {
     const durationSeconds = p.duration_seconds ?? 0;
     const inMeetingAlready = sessionStatus !== 'idle';
 
+    // Shown, not linked: opening it here would join as a web guest instead of in Mattermost.
+    const guestURL = `${p.frontend_url}/room/${p.room_id}`;
+    const [copied, setCopied] = useState(false);
+    useEffect(() => {
+        if (!copied) {
+            return undefined;
+        }
+        const id = window.setTimeout(() => setCopied(false), 2000);
+        return () => window.clearTimeout(id);
+    }, [copied]);
+    const onCopy = () => {
+        navigator.clipboard.writeText(guestURL).then(() => setCopied(true), () => {
+            // The address stays selectable for a manual copy.
+        });
+    };
+
     const onJoin = () => {
         if (inMeetingAlready) {
             return;
@@ -203,9 +247,24 @@ const PostTypeMeeting: React.FC<Props> = ({post}) => {
                     {statusBadge && <div style={{marginLeft: 'auto'}}>{statusBadge}</div>}
                 </div>
                 <div style={bodyStyle}>
-                    {p.dial_in_number && p.dial_in_pin && (
+                    {p.dial_in_number && (
                         <div style={dialinStyle}>
-                            {`${t({de: 'Telefon', en: 'Phone'})} ${p.dial_in_number} · PIN ${p.dial_in_pin}`}
+                            {`${t({de: 'Telefon', en: 'Phone'})} ${p.dial_in_number} · ${t({de: 'Konferenz-ID', en: 'Conference ID'})} ${p.dial_in_id} · PIN ${p.dial_in_pin}`}
+                        </div>
+                    )}
+
+                    {p.status === 'STARTED' && (
+                        <div style={guestLinkStyle}>
+                            <span style={{flexShrink: 0}}>{t({de: 'Link für Gäste:', en: 'Guest link:'})}</span>
+                            <span style={guestURLStyle}>{guestURL}</span>
+                            <button
+                                type='button'
+                                onClick={onCopy}
+                                style={copyButtonStyle}
+                                aria-label={t({de: 'Link für Gäste kopieren', en: 'Copy guest link'})}
+                            >
+                                {copied ? t({de: 'Kopiert', en: 'Copied'}) : t({de: 'Kopieren', en: 'Copy'})}
+                            </button>
                         </div>
                     )}
 

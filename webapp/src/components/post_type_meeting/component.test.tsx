@@ -18,7 +18,6 @@ const basePost: MeetingPost = {
     channel_id: 'ch-1',
     props: {
         room_id: 'room-1',
-        invite_code: 'inv-1',
         host_username: 'alice',
         frontend_url: 'https://opentalk.example',
         status: 'STARTED',
@@ -72,11 +71,27 @@ describe('PostTypeMeeting', () => {
         );
     });
 
-    it('shows dial-in line if SIP props present', () => {
-        const p: MeetingPost = {...basePost, props: {...basePost.props, dial_in_number: '+49 30 555 1234', dial_in_pin: '4242'}};
+    it('shows number, conference ID and PIN when the card carries dial-in details', () => {
+        const p: MeetingPost = {...basePost, props: {...basePost.props, dial_in_number: '+49 30 555 1234', dial_in_id: '3786897603', dial_in_pin: '4242'}};
         renderWithStore(p);
-        expect(screen.getByText(/PIN 4242/)).toBeInTheDocument();
-        expect(screen.getByText(/4242/)).toBeInTheDocument();
+        expect(screen.getByText('Phone +49 30 555 1234 · Conference ID 3786897603 · PIN 4242')).toBeInTheDocument();
+    });
+
+    it('shows and copies the room link for guests outside Mattermost while the meeting runs', async () => {
+        const writeText = jest.fn().mockResolvedValue(undefined);
+        Object.defineProperty(navigator, 'clipboard', {value: {writeText}, configurable: true});
+        renderWithStore(basePost);
+
+        expect(screen.getByText('https://opentalk.example/room/room-1')).toBeInTheDocument();
+        fireEvent.click(screen.getByRole('button', {name: 'Copy guest link'}));
+
+        expect(writeText).toHaveBeenCalledWith('https://opentalk.example/room/room-1');
+        expect(await screen.findByText('Copied')).toBeInTheDocument();
+    });
+
+    it('drops the room link once the meeting ended', () => {
+        renderWithStore({...basePost, props: {...basePost.props, status: 'ENDED', ended_at: 1715000600, duration_seconds: 600}});
+        expect(screen.queryByText(/opentalk\.example\/room/)).toBeNull();
     });
 
     it('shows ENDED state without JOIN button + duration', () => {
