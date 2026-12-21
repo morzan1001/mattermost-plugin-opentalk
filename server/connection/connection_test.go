@@ -159,6 +159,23 @@ func TestAccessToken_FailedSaveAfterRotationIsAnError(t *testing.T) {
 	assert.Contains(t, api.errors[0], user)
 }
 
+// A request cancelled while the IdP rotates the refresh token must not lose the rotated one.
+func TestAccessToken_RefreshOutlivesTheRequest(t *testing.T) {
+	api := newFakeAPI()
+	idp := newFakeIdP(t)
+	m := newManager(api, idp)
+	seed(t, m, user, "expired", "rt-1", -time.Minute)
+	ctx, cancel := context.WithCancel(context.Background())
+	idp.token = func(w http.ResponseWriter, rt string) {
+		cancel()
+		issue("fresh", "rotated-rt")(w, rt)
+	}
+
+	require.NoError(t, m.WithAccessToken(ctx, user, func(string) error { return nil }))
+
+	assert.Equal(t, "rotated-rt", stored(t, m, user).RefreshToken)
+}
+
 func TestAccessToken_DisconnectDuringRefreshIsNotUndone(t *testing.T) {
 	api := newFakeAPI()
 	idp := newFakeIdP(t)

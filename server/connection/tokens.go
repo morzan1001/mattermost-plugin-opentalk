@@ -16,7 +16,7 @@ import (
 const (
 	// Refresh this long before expiry, so a token does not lapse between the check and the controller's introspection.
 	expiryLeeway = 30 * time.Second
-	// Bounds waiting for another node's refresh plus this node's refresh and save.
+	// Bounds waiting for another node's refresh; the IdP client bounds the refresh itself.
 	refreshTimeout = 30 * time.Second
 )
 
@@ -77,7 +77,9 @@ func (m *Manager) accessToken(ctx context.Context, mmUserID, rejected string) (s
 		return info.AccessToken, nil
 	}
 
-	tok, err := m.OIDC.Refresh(ctx, info.RefreshToken)
+	// Not cancelled with the request: once the IdP has rotated the refresh token, only a completed
+	// save keeps the connection alive. The IdP client bounds each call on its own.
+	tok, err := m.OIDC.Refresh(context.WithoutCancel(ctx), info.RefreshToken)
 	if errors.Is(err, oidc.ErrInvalidGrant) {
 		return "", m.drop(mmUserID, raw, err)
 	}
