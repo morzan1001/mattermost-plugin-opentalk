@@ -14,13 +14,14 @@ jest.mock('../../conference/controller', () => ({
 
 import {ControlsBar} from './component';
 
-import {toggleMic, muteAll} from '../../conference/controller';
+import {toggleMic, toggleCam, toggleScreenShare, raiseLocalHand, lowerLocalHand, muteAll} from '../../conference/controller';
 import {PLUGIN_STATE_KEY} from '../../util/selectors';
 
 const stateKey = PLUGIN_STATE_KEY;
 
+// A joined call with working media unless a test says otherwise.
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-function makeStore(session: any = {}) {
+function makeStore(session: any = {}, extra: any = {}) {
     return createStore(() => ({
         [stateKey]: {
             session: {
@@ -28,16 +29,33 @@ function makeStore(session: any = {}) {
                 camEnabled: false,
                 screenShareEnabled: false,
                 isHost: false,
+                livekitConnected: true,
+                screenSharePermitted: true,
+                raiseHandsEnabled: true,
+                localParticipantId: 'me',
                 ...session,
             },
             participants: {byId: {}, order: []},
+            ...extra,
         },
     }));
 }
 
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+function renderBar(store: any) {
+    return render(
+        <Provider store={store}>
+            <ControlsBar
+                showExpand={false}
+                onLeave={jest.fn()}
+                onMinimize={jest.fn()}
+            />
+        </Provider>,
+    );
+}
+
 beforeEach(() => {
-    (toggleMic as jest.Mock).mockClear();
-    (muteAll as jest.Mock).mockClear();
+    jest.clearAllMocks();
 });
 
 describe('ControlsBar', () => {
@@ -182,5 +200,67 @@ describe('ControlsBar', () => {
         );
         fireEvent.click(screen.getByTitle('Minimize'));
         expect(onMinimize).toHaveBeenCalled();
+    });
+
+    it('disables the media buttons and says why while there is no media connection', () => {
+        renderBar(makeStore({livekitConnected: false}));
+
+        for (const id of ['controls-mic', 'controls-cam', 'controls-screen']) {
+            const button = screen.getByTestId(id);
+            expect(button).toBeDisabled();
+            expect(button).toHaveAttribute('title', 'No media connection');
+            fireEvent.click(button);
+        }
+        expect(toggleMic).not.toHaveBeenCalled();
+        expect(toggleCam).not.toHaveBeenCalled();
+        expect(toggleScreenShare).not.toHaveBeenCalled();
+    });
+
+    it('disables screen share until a moderator grants it', () => {
+        renderBar(makeStore({screenSharePermitted: false}));
+        const button = screen.getByTestId('controls-screen');
+        expect(button).toBeDisabled();
+        expect(button).toHaveAttribute('title', 'Screen sharing needs a moderator’s permission');
+    });
+
+    it('keeps a running screen share stoppable after the permission is revoked', () => {
+        renderBar(makeStore({screenSharePermitted: false, screenShareEnabled: true}));
+        const button = screen.getByTestId('controls-screen');
+        expect(button).toBeEnabled();
+        fireEvent.click(button);
+        expect(toggleScreenShare).toHaveBeenCalled();
+    });
+
+    it('disables raising a hand while the room has it turned off', () => {
+        renderBar(makeStore({raiseHandsEnabled: false}));
+        const button = screen.getByTestId('controls-hand');
+        expect(button).toBeDisabled();
+        expect(button).toHaveAttribute('title', 'Raising hands is turned off in this meeting');
+        fireEvent.click(button);
+        expect(raiseLocalHand).not.toHaveBeenCalled();
+    });
+
+    it('still lets a raised hand be lowered', () => {
+        const store = makeStore({raiseHandsEnabled: false}, {participants: {byId: {me: {id: 'me', displayName: 'Me', handRaised: true}}, order: ['me']}});
+        renderBar(store);
+        fireEvent.click(screen.getByTestId('controls-hand'));
+        expect(lowerLocalHand).toHaveBeenCalled();
+    });
+
+    it('leaves consent-blocked media clickable so the click can reopen the prompt', () => {
+        renderBar(makeStore({}, {consent: {features: [{feature: 'recording'}], given: false, promptOpen: false, shown: [], agreed: []}}));
+
+        const mic = screen.getByTestId('controls-mic');
+        expect(mic).toBeEnabled();
+        expect(mic).toHaveAttribute('title', 'Consent required: click to review');
+        expect(screen.getByTestId('controls-cam')).toHaveAttribute('title', 'Consent required: click to review');
+        fireEvent.click(mic);
+        expect(toggleMic).toHaveBeenCalled();
+    });
+
+    it('blocks only the mic for audio-only consent features', () => {
+        renderBar(makeStore({}, {consent: {features: [{feature: 'live_subtitles'}], given: false, promptOpen: false, shown: [], agreed: []}}));
+        expect(screen.getByTestId('controls-mic')).toHaveAttribute('title', 'Consent required: click to review');
+        expect(screen.getByTestId('controls-cam')).toHaveAttribute('title', 'Turn on camera');
     });
 });
