@@ -383,8 +383,8 @@ func (s *Service) allDeclined(am *store.ActiveMeeting) bool {
 	if len(recipients) == 0 {
 		return false
 	}
-	for _, u := range recipients {
-		if !slices.Contains(am.Dismissed, u.Id) {
+	for _, r := range recipients {
+		if !slices.Contains(am.Dismissed, r.user.Id) {
 			return false
 		}
 	}
@@ -538,42 +538,43 @@ func (s *Service) notifyStarted(ch *model.Channel, host *model.User, am *store.A
 		return
 	}
 	omit := map[string]bool{am.HostUserID: true}
-	ringing := make([]*model.User, 0, len(recipients))
-	for _, u := range recipients {
-		if slices.Contains(am.Joiners, u.Id) || slices.Contains(am.Dismissed, u.Id) {
-			omit[u.Id] = true
+	ringing := make([]recipient, 0, len(recipients))
+	for _, r := range recipients {
+		if slices.Contains(am.Joiners, r.user.Id) || slices.Contains(am.Dismissed, r.user.Id) {
+			omit[r.user.Id] = true
 			continue
 		}
-		ringing = append(ringing, u)
+		ringing = append(ringing, r)
 	}
 
 	// Both scopes, because either alone has cluster and cache cases in which Mattermost drops the event.
 	s.API.PublishWebSocketEvent("incoming_call", payload, &model.WebsocketBroadcast{ChannelId: am.ChannelID, OmitUsers: omit})
 	ids := make([]string, 0, len(ringing))
-	for _, u := range ringing {
-		s.API.PublishWebSocketEvent("incoming_call", payload, &model.WebsocketBroadcast{UserId: u.Id})
-		ids = append(ids, u.Id)
+	for _, r := range ringing {
+		s.API.PublishWebSocketEvent("incoming_call", payload, &model.WebsocketBroadcast{UserId: r.user.Id})
+		ids = append(ids, r.user.Id)
 	}
 	s.API.LogInfo("[opentalk] incoming_call broadcast", "channel_id", am.ChannelID, "room_id", am.RoomID, "recipients", strings.Join(ids, ","))
 
 	s.pushCall(ch, hostName, ringing)
 }
 
-// pushCall sends the call push, except to users in Do Not Disturb.
-func (s *Service) pushCall(ch *model.Channel, hostName string, ringing []*model.User) {
+// pushCall sends the call push to everyone whose push settings allow it. The plugin API leaves
+// those settings, and the server's privacy setting for push contents, to the plugin.
+func (s *Service) pushCall(ch *model.Channel, hostName string, ringing []recipient) {
 	contents := model.FullNotification
 	if cfg := s.API.GetConfig(); cfg != nil && cfg.EmailSettings.PushNotificationContents != nil {
 		contents = *cfg.EmailSettings.PushNotificationContents
 	}
-	generic := contents == model.GenericNotification || contents == model.GenericNoChannelNotification
 
-	for _, u := range ringing {
-		if status, _ := s.API.GetUserStatus(u.Id); status != nil && status.Status == model.StatusDnd {
+	for _, r := range ringing {
+		if !s.wantsPush(ch, r) {
 			continue
 		}
-		message := i18n.T(u.Locale, i18n.Translatable{DE: "Anruf von " + hostName, EN: "Incoming call from " + hostName})
-		if generic {
-			message = i18n.T(u.Locale, i18n.Translatable{DE: "Eingehender Anruf", EN: "Incoming call"})
+		// Only full contents may name the caller; id_loaded keeps every content off the push services.
+		message := i18n.T(r.user.Locale, i18n.Translatable{DE: "Eingehender Anruf", EN: "Incoming call"})
+		if contents == model.FullNotification {
+			message = i18n.T(r.user.Locale, i18n.Translatable{DE: "Anruf von " + hostName, EN: "Incoming call from " + hostName})
 		}
 		// No PostType: NotificationWillBePushed drops pushes typed as the meeting card.
 		push := &model.PushNotification{
@@ -585,19 +586,62 @@ func (s *Service) pushCall(ch *model.Channel, hostName string, ringing []*model.
 			ChannelType: ch.Type,
 			Message:     message,
 		}
-		if appErr := s.API.SendPushNotification(push, u.Id); appErr != nil {
-			s.API.LogWarn("[opentalk] call push failed", "user", u.Id, "err", appErr.Error())
+		if appErr := s.API.SendPushNotification(push, r.user.Id); appErr != nil {
+			s.API.LogWarn("[opentalk] call push failed", "user", r.user.Id, "err", appErr.Error())
 		}
 	}
 }
 
+// wantsPush applies the recipient's push settings the way Mattermost does for a message in a DM or
+// GM: a muted channel or push level "none" gets nothing, and the status rules decide the rest.
+func (s *Service) wantsPush(ch *model.Channel, r recipient) bool {
+	if r.member.NotifyProps[model.MarkUnreadNotifyProp] == model.ChannelMarkUnreadMention {
+		return false
+	}
+	level := r.member.NotifyProps[model.PushNotifyProp]
+	if level == "" || level == model.ChannelNotifyDefault {
+		level = r.user.NotifyProps[model.PushNotifyProp]
+	}
+	// Every DM message counts as a mention, and a GM raises "mention" to "all", so only "none" stops the push.
+	if level == model.UserNotifyNone {
+		return false
+	}
+	status, appErr := s.API.GetUserStatus(r.user.Id)
+	if appErr != nil {
+		return true
+	}
+	return statusAllowsPush(r.user.NotifyProps[model.PushStatusNotifyProp], status, ch.Id)
+}
+
+// statusAllowsPush mirrors the server's status rules for pushes: never in Do Not Disturb or Out of
+// Office, and otherwise only in the statuses the user picked for "send mobile notifications when".
+func statusAllowsPush(pushStatus string, status *model.Status, channelID string) bool {
+	switch status.Status {
+	case model.StatusDnd, model.StatusOutOfOffice:
+		return false
+	}
+	switch pushStatus {
+	case model.StatusAway:
+		return status.Status == model.StatusAway || status.Status == model.StatusOffline
+	case model.StatusOffline:
+		return status.Status == model.StatusOffline
+	}
+	// "online", the default: push unless the user is looking at this channel right now.
+	return status.ActiveChannel != channelID || model.GetMillis()-status.LastActivityAt > model.StatusChannelTimeout
+}
+
+type recipient struct {
+	user   *model.User
+	member model.ChannelMember
+}
+
 // recipients are who a call in a DM or GM rings: every member but the host, bots and deactivated users.
-func (s *Service) recipients(channelID, hostID string) ([]*model.User, error) {
+func (s *Service) recipients(channelID, hostID string) ([]recipient, error) {
 	members, appErr := s.API.GetChannelMembers(channelID, 0, model.ChannelGroupMaxUsers)
 	if appErr != nil {
 		return nil, appErr
 	}
-	out := make([]*model.User, 0, len(members))
+	out := make([]recipient, 0, len(members))
 	for _, m := range members {
 		if m.UserId == hostID {
 			continue
@@ -609,7 +653,7 @@ func (s *Service) recipients(channelID, hostID string) ([]*model.User, error) {
 		if u.IsBot || u.DeleteAt != 0 {
 			continue
 		}
-		out = append(out, u)
+		out = append(out, recipient{user: u, member: m})
 	}
 	return out, nil
 }

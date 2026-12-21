@@ -552,3 +552,72 @@ func TestListActive_RemovesRecordsItCannotDecrypt(t *testing.T) {
 	assert.NotContains(t, e.api.kv, "meeting_gm")
 	assert.Contains(t, e.api.kv, "user_info_v2_x")
 }
+
+func TestCreate_CallPushFollowsTheServersPrivacySetting(t *testing.T) {
+	cases := []struct {
+		contents string
+		message  string
+	}{
+		{model.FullNotification, "Incoming call from Alice Tester"},
+		{model.GenericNotification, "Incoming call"},
+		{model.GenericNoChannelNotification, "Incoming call"},
+		{model.IdLoadedNotification, "Incoming call"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.contents, func(t *testing.T) {
+			e := newEnv(t)
+			e.api.users["bob"].Locale = "en"
+			e.api.config.EmailSettings.PushNotificationContents = model.NewPointer(tc.contents)
+
+			_, err := e.svc.Create(ctx, "dm", "host", "")
+			require.NoError(t, err)
+
+			require.Len(t, e.api.pushes, 1)
+			assert.Equal(t, tc.message, e.api.pushes[0].push.Message)
+			assert.Empty(t, e.api.pushes[0].push.SenderName)
+		})
+	}
+}
+
+func TestCreate_CallPushFollowsTheRecipientsSettings(t *testing.T) {
+	now := model.GetMillis()
+	cases := []struct {
+		name       string
+		userPush   string
+		pushStatus string
+		channel    model.StringMap
+		status     *model.Status
+		pushed     bool
+	}{
+		{name: "defaults, offline", pushed: true},
+		{name: "push for mentions", userPush: model.UserNotifyMention, pushed: true},
+		{name: "push off", userPush: model.UserNotifyNone},
+		{name: "push off for this channel", userPush: model.UserNotifyAll, channel: model.StringMap{model.PushNotifyProp: model.ChannelNotifyNone}},
+		{name: "channel muted", channel: model.StringMap{model.MarkUnreadNotifyProp: model.ChannelMarkUnreadMention}},
+		{name: "do not disturb", status: &model.Status{Status: model.StatusDnd}},
+		{name: "out of office", status: &model.Status{Status: model.StatusOutOfOffice}},
+		{name: "online in this channel", status: &model.Status{Status: model.StatusOnline, ActiveChannel: "dm", LastActivityAt: now}},
+		{name: "online elsewhere", status: &model.Status{Status: model.StatusOnline, ActiveChannel: "town", LastActivityAt: now}, pushed: true},
+		{name: "push when away, online", pushStatus: model.StatusAway, status: &model.Status{Status: model.StatusOnline}},
+		{name: "push when away, away", pushStatus: model.StatusAway, status: &model.Status{Status: model.StatusAway}, pushed: true},
+		{name: "push when offline, away", pushStatus: model.StatusOffline, status: &model.Status{Status: model.StatusAway}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newEnv(t)
+			e.api.users["bob"].NotifyProps = model.StringMap{model.PushNotifyProp: tc.userPush, model.PushStatusNotifyProp: tc.pushStatus}
+			if tc.channel != nil {
+				e.api.members["dm"][1].NotifyProps = tc.channel
+			}
+			if tc.status != nil {
+				e.api.statuses["bob"] = tc.status
+			}
+
+			_, err := e.svc.Create(ctx, "dm", "host", "")
+			require.NoError(t, err)
+
+			assert.Equal(t, tc.pushed, len(e.api.pushes) == 1)
+			assert.Len(t, e.api.eventsNamed("incoming_call"), 2, "the ring itself does not depend on push settings")
+		})
+	}
+}
