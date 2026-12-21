@@ -257,7 +257,8 @@ func (m *Manager) PendingDeviceConnect(mmUserID string) (*store.DeviceFlow, erro
 	return flow, err
 }
 
-// CancelDeviceConnect ends the user's device connect on whichever node polls for it.
+// CancelDeviceConnect ends the user's device connect: a poller on this node stops at once, one on
+// another node can no longer complete it.
 func (m *Manager) CancelDeviceConnect(mmUserID string) error {
 	local := m.DeviceFlows.cancel(mmUserID)
 	stored, err := m.Store.DeleteDeviceFlow(mmUserID)
