@@ -96,7 +96,7 @@ describe('GridLayout', () => {
     });
 
     it('renders the grid with explicit measured columns', () => {
-        // ResizeObserver is absent in jsdom, so the fit stays zero-sized; the grid
+        // The ResizeObserver stub never reports a size, so the fit stays zero-sized; the grid
         // must still render one tile per participant without throwing.
         const store = makeStore(['p1', 'p2', 'p3']);
         const {container} = render(<Provider store={store}><GridLayout/></Provider>);

@@ -57,9 +57,6 @@ const MeetingMiniBar: React.FC = () => {
 
         // Measure during commit so the first paint already has the final width.
         measure();
-        if (typeof ResizeObserver === 'undefined') {
-            return undefined;
-        }
         const observer = new ResizeObserver(measure);
         observer.observe(row);
         return () => observer.disconnect();

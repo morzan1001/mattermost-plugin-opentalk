@@ -40,7 +40,7 @@ export function useGridDimensions(count: number, gap = 8): {containerRef: React.
 
     useEffect(() => {
         const node = containerRef.current;
-        if (!node || typeof ResizeObserver === 'undefined') {
+        if (!node) {
             return undefined;
         }
         const observer = new ResizeObserver((entries) => {

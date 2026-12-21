@@ -93,6 +93,7 @@ describe('MeetingMiniBar', () => {
             observe() {}
             disconnect() {}
         }
+        const stubResizeObserver = globalThis.ResizeObserver;
         globalThis.ResizeObserver = FakeResizeObserver as unknown as typeof ResizeObserver;
 
         try {
@@ -108,7 +109,7 @@ describe('MeetingMiniBar', () => {
             act(() => notifyResize());
             expect(bar.style.width).toBe('460px');
         } finally {
-            delete (globalThis as {ResizeObserver?: typeof ResizeObserver}).ResizeObserver;
+            globalThis.ResizeObserver = stubResizeObserver;
             scrollWidth.mockRestore();
         }
     });
