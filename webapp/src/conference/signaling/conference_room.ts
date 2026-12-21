@@ -678,6 +678,8 @@ export class ConferenceRoom {
         }
         const known = this.peers.get(p.participantId);
         if (known) {
+            // Deliberately no upsert from peer_data: name and ownership do not change per connection,
+            // and a role change arrives as role_updated.
             known.connections.add(p.connectionId);
             return;
         }
