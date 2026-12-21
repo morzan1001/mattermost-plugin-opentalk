@@ -1,6 +1,7 @@
 import type {Store, Action} from 'redux';
 
 import {OpenTalkConferenceClient} from './client';
+import {consentHeldMedia, holdMediaForConsent, restoreConsentHeldMedia, setConsentHeldMedia, type LocalMediaState} from './consent_media';
 import {startHeartbeat, stopHeartbeat} from './heartbeat';
 import {getMuteOnJoin} from './livekit/devices';
 import {LiveKitRoom, type DisconnectedEvent} from './livekit/room';
@@ -94,16 +95,11 @@ function toParticipantInfo(p: Participant): ParticipantInfo {
 let activeClient: OpenTalkConferenceClient | null = null;
 let activeLiveKit: LiveKitRoom | null = null;
 
-type LocalMediaState = {mic: boolean; cam: boolean};
-
 // What a rejoin restores once LiveKit is back up.
 let pendingMediaRestore: LocalMediaState | null = null;
 
 // What a rejoin restores once signaling is back up, so a network blip keeps the call timer and layout.
 let pendingViewRestore: (SessionView & {joinedAt?: number}) | null = null;
-
-// Media switched off, or held back at join, while consent is pending; restored once given.
-let consentHeldMedia: LocalMediaState = {mic: false, cam: false};
 
 // The toggle, leave and end entry points take no store argument and dispatch through this one.
 let activeStore: AnyStore | null = null;
@@ -112,7 +108,7 @@ let activeStore: AnyStore | null = null;
 function releaseMedia(store: AnyStore | null): LiveKitRoom | null {
     const lk = activeLiveKit;
     activeLiveKit = null;
-    consentHeldMedia = {mic: false, cam: false};
+    setConsentHeldMedia({mic: false, cam: false});
     trackRegistry.clear();
     if (store) {
         store.dispatch(tracksReset());
@@ -172,7 +168,8 @@ async function tearDownActiveConference(next?: CallTarget): Promise<void> {
 // Media held back for consent still counts as wanted.
 function readLocalMediaState(store: AnyStore): LocalMediaState {
     const state = store.getState();
-    return {mic: selectMicEnabled(state) || consentHeldMedia.mic, cam: selectCamEnabled(state) || consentHeldMedia.cam};
+    const held = consentHeldMedia();
+    return {mic: selectMicEnabled(state) || held.mic, cam: selectCamEnabled(state) || held.cam};
 }
 
 function cancelPendingRejoin(): void {
@@ -397,11 +394,11 @@ async function establishConference(
     });
     client.on('consent_required', (data) => {
         store.dispatch(consentRequired(data));
-        holdMediaForConsent(store);
+        holdMediaForConsent(activeLiveKit, store);
     });
     client.on('consent_given', () => {
         store.dispatch(consentGiven());
-        restoreConsentHeldMedia(store);
+        restoreConsentHeldMedia(activeLiveKit, store);
     });
     client.on('command_error', ({error}) => {
         store.dispatch(noticeSet({kind: 'error', message: commandErrorMessage(error)}));
@@ -479,7 +476,7 @@ function bringUpLiveKit(access: LivekitAccess, store: AnyStore, opts: LiveKitOpt
         const state = store.getState();
         const micBlocked = selectMicBlockedByConsent(state);
         const camBlocked = selectVideoBlockedByConsent(state);
-        consentHeldMedia = {mic: wantMic && micBlocked, cam: wantCam && camBlocked};
+        setConsentHeldMedia({mic: wantMic && micBlocked, cam: wantCam && camBlocked});
 
         if (wantMic && !micBlocked) {
             // Publish before surfacing connected so a racing user toggle cannot double-publish.
@@ -598,54 +595,6 @@ export async function endActiveMeeting(): Promise<void> {
 let micToggleInFlight: Promise<void> | null = null;
 let camToggleInFlight: Promise<void> | null = null;
 let screenToggleInFlight: Promise<void> | null = null;
-
-// Switches off what the pending consent covers. Screen share is not restored
-// afterwards: restarting it needs a user gesture.
-async function holdMediaForConsent(store: AnyStore): Promise<void> {
-    const lk = activeLiveKit;
-    if (!lk) {
-        return;
-    }
-    const state = store.getState();
-    try {
-        if (selectMicBlockedByConsent(state) && lk.isMicEnabled()) {
-            consentHeldMedia.mic = true;
-            await setLocalMic(lk, store, false);
-        }
-        if (selectVideoBlockedByConsent(state)) {
-            if (lk.isCamEnabled()) {
-                consentHeldMedia.cam = true;
-                await setLocalCam(lk, store, false);
-            }
-            if (lk.isScreenShareEnabled()) {
-                await stopLocalScreenShare(lk, store);
-            }
-        }
-    } catch (err) {
-        // eslint-disable-next-line no-console
-        console.warn('[opentalk] holding media for consent failed:', (err as Error).message);
-    }
-}
-
-async function restoreConsentHeldMedia(store: AnyStore): Promise<void> {
-    const held = consentHeldMedia;
-    consentHeldMedia = {mic: false, cam: false};
-    const lk = activeLiveKit;
-    if (!lk) {
-        return;
-    }
-    try {
-        if (held.mic) {
-            await setLocalMic(lk, store, true);
-        }
-        if (held.cam) {
-            await setLocalCam(lk, store, true);
-        }
-    } catch (err) {
-        // eslint-disable-next-line no-console
-        console.warn('[opentalk] restoring media after consent failed:', (err as Error).message);
-    }
-}
 
 export function toggleMic(): Promise<void> {
     if (micToggleInFlight) {
@@ -858,7 +807,7 @@ export function _reset(): void {
     activeClient = null;
     activeLiveKit = null;
     activeStore = null;
-    consentHeldMedia = {mic: false, cam: false};
+    setConsentHeldMedia({mic: false, cam: false});
     stopHeartbeat();
 }
 
