@@ -517,6 +517,32 @@ func TestMeetingsHeartbeat_FlipsHostHeartbeatReceived(t *testing.T) {
 	assert.False(t, got.LastHeartbeat.IsZero(), "LastHeartbeat must be advanced")
 }
 
+func TestMeetingsHeartbeat_StoreFailureIsNotEchoed(t *testing.T) {
+	api := &plugintest.API{}
+	stored, err := json.Marshal(&store.ActiveMeeting{ChannelID: "ch-1", RoomID: "room-1", HostUserID: "host-uid"})
+	require.NoError(t, err)
+	api.On("KVGet", "meeting_ch-1").Return(stored, nil)
+	api.On("KVSetWithOptions", "meeting_ch-1", mock.Anything, mock.Anything).
+		Return(false, &model.AppError{Message: "pq: connection to db-7.corp refused"})
+	var logged []string
+	h := &Handlers{
+		Store: store.New(api), EncryptionKey: []byte("0123456789abcdef0123456789abcdef"),
+		IsChannelMember: func(_, _ string) bool { return true },
+		LogWarn:         func(msg string, args ...any) { logged = append(logged, fmt.Sprint(append([]any{msg}, args...)...)) },
+	}
+
+	body, _ := json.Marshal(map[string]string{"channel_id": "ch-1"})
+	req := httptest.NewRequest(nethttp.MethodPost, "/api/v1/meetings/heartbeat", bytes.NewReader(body))
+	req.Header.Set("Mattermost-User-ID", "host-uid")
+	rr := httptest.NewRecorder()
+	h.MeetingsHeartbeat(rr, req)
+
+	assert.Equal(t, nethttp.StatusInternalServerError, rr.Code)
+	assert.NotContains(t, rr.Body.String(), "db-7.corp")
+	require.Len(t, logged, 1)
+	assert.Contains(t, logged[0], "db-7.corp")
+}
+
 func TestMeetingsHeartbeat_NonMemberIgnored(t *testing.T) {
 	api := &plugintest.API{}
 	h := &Handlers{Store: store.New(api), IsChannelMember: func(_, _ string) bool { return false }}

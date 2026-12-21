@@ -428,7 +428,7 @@ func (h *Handlers) MeetingsPostActionEnd(w nethttp.ResponseWriter, r *nethttp.Re
 
 	updated, eErr := h.endMeetingFor(r.Context(), am)
 	if eErr != nil {
-		nethttp.Error(w, "end meeting: "+eErr.Error(), nethttp.StatusInternalServerError)
+		h.internalError(w, "MeetingsPostActionEnd: endMeetingFor", eErr, nethttp.StatusInternalServerError, "end meeting failed")
 		return
 	}
 	if updated == nil {
@@ -483,7 +483,7 @@ func (h *Handlers) MeetingsPostActionDismiss(w nethttp.ResponseWriter, r *nethtt
 
 	updated, dErr := h.dismissFor(am, mmUserID)
 	if dErr != nil {
-		nethttp.Error(w, "save dismissal: "+dErr.Error(), nethttp.StatusInternalServerError)
+		h.internalError(w, "MeetingsPostActionDismiss: dismissFor", dErr, nethttp.StatusInternalServerError, "save dismissal failed")
 		return
 	}
 	if updated != nil {
@@ -602,7 +602,7 @@ func (h *Handlers) MeetingsDismiss(w nethttp.ResponseWriter, r *nethttp.Request)
 	}
 
 	if _, eErr := h.dismissFor(am, mmUserID); eErr != nil {
-		nethttp.Error(w, "save dismissal: "+eErr.Error(), nethttp.StatusInternalServerError)
+		h.internalError(w, "MeetingsDismiss: dismissFor", eErr, nethttp.StatusInternalServerError, "save dismissal failed")
 		return
 	}
 	w.WriteHeader(nethttp.StatusNoContent)
@@ -648,7 +648,7 @@ func (h *Handlers) MeetingsHeartbeat(w nethttp.ResponseWriter, r *nethttp.Reques
 	// load and here, the CAS fails and we must not resurrect it.
 	ok, sErr := h.Store.SaveActiveMeetingCAS(h.EncryptionKey, am, raw)
 	if sErr != nil {
-		nethttp.Error(w, "save heartbeat: "+sErr.Error(), nethttp.StatusInternalServerError)
+		h.internalError(w, "MeetingsHeartbeat: SaveActiveMeetingCAS", sErr, nethttp.StatusInternalServerError, "save heartbeat failed")
 		return
 	}
 	_ = ok

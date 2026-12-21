@@ -96,7 +96,6 @@ func (s *Store) DeleteUserInfo(mmUserID string) error {
 	return s.Delete(UserInfoKey(mmUserID))
 }
 
-// DeleteUserInfoCAS deletes the record only if it still equals prev.
 func (s *Store) DeleteUserInfoCAS(mmUserID string, prev []byte) (bool, error) {
 	ok, appErr := s.api.KVCompareAndDelete(UserInfoKey(mmUserID), prev)
 	if appErr != nil {

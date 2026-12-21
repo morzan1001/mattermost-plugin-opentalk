@@ -94,7 +94,6 @@ func renderConnected(w nethttp.ResponseWriter, locale, email string) {
 		true)
 }
 
-// pageFor picks the page for a failed code exchange or connect.
 func pageFor(err error) connectPage {
 	switch {
 	case errors.Is(err, connection.ErrIdentityMismatch):
