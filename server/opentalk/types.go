@@ -14,7 +14,7 @@ type StartResponse struct {
 	RoomserverAddress string `json:"roomserver_address"`
 }
 
-// GuestAccess decides whether callers that are neither owner nor invitee (every Mattermost user but the host) get in.
+// GuestAccess is how callers that are neither owner nor invitee enter an event room: directly or through the waiting room.
 type GuestAccess string
 
 const (
@@ -22,10 +22,9 @@ const (
 	GuestAccessDirectAccess GuestAccess = "direct_access"
 )
 
-// CreateEventRequest holds the caller-chosen fields of POST /v1/events; CreateEvent fixes the event kind.
+// CreateEventRequest holds the caller-chosen fields of POST /v1/events; CreateEvent fixes the rest.
 type CreateEventRequest struct {
 	Title       string      `json:"title"`
-	Description string      `json:"description"`
 	GuestAccess GuestAccess `json:"guest_access"`
 }
 

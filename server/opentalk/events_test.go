@@ -13,7 +13,6 @@ func TestCreateEvent_SendsAdhocTimeIndependentEvent(t *testing.T) {
 
 	_, err := NewClient(srv.URL).CreateEvent("host-token", CreateEventRequest{
 		Title:       "Mattermost meeting",
-		Description: "",
 		GuestAccess: GuestAccessDirectAccess,
 	})
 	require.NoError(t, err)

@@ -11,10 +11,12 @@ import (
 func (c *Client) CreateEvent(token string, req CreateEventRequest) (*Event, error) {
 	body := struct {
 		CreateEventRequest
-		IsTimeIndependent bool `json:"is_time_independent"`
+		// Required, but may be empty.
+		Description       string `json:"description"`
+		IsTimeIndependent bool   `json:"is_time_independent"`
 		// Ad-hoc events send no creation mails.
 		IsAdhoc bool `json:"is_adhoc"`
-	}{req, true, true}
+	}{CreateEventRequest: req, IsTimeIndependent: true, IsAdhoc: true}
 
 	var ev Event
 	if err := c.do(http.MethodPost, "/v1/events", token, body, &ev); err != nil {
