@@ -24,11 +24,15 @@ function adminConfig(siteURL: string, pluginSettings?: Record<string, unknown>):
     };
 }
 
+const SETTING_ID = 'PluginSettings.Plugins.opentalk.keycloakclientexport';
+
+// With showTitle, Mattermost wraps the component in a Setting whose title label points at the same id.
 function renderExport(config: Partial<AdminConfig>, locale?: string) {
     return render(
         <Provider store={makeStore(locale)}>
+            <label htmlFor={SETTING_ID}>{'Keycloak client'}</label>
             <KeycloakClientExport
-                id='PluginSettings.Plugins.opentalk.keycloakclientexport'
+                id={SETTING_ID}
                 config={config}
             />
         </Provider>,
@@ -116,7 +120,7 @@ describe('KeycloakClientExport', () => {
     it('takes the controller client ID and the device grant from the form', async () => {
         renderExport(adminConfig('https://chat.example.com', {oidcclientid: 'mattermost-plugin-opentalk', connectmethod: 'browser'}));
 
-        fireEvent.change(screen.getByRole('textbox', {name: /OpenTalk controller client ID/}), {target: {value: ' Controller '}});
+        fireEvent.change(screen.getByRole('textbox', {name: 'OpenTalk controller client ID'}), {target: {value: ' Controller '}});
         fireEvent.click(screen.getByRole('checkbox'));
 
         expect(await downloadedClient()).toEqual(keycloakClient({
@@ -141,7 +145,7 @@ describe('KeycloakClientExport', () => {
     it('blocks the download without a controller client ID', () => {
         renderExport(adminConfig('https://chat.example.com'));
 
-        fireEvent.change(screen.getByRole('textbox', {name: /OpenTalk controller client ID/}), {target: {value: '  '}});
+        fireEvent.change(screen.getByRole('textbox', {name: 'OpenTalk controller client ID'}), {target: {value: '  '}});
 
         expect(downloadButton().disabled).toBe(true);
         expect(downloadButton()).toHaveAccessibleDescription("Enter the OpenTalk controller's client ID.");
