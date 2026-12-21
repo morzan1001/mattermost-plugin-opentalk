@@ -141,7 +141,6 @@ export interface CoreJoinedWaitingRoom {
     action: 'joinedWaitingRoom';
     participantId: string;
     connectionIds: string[];
-    joinedAt: string;
     displayName: string;
 }
 

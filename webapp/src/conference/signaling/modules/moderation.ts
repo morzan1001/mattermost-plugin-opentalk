@@ -28,7 +28,6 @@ export interface ModerationWaitingParticipant {
     participantId: string;
     connections: string[];
     accepted: boolean;
-    joinedAt: string;
     displayName: string;
 }
 

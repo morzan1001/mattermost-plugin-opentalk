@@ -13,8 +13,8 @@ jest.mock('../../conference/controller', () => ({
 }));
 
 const waiting = [
-    {id: 'g1', displayName: 'Guest One', joinedAt: 't1'},
-    {id: 'g2', displayName: 'Guest Two', joinedAt: 't2'},
+    {id: 'g1', displayName: 'Guest One'},
+    {id: 'g2', displayName: 'Guest Two'},
 ];
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any

@@ -76,7 +76,6 @@ export interface LivekitAccess {
 export interface WaitingParticipant {
     id: string;
     displayName: string;
-    joinedAt: string;
 }
 
 export interface ConsentStatus {
@@ -100,7 +99,6 @@ export interface ConnectedEvent {
 }
 
 export interface CommandErrorEvent {
-    namespace: string;
     error: string;
 }
 
@@ -184,7 +182,7 @@ function waitingEntries(list: ModerationWaitingParticipant[] | undefined): Map<s
     const entries = new Map<string, Waiting>();
     for (const w of list ?? []) {
         if (!w.accepted) {
-            entries.set(w.participantId, {participant: {id: w.participantId, displayName: w.displayName, joinedAt: w.joinedAt}, connections: new Set(w.connections)});
+            entries.set(w.participantId, {participant: {id: w.participantId, displayName: w.displayName}, connections: new Set(w.connections)});
         }
     }
     return entries;
@@ -497,7 +495,7 @@ export class ConferenceRoom {
     private bindWaitingRoom(listener: EventListener): void {
         listener.on(CoreNamespace, 'joinedWaitingRoom', (p: CoreJoinedWaitingRoom) => {
             this.waiting.set(p.participantId, {
-                participant: {id: p.participantId, displayName: p.displayName, joinedAt: p.joinedAt},
+                participant: {id: p.participantId, displayName: p.displayName},
                 connections: new Set(p.connectionIds),
             });
             this.emitWaiting();
@@ -566,11 +564,11 @@ export class ConferenceRoom {
         });
 
         for (const namespace of [RaiseHandsNamespace, ModerationNamespace, LivekitNamespace, ConsentNamespace]) {
-            listener.on(namespace, 'error', (p: {error: string}, transactionId?: number) => this.onCommandError(namespace, p.error, transactionId));
+            listener.on(namespace, 'error', (p: {error: string}, transactionId?: number) => this.onCommandError(p.error, transactionId));
         }
     }
 
-    private onCommandError(namespace: string, error: string, transactionId: number | undefined): void {
+    private onCommandError(error: string, transactionId: number | undefined): void {
         const request = transactionId === undefined ? undefined : this.livekitRequests.get(transactionId);
         if (request) {
             this.livekitRequests.delete(transactionId!);
@@ -581,7 +579,7 @@ export class ConferenceRoom {
 
         // Errors reach all our connections; only the tab that sent the command reports it.
         if (this.isOwnTransaction(transactionId)) {
-            const event: CommandErrorEvent = {namespace, error};
+            const event: CommandErrorEvent = {error};
             this.emit('command_error', event);
         }
     }

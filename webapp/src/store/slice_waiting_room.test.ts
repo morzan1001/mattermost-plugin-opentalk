@@ -6,7 +6,7 @@ describe('waitingRoomReducer', () => {
     });
 
     it('replaces the list as a whole', () => {
-        const one = waitingRoomReducer(undefined, waitingRoomSet([{id: 'g1', displayName: 'Guest One', joinedAt: 't'}]));
+        const one = waitingRoomReducer(undefined, waitingRoomSet([{id: 'g1', displayName: 'Guest One'}]));
         expect(one.participants.map((p) => p.id)).toEqual(['g1']);
         expect(waitingRoomReducer(one, waitingRoomSet([])).participants).toEqual([]);
     });

@@ -501,7 +501,7 @@ describe('"connected" client event', () => {
         c().trigger('connected', joinedEvent({
             self: {id: 'p-self', displayName: 'Alice', role: 'guest', kind: 'guest', isRoomOwner: false, handRaised: true},
             peers: [{id: 'owner', displayName: 'Olga', role: 'moderator', kind: 'registered', isRoomOwner: true, handRaised: false}],
-            waitingRoom: [{id: 'g1', displayName: 'Guest', joinedAt: 't'}],
+            waitingRoom: [{id: 'g1', displayName: 'Guest'}],
         }));
 
         const bulkSet = dispatched.find((a) => a.type === 'opentalk/participants/bulk_set');
@@ -509,7 +509,7 @@ describe('"connected" client event', () => {
             {id: 'p-self', displayName: 'Alice', role: 'guest', kind: 'guest', isRoomOwner: false, handRaised: true},
             {id: 'owner', displayName: 'Olga', role: 'moderator', kind: 'registered', isRoomOwner: true, handRaised: false},
         ]);
-        expect(dispatched.find((a) => a.type === 'opentalk/waiting_room/set')?.payload).toEqual({participants: [{id: 'g1', displayName: 'Guest', joinedAt: 't'}]});
+        expect(dispatched.find((a) => a.type === 'opentalk/waiting_room/set')?.payload).toEqual({participants: [{id: 'g1', displayName: 'Guest'}]});
     });
 });
 
@@ -2061,8 +2061,8 @@ describe('host moderation actions', () => {
         await connectHost();
         dispatched = [];
 
-        c().trigger('command_error', {namespace: 'moderation', error: 'user_cannot_be_moderator'});
-        c().trigger('command_error', {namespace: 'moderation', error: 'some_future_error'});
+        c().trigger('command_error', {error: 'user_cannot_be_moderator'});
+        c().trigger('command_error', {error: 'some_future_error'});
 
         expect(dispatched.filter((a) => a.type === 'opentalk/notice/set').map((a) => a.payload)).toEqual([
             {kind: 'error', message: 'Only signed-in, invited participants can become moderators'},
@@ -2359,9 +2359,9 @@ describe('room-wide raise hands and the moderator waiting list', () => {
         await Promise.resolve();
         c().trigger('connected', joinedEvent({isRoomOwner: true}));
 
-        c().trigger('waiting_room_changed', [{id: 'g1', displayName: 'Guest', joinedAt: 't'}]);
+        c().trigger('waiting_room_changed', [{id: 'g1', displayName: 'Guest'}]);
 
-        expect(store.getState()[PLUGIN_KEY].waitingRoom.participants).toEqual([{id: 'g1', displayName: 'Guest', joinedAt: 't'}]);
+        expect(store.getState()[PLUGIN_KEY].waitingRoom.participants).toEqual([{id: 'g1', displayName: 'Guest'}]);
     });
 });
 

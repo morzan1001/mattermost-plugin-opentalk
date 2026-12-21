@@ -266,6 +266,6 @@ describe('consent media blocks', () => {
 describe('selectWaitingParticipants', () => {
     it('returns the waiting list or an empty list', () => {
         expect(selectWaitingParticipants({})).toEqual([]);
-        expect(selectWaitingParticipants({[KEY]: {waitingRoom: {participants: [{id: 'g1', displayName: 'G', joinedAt: 't'}]}}})).toHaveLength(1);
+        expect(selectWaitingParticipants({[KEY]: {waitingRoom: {participants: [{id: 'g1', displayName: 'G'}]}}})).toHaveLength(1);
     });
 });

@@ -773,7 +773,7 @@ describe('ConferenceRoom waiting room for moderators', () => {
         emitCore(ws, joinSuccess({module_data: {moderation: {waiting_room: 'for_guests', guest_access: true, waiting_room_participants: [waitingEntry('g1'), waitingEntry('g2', true)]}}}));
         await joined;
 
-        expect(onConnected.mock.calls[0][0].waitingRoom).toEqual([{id: 'g1', displayName: 'G1', joinedAt: 't'}]);
+        expect(onConnected.mock.calls[0][0].waitingRoom).toEqual([{id: 'g1', displayName: 'G1'}]);
     });
 
     it('tracks arrivals and departures per connection and drops admitted participants', async () => {
@@ -898,7 +898,7 @@ describe('ConferenceRoom command errors', () => {
         emitModeration(ws, {message: 'error', error: 'user_cannot_be_moderator'});
         emit(ws, {namespace: 'moderation', transaction_id: lastTransactionId(ws), payload: {message: 'error', error: 'user_cannot_be_moderator'}});
 
-        expect(onCommandError.mock.calls).toEqual([[{namespace: 'moderation', error: 'user_cannot_be_moderator'}]]);
+        expect(onCommandError.mock.calls).toEqual([[{error: 'user_cannot_be_moderator'}]]);
     });
 
     it("ignores errors answering another tab's command", async () => {
