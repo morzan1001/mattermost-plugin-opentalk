@@ -7,6 +7,7 @@ jest.mock('./client/rest', () => ({
 jest.mock('./conference/controller', () => ({
     ...jest.requireActual('./conference/controller'),
     leaveActiveConference: jest.fn(() => Promise.resolve()),
+    leaveEndedMeeting: jest.fn(),
     activeConferenceChannelID: jest.fn(),
     activeConferenceRoomID: jest.fn(),
 }));
@@ -16,7 +17,7 @@ import type {Action, Store} from 'redux';
 import type {GlobalState} from '@mattermost/types/store';
 
 import {getConnectionStatus, setRingtonePref} from './client/rest';
-import {activeConferenceChannelID, activeConferenceRoomID, leaveActiveConference} from './conference/controller';
+import {activeConferenceChannelID, activeConferenceRoomID, leaveActiveConference, leaveEndedMeeting} from './conference/controller';
 import manifest from './manifest';
 import Plugin from './plugin';
 import type {PluginRegistry} from './types/mattermost-webapp';
@@ -264,61 +265,16 @@ describe('Plugin', () => {
     });
 
     describe('meeting_ended ws handler', () => {
-        beforeEach(() => {
+        it('hands the room to the controller and drops its ring and toast', () => {
             (getConnectionStatus as jest.Mock).mockResolvedValue({connected: false});
-            (leaveActiveConference as jest.Mock).mockClear();
-            jest.mocked(activeConferenceChannelID).mockReturnValue(undefined);
-            jest.mocked(activeConferenceRoomID).mockReturnValue(undefined);
-        });
-
-        it('leaves the meeting that ended', () => {
             const s = setup();
-            (s.store.getState as jest.Mock).mockReturnValue(
-                stateWith({[PLUGIN_STATE_KEY]: {session: {status: 'connected', channelID: 'ch-1', roomID: 'room-1'}}}),
-            );
-            jest.mocked(activeConferenceRoomID).mockReturnValue('room-1');
             const handler = wsHandler(s, 'meeting_ended');
 
             handler({data: {channel_id: 'ch-1', room_id: 'room-1'}});
 
-            expect(leaveActiveConference).toHaveBeenCalledTimes(1);
-        });
-
-        it('stays in a newer meeting of the channel when an older one ends late', () => {
-            const s = setup();
-            (s.store.getState as jest.Mock).mockReturnValue(
-                stateWith({[PLUGIN_STATE_KEY]: {session: {status: 'connected', channelID: 'ch-1', roomID: 'room-2'}}}),
-            );
-            jest.mocked(activeConferenceChannelID).mockReturnValue('ch-1');
-            jest.mocked(activeConferenceRoomID).mockReturnValue('room-2');
-            const handler = wsHandler(s, 'meeting_ended');
-
-            handler({data: {channel_id: 'ch-1', room_id: 'room-1'}});
-
-            expect(leaveActiveConference).not.toHaveBeenCalled();
+            expect(leaveEndedMeeting).toHaveBeenCalledWith('room-1');
             expect(s.dispatch).toHaveBeenCalledWith({type: 'opentalk/incoming_calls/cleared', payload: {channelID: 'ch-1', roomID: 'room-1'}});
             expect(s.dispatch).toHaveBeenCalledWith({type: 'opentalk/active_meetings/ended', payload: {channelID: 'ch-1', roomID: 'room-1'}});
-        });
-
-        it('leaves a pending reconnect to the meeting that ended', () => {
-            const s = setup();
-            reconnecting(s);
-            const handler = wsHandler(s, 'meeting_ended');
-
-            handler({data: {channel_id: 'ch-1', room_id: 'room-1'}});
-
-            expect(leaveActiveConference).toHaveBeenCalledTimes(1);
-        });
-
-        it("stays when another channel's meeting ends", () => {
-            const s = setup();
-            reconnecting(s);
-            const handler = wsHandler(s, 'meeting_ended');
-
-            handler({data: {channel_id: 'ch-2', room_id: 'room-2'}});
-
-            expect(leaveActiveConference).not.toHaveBeenCalled();
-            expect(s.dispatch).toHaveBeenCalledWith(expect.objectContaining({type: 'opentalk/active_meetings/ended'}));
         });
     });
 

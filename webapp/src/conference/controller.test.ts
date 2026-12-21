@@ -134,7 +134,7 @@ jest.mock('../client/rest', () => ({
     ...jest.requireActual('../client/rest'),
     getOrCreateDeviceSecret: jest.fn().mockReturnValue('device-secret-xyz'),
     heartbeat: jest.fn().mockResolvedValue(undefined),
-    endMeeting: jest.fn().mockResolvedValue(undefined),
+    endMeeting: jest.fn().mockResolvedValue('ended'),
     joinMeeting: jest.fn().mockResolvedValue({websocket_url: 'wss://ot.example/v1/signaling/switch-tok'}),
 }));
 
@@ -169,6 +169,7 @@ import {
     setActiveStore,
     startConferenceConnection,
     leaveActiveConference,
+    leaveEndedMeeting,
     endActiveMeeting,
     toggleMic,
     toggleCam,
@@ -921,6 +922,23 @@ describe('auto rejoin', () => {
         expect(jest.getTimerCount()).toBe(0);
     });
 
+    it('the end of the meeting being restored cancels a pending rejoin', async () => {
+        await connectActive();
+        let failures = 0;
+        helpers.reg.clientConnectFactory = (): Promise<void> => {
+            failures += 1;
+            return Promise.reject(new Error('server down'));
+        };
+        c().trigger('closed', {recoverable: true});
+        await flush();
+
+        leaveEndedMeeting('room-1');
+        await advanceAndFlush(60 * 1000);
+
+        expect(failures).toBe(1);
+        expect(jest.getTimerCount()).toBe(0);
+    });
+
     it('a manual join cancels a pending rejoin', async () => {
         await connectActive();
         let failures = 0;
@@ -1615,6 +1633,21 @@ describe('switchConference', () => {
     });
 });
 
+describe('leaveEndedMeeting', () => {
+    it('leaves only the meeting that ended', async () => {
+        const store = makeTestStoreWithSession({});
+        startConferenceConnection('room-2', 'ch-1', 'Alice', store);
+        await Promise.resolve();
+        c().trigger('connected', joinedEvent());
+
+        leaveEndedMeeting('room-1');
+        expect(c().leave).not.toHaveBeenCalled();
+
+        leaveEndedMeeting('room-2');
+        expect(c().leave).toHaveBeenCalledTimes(1);
+    });
+});
+
 describe('endActiveMeeting', () => {
     it('ends the meeting through the server while still connected, then leaves, without a debrief', async () => {
         const store = makeTestStore('ch-end');
@@ -1640,12 +1673,38 @@ describe('endActiveMeeting', () => {
         await Promise.resolve();
         c().trigger('connected', joinedEvent({isRoomOwner: true}));
         const clientRef = c();
-        jest.mocked(endMeeting).mockRejectedValueOnce(new RestError(502, 'opentalk_error'));
+        jest.mocked(endMeeting).mockRejectedValueOnce(new RestError(500, 'internal_error'));
 
         await endActiveMeeting();
 
         expect(clientRef.debrief).toHaveBeenCalledTimes(1);
         expect(clientRef.debrief.mock.invocationCallOrder[0]).toBeLessThan(clientRef.leave.mock.invocationCallOrder[0]);
+    });
+
+    it('debriefs without a notice when the meeting ended in Mattermost but OpenTalk was not told', async () => {
+        const store = makeTestStoreWithSession({channelID: 'ch-end', roomID: 'room-1'});
+        startConferenceConnection('room-1', 'ch-end', 'Alice', store);
+        await Promise.resolve();
+        c().trigger('connected', joinedEvent({isRoomOwner: true}));
+        const clientRef = c();
+        let answer!: (outcome: 'mattermost_only') => void;
+        jest.mocked(endMeeting).mockReturnValueOnce(new Promise((resolve) => {
+            answer = resolve;
+        }));
+        dispatched = [];
+
+        const ending = endActiveMeeting();
+
+        // The server publishes meeting_ended before its answer arrives.
+        leaveEndedMeeting('room-1');
+        expect(clientRef.leave).not.toHaveBeenCalled();
+
+        answer('mattermost_only');
+        await ending;
+
+        expect(clientRef.debrief).toHaveBeenCalledTimes(1);
+        expect(clientRef.debrief.mock.invocationCallOrder[0]).toBeLessThan(clientRef.leave.mock.invocationCallOrder[0]);
+        expect(dispatched.find((a) => a.type === 'opentalk/notice/set')).toBeUndefined();
     });
 
     it('surfaces a notice and still leaves when the end REST call fails', async () => {

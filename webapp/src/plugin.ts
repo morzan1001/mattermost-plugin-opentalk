@@ -19,13 +19,13 @@ import SwitchCallModal from './components/switch_call_modal/component';
 import WaitingRoomPanel from './components/waiting_room_panel/component';
 import {
     activeConferenceChannelID,
-    activeConferenceRoomID,
     setActiveStore,
     toggleMic,
     toggleCam,
     toggleScreenShare,
     leaveActiveConference,
     endActiveMeeting,
+    leaveEndedMeeting,
     debugState,
 } from './conference/controller';
 import manifest from './manifest';
@@ -185,9 +185,7 @@ export default class Plugin {
             (msg: MeetingEndedMessage) => {
                 // Cluster nodes do not order their events, so the end of an older meeting
                 // in this channel can arrive after the next one started.
-                if (activeConferenceRoomID() === msg.data.room_id) {
-                    leaveActiveConference();
-                }
+                leaveEndedMeeting(msg.data.room_id);
                 store.dispatch(incomingCallCleared({channelID: msg.data.channel_id, roomID: msg.data.room_id}));
                 store.dispatch(activeMeetingEnded({channelID: msg.data.channel_id, roomID: msg.data.room_id}));
             },

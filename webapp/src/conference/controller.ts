@@ -566,6 +566,15 @@ export async function leaveActiveConference(next?: CallTarget): Promise<void> {
     await tearDownActiveConference(next);
 }
 
+// The room this tab is ending; the end's own meeting_ended must not close the socket its fallback needs.
+let endingRoomID: string | undefined;
+
+export function leaveEndedMeeting(roomID: string): void {
+    if (activeConferenceRoomID() === roomID && endingRoomID !== roomID) {
+        leaveActiveConference();
+    }
+}
+
 export async function endActiveMeeting(): Promise<void> {
     const store = activeStore;
     if (!store) {
@@ -577,15 +586,19 @@ export async function endActiveMeeting(): Promise<void> {
     // The server deletes the OpenTalk event, which closes the room for every
     // participant. Stay connected until then: the fallback needs the socket.
     if (channelID) {
+        endingRoomID = selectRoomID(store.getState());
         try {
-            await endMeeting(channelID);
+            // Dismiss everyone in-band where OpenTalk keeps the room; it survives until it idles out.
+            if (await endMeeting(channelID) === 'mattermost_only') {
+                activeClient?.debrief();
+            }
         } catch (err) {
-            // Dismiss everyone in-band instead; the room survives until it idles out.
             activeClient?.debrief();
 
-            // The server-side meeting stays "in progress" until the reaper; surface
-            // it so the user knows the channel is still blocked for a restart.
+            // The meeting may still run in Mattermost until the reaper, blocking a restart in the channel.
             reportFailure(store.dispatch, {de: 'Meeting konnte nicht beendet werden', en: 'Failed to end the meeting'}, err);
+        } finally {
+            endingRoomID = undefined;
         }
     }
     await leaveActiveConference();

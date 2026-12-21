@@ -141,11 +141,19 @@ export async function heartbeat(channelID: string, roomID: string): Promise<void
     }
 }
 
-export async function endMeeting(channelID: string): Promise<void> {
+// 'mattermost_only': the meeting ended in Mattermost, but OpenTalk was not told and keeps the room open.
+export type EndOutcome = 'ended' | 'mattermost_only';
+
+export async function endMeeting(channelID: string): Promise<EndOutcome> {
     const r = await post('/api/v1/meetings/end', {channel_id: channelID});
-    if (!r.ok) {
-        throw await restError(r);
+    if (r.ok) {
+        return 'ended';
     }
+    const err = await restError(r);
+    if (err.status === 502 && (err.code === 'opentalk_unavailable' || err.code === 'opentalk_error')) {
+        return 'mattermost_only';
+    }
+    throw err;
 }
 
 export async function dismissIncomingCall(channelID: string, roomID: string): Promise<void> {

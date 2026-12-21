@@ -188,6 +188,16 @@ describe('endMeeting', () => {
         mockFetch.mockResolvedValue({ok: false, status: 403, json: async () => ({error: 'forbidden'})});
         await expect(endMeeting('ch-1')).rejects.toMatchObject({status: 403, code: 'forbidden'});
     });
+
+    it.each(['opentalk_unavailable', 'opentalk_error'])('reports an end OpenTalk did not confirm (%s)', async (code) => {
+        mockFetch.mockResolvedValue({ok: false, status: 502, json: async () => ({error: code})});
+        await expect(endMeeting('ch-1')).resolves.toBe('mattermost_only');
+    });
+
+    it('throws on a 502 without a plugin code, such as a proxy page', async () => {
+        mockFetch.mockResolvedValue({ok: false, status: 502, json: async () => Promise.reject(new SyntaxError('html'))});
+        await expect(endMeeting('ch-1')).rejects.toMatchObject({status: 502});
+    });
 });
 
 describe('state-changing requests', () => {
