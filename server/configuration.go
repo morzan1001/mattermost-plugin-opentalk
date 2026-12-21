@@ -4,6 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/url"
+	"slices"
+	"strings"
 
 	"github.com/morzan1001/mattermost-plugin-opentalk/server/oidc"
 	"github.com/morzan1001/mattermost-plugin-opentalk/server/opentalk"
@@ -21,6 +24,8 @@ type Configuration struct {
 
 	TokenEncryptionKey string
 
+	// ConnectMethod is browser, device or both: how users link their OpenTalk account.
+	ConnectMethod        string
 	RequireMatchingEmail bool
 
 	DefaultEnableSIP   bool
@@ -43,10 +48,29 @@ func (c *Configuration) IsValid() error {
 	if c.OIDCClientID == "" {
 		return errors.New("OIDCClientID must not be empty")
 	}
+	// Without openid there is no userinfo; without offline_access the refresh token dies with the user's IdP session.
+	scopes := splitScopes(c.OIDCScopes)
+	for _, required := range []string{"openid", "offline_access"} {
+		if !slices.Contains(scopes, required) {
+			return fmt.Errorf("OIDCScopes must include %q", required)
+		}
+	}
 
 	// OIDCClientSecret may be empty: public clients have no secret.
 	if len(c.TokenEncryptionKey) < 32 {
-		return errors.New("TokenEncryptionKey must be at least 32 characters (used to derive a 32-byte AES key)")
+		return errors.New("TokenEncryptionKey must be at least 32 characters; use Regenerate in the System Console")
+	}
+	if !slices.Contains([]string{"browser", "device", "both"}, c.ConnectMethod) {
+		return fmt.Errorf("ConnectMethod must be browser, device or both, not %q", c.ConnectMethod)
+	}
+	return nil
+}
+
+// validateSiteURL guards the OAuth redirect URI, which is built from SiteURL and must be absolute.
+func validateSiteURL(siteURL string) error {
+	u, err := url.Parse(siteURL)
+	if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" {
+		return fmt.Errorf("the Mattermost Site URL %q is not an absolute http(s) URL; set it under Environment > Web Server", siteURL)
 	}
 	return nil
 }
@@ -75,6 +99,10 @@ func (p *Plugin) OnConfigurationChange() error {
 	if err := configuration.IsValid(); err != nil {
 		return fmt.Errorf("invalid plugin configuration: %w", err)
 	}
+	siteURL := strings.TrimRight(p.getSiteURL(), "/")
+	if err := validateSiteURL(siteURL); err != nil {
+		return fmt.Errorf("invalid plugin configuration: %w", err)
+	}
 
 	rc := &runtimeConfig{
 		cfg:      configuration,
@@ -83,7 +111,7 @@ func (p *Plugin) OnConfigurationChange() error {
 			Issuer:       configuration.OIDCAuthority,
 			ClientID:     configuration.OIDCClientID,
 			ClientSecret: configuration.OIDCClientSecret,
-			RedirectURL:  fmt.Sprintf("%s/plugins/%s/oauth/callback", p.getSiteURL(), pluginID),
+			RedirectURL:  fmt.Sprintf("%s/plugins/%s/oauth/callback", siteURL, pluginID),
 			Scopes:       splitScopes(configuration.OIDCScopes),
 		}),
 	}

@@ -18,86 +18,77 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func validConfiguration() *Configuration {
+	return &Configuration{
+		OpenTalkControllerURL: "https://controller.example",
+		OpenTalkFrontendURL:   "https://opentalk.example",
+		OpenTalkRoomserverURL: "wss://controller.example",
+		OIDCAuthority:         "https://keycloak.example/realms/opentalk",
+		OIDCClientID:          "mattermost-plugin-opentalk",
+		OIDCClientSecret:      "secret",
+		OIDCScopes:            "openid email profile offline_access",
+		TokenEncryptionKey:    "a-32-byte-encryption-key-padded!",
+		ConnectMethod:         "browser",
+		RequireMatchingEmail:  true,
+	}
+}
+
 func TestConfiguration_IsValid(t *testing.T) {
-	t.Run("rejects empty controller URL", func(t *testing.T) {
-		c := &Configuration{}
-		err := c.IsValid()
-		assert.Error(t, err)
-		assert.Contains(t, err.Error(), "OpenTalkControllerURL")
-	})
-
-	t.Run("rejects empty frontend URL", func(t *testing.T) {
-		c := &Configuration{
-			OpenTalkControllerURL: "https://controller.example",
-		}
-		err := c.IsValid()
-		assert.Error(t, err)
-		assert.Contains(t, err.Error(), "OpenTalkFrontendURL")
-	})
-
-	t.Run("rejects empty roomserver URL", func(t *testing.T) {
-		c := &Configuration{
-			OpenTalkControllerURL: "https://controller.example",
-			OpenTalkFrontendURL:   "https://opentalk.example",
-		}
-		err := c.IsValid()
-		assert.Error(t, err)
-		assert.Contains(t, err.Error(), "OpenTalkRoomserverURL")
-	})
-
-	t.Run("rejects empty OIDC authority", func(t *testing.T) {
-		c := &Configuration{
-			OpenTalkControllerURL: "https://controller.example",
-			OpenTalkFrontendURL:   "https://opentalk.example",
-			OpenTalkRoomserverURL: "wss://controller.example",
-		}
-		err := c.IsValid()
-		assert.Error(t, err)
-		assert.Contains(t, err.Error(), "OIDCAuthority")
-	})
-
-	t.Run("rejects token encryption key shorter than 32 chars", func(t *testing.T) {
-		c := &Configuration{
-			OpenTalkControllerURL: "https://controller.example",
-			OpenTalkFrontendURL:   "https://opentalk.example",
-			OpenTalkRoomserverURL: "wss://controller.example",
-			OIDCAuthority:         "https://keycloak.example/realms/opentalk",
-			OIDCClientID:          "mattermost-plugin-opentalk",
-			OIDCClientSecret:      "secret",
-			TokenEncryptionKey:    "tooshort",
-		}
-		err := c.IsValid()
-		assert.Error(t, err)
-		assert.Contains(t, err.Error(), "TokenEncryptionKey")
-	})
+	cases := []struct {
+		name   string
+		change func(c *Configuration)
+		want   string
+	}{
+		{"empty controller URL", func(c *Configuration) { c.OpenTalkControllerURL = "" }, "OpenTalkControllerURL"},
+		{"empty frontend URL", func(c *Configuration) { c.OpenTalkFrontendURL = "" }, "OpenTalkFrontendURL"},
+		{"empty roomserver URL", func(c *Configuration) { c.OpenTalkRoomserverURL = "" }, "OpenTalkRoomserverURL"},
+		{"empty OIDC authority", func(c *Configuration) { c.OIDCAuthority = "" }, "OIDCAuthority"},
+		{"empty client ID", func(c *Configuration) { c.OIDCClientID = "" }, "OIDCClientID"},
+		{"no openid scope", func(c *Configuration) { c.OIDCScopes = "email profile offline_access" }, `"openid"`},
+		{"no offline_access scope", func(c *Configuration) { c.OIDCScopes = "openid email profile" }, `"offline_access"`},
+		{"cleared encryption key", func(c *Configuration) { c.TokenEncryptionKey = "" }, "Regenerate"},
+		{"short encryption key", func(c *Configuration) { c.TokenEncryptionKey = "tooshort" }, "TokenEncryptionKey"},
+		{"unknown connect method", func(c *Configuration) { c.ConnectMethod = "carrier-pigeon" }, "ConnectMethod"},
+		{"empty connect method", func(c *Configuration) { c.ConnectMethod = "" }, "ConnectMethod"},
+	}
+	for _, tc := range cases {
+		t.Run("rejects "+tc.name, func(t *testing.T) {
+			c := validConfiguration()
+			tc.change(c)
+			err := c.IsValid()
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), tc.want)
+		})
+	}
 
 	t.Run("accepts complete config", func(t *testing.T) {
-		c := &Configuration{
-			OpenTalkControllerURL: "https://controller.example",
-			OpenTalkFrontendURL:   "https://opentalk.example",
-			OpenTalkRoomserverURL: "wss://controller.example",
-			OIDCAuthority:         "https://keycloak.example/realms/opentalk",
-			OIDCClientID:          "mattermost-plugin-opentalk",
-			OIDCClientSecret:      "secret",
-			TokenEncryptionKey:    "a-32-byte-encryption-key-padded!",
+		assert.NoError(t, validConfiguration().IsValid())
+	})
+
+	t.Run("accepts every connect method", func(t *testing.T) {
+		for _, method := range []string{"browser", "device", "both"} {
+			c := validConfiguration()
+			c.ConnectMethod = method
+			assert.NoError(t, c.IsValid(), method)
 		}
-		err := c.IsValid()
-		assert.NoError(t, err)
 	})
 
 	t.Run("accepts empty client secret for public clients", func(t *testing.T) {
-		c := &Configuration{
-			OpenTalkControllerURL: "https://controller.example",
-			OpenTalkFrontendURL:   "https://opentalk.example",
-			OpenTalkRoomserverURL: "wss://controller.example",
-			OIDCAuthority:         "https://authentik.example/application/o/opentalk/",
-			OIDCClientID:          "opentalk-frontend",
-			OIDCClientSecret:      "",
-			TokenEncryptionKey:    "a-32-byte-encryption-key-padded!",
-		}
-		err := c.IsValid()
-		assert.NoError(t, err)
+		c := validConfiguration()
+		c.OIDCClientSecret = ""
+		assert.NoError(t, c.IsValid())
 	})
+}
+
+func TestValidateSiteURL(t *testing.T) {
+	for _, ok := range []string{"https://chat.example.com", "http://localhost:8065", "https://example.com/mattermost"} {
+		assert.NoError(t, validateSiteURL(ok), ok)
+	}
+	for _, bad := range []string{"", "chat.example.com", "/mattermost", "ftp://chat.example.com"} {
+		err := validateSiteURL(bad)
+		require.Error(t, err, bad)
+		assert.Contains(t, err.Error(), "Site URL")
+	}
 }
 
 func TestPlugin_OnConfigurationChange(t *testing.T) {
@@ -161,6 +152,7 @@ func TestPlugin_OnConfigurationChange(t *testing.T) {
 				cfg.OIDCClientSecret = "secret"
 				cfg.OIDCScopes = "openid email profile offline_access"
 				cfg.TokenEncryptionKey = "a-32-byte-encryption-key-padded!"
+				cfg.ConnectMethod = "browser"
 				return nil
 			})
 		api.On("GetConfig").Return(mmConfig)
@@ -200,6 +192,7 @@ func TestPlugin_OnConfigurationChange(t *testing.T) {
 				cfg.OIDCClientID = "mattermost-plugin-opentalk"
 				cfg.OIDCScopes = "openid email profile offline_access"
 				cfg.TokenEncryptionKey = "a-32-byte-encryption-key-padded!"
+				cfg.ConnectMethod = "browser"
 				return nil
 			})
 		api.On("GetConfig").Return(mmConfig)
@@ -218,6 +211,27 @@ func TestPlugin_OnConfigurationChange(t *testing.T) {
 		case <-time.After(5 * time.Second):
 			t.Fatal("discovery failure was not logged")
 		}
+	})
+
+	t.Run("rejects a relative Site URL, which would make a relative redirect URI", func(t *testing.T) {
+		relative := "/mattermost"
+		noSiteURL := &model.Config{}
+		noSiteURL.ServiceSettings.SiteURL = &relative
+		api := &plugintest.API{}
+		api.On("LoadPluginConfiguration", mock.AnythingOfType("*main.Configuration")).
+			Return(func(dest any) error {
+				*dest.(*Configuration) = *validConfiguration()
+				return nil
+			})
+		api.On("GetConfig").Return(noSiteURL)
+
+		p := &Plugin{client: pluginapi.NewClient(api, nil)}
+		p.SetAPI(api)
+
+		err := p.OnConfigurationChange()
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "Site URL")
+		assert.Nil(t, p.runtime.Load())
 	})
 
 	t.Run("propagates LoadPluginConfiguration error", func(t *testing.T) {
