@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 
 	"github.com/mattermost/mattermost/server/public/model"
 	"github.com/mattermost/mattermost/server/public/plugin/plugintest"
@@ -134,12 +135,22 @@ func TestPlugin_OnConfigurationChange(t *testing.T) {
 		assert.Error(t, err)
 	})
 
-	t.Run("stores valid configuration and initializes oidc client", func(t *testing.T) {
+	t.Run("stores valid configuration, initializes oidc client and logs the controller version", func(t *testing.T) {
+		ctlSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path != "/v1/openapi.json" {
+				w.WriteHeader(http.StatusNotFound)
+				return
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"openapi":"3.1.0","info":{"title":"OpenTalk Controller Frontend API","version":"0.35.6"}}`))
+		}))
+		defer ctlSrv.Close()
+
 		api := &plugintest.API{}
 		api.On("LoadPluginConfiguration", mock.AnythingOfType("*main.Configuration")).
 			Return(func(dest any) error {
 				cfg := dest.(*Configuration)
-				cfg.OpenTalkControllerURL = "https://controller.example"
+				cfg.OpenTalkControllerURL = ctlSrv.URL
 				cfg.OpenTalkFrontendURL = "https://opentalk.example"
 				cfg.OpenTalkRoomserverURL = "wss://controller.example"
 				cfg.OIDCAuthority = oidcSrv.URL
@@ -150,14 +161,22 @@ func TestPlugin_OnConfigurationChange(t *testing.T) {
 				return nil
 			})
 		api.On("GetConfig").Return(mmConfig)
+		versionLogged := make(chan struct{})
+		api.On("LogInfo", "[opentalk] controller version", "version", "0.35.6").
+			Run(func(mock.Arguments) { close(versionLogged) }).Return()
 
 		p := &Plugin{client: pluginapi.NewClient(api, nil)}
 		p.SetAPI(api)
 
 		err := p.OnConfigurationChange()
 		assert.NoError(t, err)
-		assert.Equal(t, "https://controller.example", p.getConfiguration().OpenTalkControllerURL)
+		assert.Equal(t, ctlSrv.URL, p.getConfiguration().OpenTalkControllerURL)
 		assert.NotNil(t, p.getOIDCClient(), "oidc client must be initialized after successful config change")
+		select {
+		case <-versionLogged:
+		case <-time.After(5 * time.Second):
+			t.Fatal("controller version was not logged")
+		}
 	})
 
 	t.Run("propagates LoadPluginConfiguration error", func(t *testing.T) {

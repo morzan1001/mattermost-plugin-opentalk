@@ -98,5 +98,20 @@ func (p *Plugin) OnConfigurationChange() error {
 	p.setConfigurationAndClient(configuration, ot)
 	p.setOIDCClient(client)
 
+	go p.logControllerVersion(ot)
+
 	return nil
+}
+
+// logControllerVersion is diagnostics only: behaviour never branches on the controller version.
+func (p *Plugin) logControllerVersion(ot *opentalk.Client) {
+	version, err := ot.ControllerVersion()
+	switch {
+	case err == nil:
+		p.API.LogInfo("[opentalk] controller version", "version", version)
+	case opentalk.KindOf(err) == opentalk.KindNotFound:
+		p.API.LogInfo("[opentalk] controller version not published (OpenAPI document disabled)")
+	default:
+		p.API.LogWarn("[opentalk] controller version check failed", "err", err.Error())
+	}
 }
