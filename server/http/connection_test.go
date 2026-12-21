@@ -30,8 +30,7 @@ const (
 func meHandlers(api *plugintest.API) *Handlers {
 	s := store.New(api)
 	return &Handlers{
-		Store:         s,
-		EncryptionKey: meEncKey,
+		Store: s,
 		Connections: &connection.Manager{
 			API: api, Store: s, EncryptionKey: meEncKey,
 			OIDC: oidc.NewClient(oidc.Config{Issuer: testIssuer, ClientID: testClientID}),

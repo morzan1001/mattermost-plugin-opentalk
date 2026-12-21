@@ -13,7 +13,6 @@ import (
 	"github.com/mattermost/mattermost/server/public/model"
 	"github.com/mattermost/mattermost/server/public/plugin/plugintest"
 	"github.com/mattermost/mattermost/server/public/plugin/plugintest/mock"
-	"github.com/mattermost/mattermost/server/public/pluginapi"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -122,7 +121,7 @@ func TestPlugin_OnConfigurationChange(t *testing.T) {
 				return nil
 			})
 
-		p := &Plugin{client: pluginapi.NewClient(api, nil)}
+		p := &Plugin{}
 		p.SetAPI(api)
 
 		err := p.OnConfigurationChange()
@@ -160,7 +159,7 @@ func TestPlugin_OnConfigurationChange(t *testing.T) {
 		api.On("LogInfo", "[opentalk] controller version", "version", "0.35.6").
 			Run(func(mock.Arguments) { close(versionLogged) }).Return()
 
-		p := &Plugin{client: pluginapi.NewClient(api, nil)}
+		p := &Plugin{}
 		p.SetAPI(api)
 
 		err := p.OnConfigurationChange()
@@ -201,7 +200,7 @@ func TestPlugin_OnConfigurationChange(t *testing.T) {
 			"err", mock.Anything).Run(func(mock.Arguments) { close(discoveryLogged) }).Return()
 		api.On("LogWarn", "[opentalk] controller version check failed", "err", mock.Anything).Return().Maybe()
 
-		p := &Plugin{client: pluginapi.NewClient(api, nil)}
+		p := &Plugin{}
 		p.SetAPI(api)
 
 		require.NoError(t, p.OnConfigurationChange())
@@ -225,7 +224,7 @@ func TestPlugin_OnConfigurationChange(t *testing.T) {
 			})
 		api.On("GetConfig").Return(noSiteURL)
 
-		p := &Plugin{client: pluginapi.NewClient(api, nil)}
+		p := &Plugin{}
 		p.SetAPI(api)
 
 		err := p.OnConfigurationChange()
@@ -239,7 +238,7 @@ func TestPlugin_OnConfigurationChange(t *testing.T) {
 		api.On("LoadPluginConfiguration", mock.AnythingOfType("*main.Configuration")).
 			Return(errors.New("load failed"))
 
-		p := &Plugin{client: pluginapi.NewClient(api, nil)}
+		p := &Plugin{}
 		p.SetAPI(api)
 
 		err := p.OnConfigurationChange()

@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/assert"
 
 	"github.com/morzan1001/mattermost-plugin-opentalk/server/connection"
+	"github.com/morzan1001/mattermost-plugin-opentalk/server/meeting"
 	"github.com/morzan1001/mattermost-plugin-opentalk/server/oidc"
 	"github.com/morzan1001/mattermost-plugin-opentalk/server/opentalk"
 	"github.com/morzan1001/mattermost-plugin-opentalk/server/store"
@@ -19,19 +20,19 @@ import (
 func TestStart_CreatesMeeting(t *testing.T) {
 	api := &plugintest.API{}
 
-	var capturedChannel, capturedHost string
+	var capturedChannel, capturedHost, capturedSecret string
 	h := newHandler(api)
-	h.MeetingCreator = func(channelID, hostUserID string) (*store.ActiveMeeting, error) {
-		capturedChannel = channelID
-		capturedHost = hostUserID
-		return &store.ActiveMeeting{EventID: "event-1", RoomID: "room-1"}, nil
-	}
+	h.Meetings = stubMeetings{create: func(channelID, hostUserID, deviceSecret string) (*meeting.Started, error) {
+		capturedChannel, capturedHost, capturedSecret = channelID, hostUserID, deviceSecret
+		return &meeting.Started{Meeting: &store.ActiveMeeting{EventID: "event-1", RoomID: "room-1"}}, nil
+	}}
 
 	resp, _ := h.Execute(&model.CommandArgs{UserId: "u1", ChannelId: "ch-7", Command: "/opentalk start"})
 	assert.Contains(t, resp.Text, "Meeting started")
 	assert.Contains(t, resp.Text, "room-1")
 	assert.Equal(t, "ch-7", capturedChannel)
 	assert.Equal(t, "u1", capturedHost)
+	assert.Empty(t, capturedSecret, "no client connects from a slash command, so the host is not started")
 }
 
 func TestStart_ExplainsFailuresWithoutUpstreamDetails(t *testing.T) {
@@ -52,7 +53,7 @@ func TestStart_ExplainsFailuresWithoutUpstreamDetails(t *testing.T) {
 			api := &plugintest.API{}
 			api.On("LogWarn", "[opentalk] /opentalk start failed", "user", "u1", "channel", "ch", "err", tc.err.Error()).Return().Maybe()
 			h := newHandler(api)
-			h.MeetingCreator = func(string, string) (*store.ActiveMeeting, error) { return nil, tc.err }
+			h.Meetings = stubMeetings{create: func(string, string, string) (*meeting.Started, error) { return nil, tc.err }}
 
 			resp, _ := h.Execute(&model.CommandArgs{UserId: "u1", ChannelId: "ch", Command: "/opentalk start"})
 
@@ -68,9 +69,9 @@ func TestStart_GermanFailure(t *testing.T) {
 	api.On("LogWarn", mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return()
 	h := newHandler(api)
 	h.LocaleOf = func(string) string { return "de" }
-	h.MeetingCreator = func(string, string) (*store.ActiveMeeting, error) {
+	h.Meetings = stubMeetings{create: func(string, string, string) (*meeting.Started, error) {
 		return nil, fmt.Errorf("%w: x", oidc.ErrUnavailable)
-	}
+	}}
 
 	resp, _ := h.Execute(&model.CommandArgs{UserId: "u1", ChannelId: "ch", Command: "/opentalk start"})
 	assert.Contains(t, resp.Text, "nicht erreichbar")

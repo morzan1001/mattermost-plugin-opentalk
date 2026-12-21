@@ -1,6 +1,7 @@
 package command
 
 import (
+	"context"
 	"errors"
 	"fmt"
 
@@ -14,7 +15,7 @@ import (
 func (h *Handler) start(args *model.CommandArgs) (*model.CommandResponse, *model.AppError) {
 	locale := h.localeOf(args.UserId)
 
-	am, err := h.MeetingCreator(args.ChannelId, args.UserId)
+	started, err := h.Meetings.Create(context.Background(), args.ChannelId, args.UserId, "")
 	if err != nil {
 		if !errors.Is(err, store.ErrMeetingAlreadyActive) {
 			h.API.LogWarn("[opentalk] /opentalk start failed", "user", args.UserId, "channel", args.ChannelId, "err", err.Error())
@@ -24,7 +25,7 @@ func (h *Handler) start(args *model.CommandArgs) (*model.CommandResponse, *model
 	return ephemeral(fmt.Sprintf(i18n.T(locale, i18n.Translatable{
 		DE: "Meeting gestartet (Raum %s).",
 		EN: "Meeting started (room %s).",
-	}), am.RoomID)), nil
+	}), started.Meeting.RoomID)), nil
 }
 
 // startFailure explains a failed start without the upstream error, which goes to the server log.

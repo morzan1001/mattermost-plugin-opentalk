@@ -19,9 +19,13 @@ const (
 )
 
 func writeError(w nethttp.ResponseWriter, status int, code string) {
+	writeJSON(w, status, map[string]string{"error": code})
+}
+
+func writeJSON(w nethttp.ResponseWriter, status int, body any) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(map[string]string{"error": code})
+	_ = json.NewEncoder(w).Encode(body)
 }
 
 // failOpenTalk logs err and answers with the contract code for a failed OpenTalk connection or controller call.

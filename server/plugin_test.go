@@ -24,15 +24,6 @@ func TestPlugin_OnActivate(t *testing.T) {
 			return cmd.Trigger == "opentalk"
 		})).Return(nil)
 
-		// Reaper.Start() ticks immediately. The leader-election runs first
-		// (KVGet/KVSetWithOptions), then ListActiveMeetings (KVList). All
-		// .Maybe() because the goroutine may not have ticked before
-		// OnDeactivate cancels it.
-		api.On("KVGet", "reaper_leader").Return([]byte(nil), (*model.AppError)(nil)).Maybe()
-		api.On("KVSetWithOptions", "reaper_leader", mock.Anything, mock.AnythingOfType("model.PluginKVSetOptions")).
-			Return(true, (*model.AppError)(nil)).Maybe()
-		api.On("KVList", 0, 200).Return([]string{}, nil).Maybe()
-
 		p := &Plugin{}
 		p.SetAPI(api)
 
@@ -57,6 +48,15 @@ func TestPlugin_OnActivate(t *testing.T) {
 		assert.Error(t, err)
 		assert.Contains(t, err.Error(), "bot ensure failed")
 	})
+}
+
+// Without a configuration there is no encryption key, so the reaper must not see any meetings.
+func TestPlugin_ReaperWaitsForAConfiguration(t *testing.T) {
+	p := &Plugin{}
+	assert.Nil(t, p.currentMeetings())
+
+	p.runtime.Store(&runtimeConfig{cfg: &Configuration{TokenEncryptionKey: "0123456789abcdef0123456789abcdef"}})
+	assert.NotNil(t, p.currentMeetings())
 }
 
 func TestPlugin_OnDeactivate(t *testing.T) {

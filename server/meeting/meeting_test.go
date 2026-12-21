@@ -1,0 +1,538 @@
+package meeting
+
+import (
+	"context"
+	"fmt"
+	"net/http"
+	"testing"
+	"time"
+
+	"github.com/mattermost/mattermost/server/public/model"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/morzan1001/mattermost-plugin-opentalk/server/connection"
+	"github.com/morzan1001/mattermost-plugin-opentalk/server/crypto"
+	"github.com/morzan1001/mattermost-plugin-opentalk/server/store"
+)
+
+const deviceSecret = "dev-secret-0123456789"
+
+var ctx = context.Background()
+
+func TestCreate_RingsADirectCallAndStartsTheHost(t *testing.T) {
+	e := newEnv(t)
+
+	started, err := e.svc.Create(ctx, "dm", "host", deviceSecret)
+	require.NoError(t, err)
+
+	create := e.ctl.callsTo(http.MethodPost, "/v1/events")
+	require.Len(t, create, 1)
+	assert.Equal(t, "Bearer tok-host", create[0].auth)
+	assert.Equal(t, "direct_access", create[0].body["guest_access"])
+	assert.Equal(t, "Mattermost meeting", create[0].body["title"])
+	start := e.ctl.callsTo(http.MethodPost, "/v1/rooms/"+roomID+"/start")
+	require.Len(t, start, 1)
+	assert.Equal(t, "Bearer tok-host", start[0].auth, "the host starts its own room and so becomes moderator")
+	assert.Equal(t, map[string]any{"device_secret": deviceSecret}, start[0].body)
+	assert.Equal(t, token, started.Start.Token)
+
+	am := e.stored(t, "dm")
+	require.NotNil(t, am)
+	assert.Equal(t, eventID, am.EventID, "the event id is needed to end the meeting")
+	assert.Equal(t, roomID, am.RoomID)
+	assert.Equal(t, started.Meeting.PostID, am.PostID, "the record is written once, with the card")
+	card := e.api.posts[am.PostID]
+	require.NotNil(t, card)
+	assert.Equal(t, "bot-uid", card.UserId)
+	assert.Equal(t, "custom_opentalk_meeting", card.Type)
+
+	rings := e.api.eventsNamed("incoming_call")
+	require.Len(t, rings, 2)
+	assert.Equal(t, "dm", rings[0].broadcast.ChannelId)
+	assert.True(t, rings[0].broadcast.OmitUsers["host"], "the host must not ring in its own other sessions")
+	assert.Equal(t, "bob", rings[1].broadcast.UserId)
+	assert.Equal(t, am.PostID, rings[1].payload["post_id"])
+	require.Len(t, e.api.pushes, 1)
+	assert.Equal(t, "bob", e.api.pushes[0].userID)
+	assert.Equal(t, "Anruf von Alice Tester", e.api.pushes[0].push.Message, "pushes use the recipient's locale")
+}
+
+func TestCreate_ChannelMeetingShowsTheToast(t *testing.T) {
+	e := newEnv(t)
+
+	_, err := e.svc.Create(ctx, "town", "host", deviceSecret)
+	require.NoError(t, err)
+
+	toast := e.api.eventsNamed("meeting_started")
+	require.Len(t, toast, 1)
+	assert.Equal(t, "town", toast[0].broadcast.ChannelId)
+	assert.True(t, toast[0].broadcast.OmitUsers["host"])
+	assert.Empty(t, e.api.eventsNamed("incoming_call"))
+	assert.Empty(t, e.api.pushes)
+}
+
+func TestCreate_WithoutDeviceSecretLeavesTheHostUnstarted(t *testing.T) {
+	e := newEnv(t)
+
+	started, err := e.svc.Create(ctx, "town", "host", "")
+	require.NoError(t, err)
+
+	assert.Nil(t, started.Start)
+	assert.Empty(t, e.ctl.callsTo(http.MethodPost, "/v1/rooms/"+roomID+"/start"))
+	assert.NotNil(t, e.stored(t, "town"))
+}
+
+func TestCreate_WaitingRoomHoldsGuests(t *testing.T) {
+	e := newEnv(t)
+	e.svc.WaitingRoom = true
+
+	_, err := e.svc.Create(ctx, "town", "host", "")
+	require.NoError(t, err)
+
+	assert.Equal(t, "waiting_room", e.ctl.callsTo(http.MethodPost, "/v1/events")[0].body["guest_access"])
+}
+
+func TestCreate_DeletesTheEventWhenAnyLaterStepFails(t *testing.T) {
+	cases := []struct {
+		name  string
+		setup func(e *env)
+	}{
+		{"host start fails", func(e *env) { e.ctl.fail["POST /v1/rooms/"+roomID+"/start"] = http.StatusInternalServerError }},
+		{"card cannot be posted", func(e *env) { e.api.failCreatePost = true }},
+		{"record cannot be written", func(e *env) {
+			e.api.interfere = func() { e.api.failKey = "meeting_dm" }
+		}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newEnv(t)
+			tc.setup(e)
+
+			_, err := e.svc.Create(ctx, "dm", "host", deviceSecret)
+			require.Error(t, err)
+
+			deletes := e.ctl.callsTo(http.MethodDelete, "/v1/events/"+eventID)
+			require.Len(t, deletes, 1)
+			assert.Equal(t, "/v1/events/"+eventID+"?suppress_email_notification=true", deletes[0].uri)
+			assert.Equal(t, "Bearer tok-host", deletes[0].auth)
+			e.api.failKey = ""
+			assert.Nil(t, e.stored(t, "dm"))
+			assert.Empty(t, e.api.posts, "no card may stay behind for a meeting that does not exist")
+			assert.Empty(t, e.api.eventsNamed("incoming_call"))
+		})
+	}
+}
+
+// Another node wins the channel between the check and the write: this node's event and card go,
+// and the caller gets the winner.
+func TestCreate_RaceLoserDeletesItsEventAndCard(t *testing.T) {
+	e := newEnv(t)
+	winner := &store.ActiveMeeting{ChannelID: "dm", RoomID: "room-winner", PostID: "post-winner", HostUserID: "bob"}
+	e.api.interfere = func() { require.NoError(t, e.svc.Store.CreateActiveMeetingAtomic(encKey, winner)) }
+
+	started, err := e.svc.Create(ctx, "dm", "host", deviceSecret)
+
+	require.ErrorIs(t, err, store.ErrMeetingAlreadyActive)
+	assert.Equal(t, "room-winner", started.Meeting.RoomID)
+	assert.Len(t, e.ctl.callsTo(http.MethodDelete, "/v1/events/"+eventID), 1)
+	assert.Empty(t, e.api.posts)
+}
+
+// Joining a running meeting through the conflict needs no OpenTalk token, so a dead connection must not block it.
+func TestCreate_ReturnsTheRunningMeetingWithoutAToken(t *testing.T) {
+	e := newEnv(t)
+	running := e.seed(t, "dm", func(am *store.ActiveMeeting) { am.HostUserID = "bob" })
+	e.svc.Connections = fakeConnections{errs: map[string]error{"host": connection.ErrReauthRequired}}
+
+	started, err := e.svc.Create(ctx, "dm", "host", deviceSecret)
+
+	require.ErrorIs(t, err, store.ErrMeetingAlreadyActive)
+	assert.Equal(t, running.PostID, started.Meeting.PostID)
+	assert.Zero(t, e.ctl.callCount())
+	assert.Empty(t, e.api.eventsNamed("incoming_call"), "only the host rings its call again")
+}
+
+func TestCreate_HostRingsAgainOncePerRingAndSkipsWhoAnswered(t *testing.T) {
+	e := newEnv(t)
+	e.api.members["gm"] = append(e.api.members["gm"], model.ChannelMember{ChannelId: "gm", UserId: "dave"})
+	e.api.users["dave"] = &model.User{Id: "dave", Username: "dave"}
+	e.seed(t, "gm", func(am *store.ActiveMeeting) {
+		am.Joiners = []string{"bob"}
+		am.Dismissed = []string{"carol"}
+	})
+
+	_, err := e.svc.Create(ctx, "gm", "host", deviceSecret)
+	require.ErrorIs(t, err, store.ErrMeetingAlreadyActive)
+
+	rings := e.api.eventsNamed("incoming_call")
+	require.Len(t, rings, 2)
+	assert.Equal(t, map[string]bool{"host": true, "bob": true, "carol": true}, rings[0].broadcast.OmitUsers)
+	assert.Equal(t, "dave", rings[1].broadcast.UserId)
+	require.Len(t, e.api.pushes, 1)
+	assert.Equal(t, "dave", e.api.pushes[0].userID)
+
+	_, err = e.svc.Create(ctx, "gm", "host", deviceSecret)
+	require.ErrorIs(t, err, store.ErrMeetingAlreadyActive)
+	assert.Len(t, e.api.eventsNamed("incoming_call"), 2, "no second ring while the first one still rings")
+}
+
+func TestCreate_ReplacesARecordItCannotDecrypt(t *testing.T) {
+	e := newEnv(t)
+	foreign, err := crypto.Encrypt([]byte("another-key-of-at-least-32-bytes!"), []byte(`{}`), []byte("meeting_town"))
+	require.NoError(t, err)
+	e.api.kv["meeting_town"] = foreign
+
+	_, err = e.svc.Create(ctx, "town", "host", "")
+	require.NoError(t, err)
+
+	assert.Equal(t, roomID, e.stored(t, "town").RoomID)
+}
+
+func TestCreate_StopsWhenTheRecordCannotBeRead(t *testing.T) {
+	e := newEnv(t)
+	e.api.failKey = "meeting_town"
+
+	_, err := e.svc.Create(ctx, "town", "host", "")
+
+	require.Error(t, err)
+	assert.NotErrorIs(t, err, store.ErrMeetingAlreadyActive)
+	assert.Zero(t, e.ctl.callCount(), "an unreadable record must not be taken for a free channel")
+}
+
+func TestCreate_RejectsNonMembers(t *testing.T) {
+	e := newEnv(t)
+
+	_, err := e.svc.Create(ctx, "dm", "carol", deviceSecret)
+
+	require.ErrorIs(t, err, ErrForbidden)
+	assert.Zero(t, e.ctl.callCount())
+}
+
+func TestJoin_HostStartsWithItsToken(t *testing.T) {
+	e := newEnv(t)
+	e.seed(t, "dm", nil)
+
+	start, err := e.svc.Join(ctx, "dm", roomID, "host", deviceSecret)
+	require.NoError(t, err)
+
+	assert.Equal(t, token, start.Token)
+	calls := e.ctl.callsTo(http.MethodPost, "/v1/rooms/"+roomID+"/start")
+	require.Len(t, calls, 1)
+	assert.Equal(t, "Bearer tok-host", calls[0].auth)
+	assert.Empty(t, e.stored(t, "dm").Joiners, "the host is no joiner")
+}
+
+func TestJoin_OthersStartAsGuestsAndAreRecorded(t *testing.T) {
+	e := newEnv(t)
+	e.seed(t, "dm", nil)
+
+	_, err := e.svc.Join(ctx, "dm", roomID, "bob", deviceSecret)
+	require.NoError(t, err)
+
+	calls := e.ctl.callsTo(http.MethodPost, "/v1/rooms/"+roomID+"/start")
+	require.Len(t, calls, 1)
+	assert.Empty(t, calls[0].auth)
+	assert.Equal(t, map[string]any{"device_secret": deviceSecret}, calls[0].body, "the display name goes into signaling")
+	assert.Equal(t, []string{"bob"}, e.stored(t, "dm").Joiners)
+	stop := e.api.eventsNamed("incoming_call_dismissed")
+	require.Len(t, stop, 1)
+	assert.Equal(t, "bob", stop[0].broadcast.UserId, "only the joiner's own sessions stop ringing")
+}
+
+func TestJoin_HostWithoutConnectionJoinsAsGuest(t *testing.T) {
+	e := newEnv(t)
+	e.seed(t, "dm", nil)
+	e.svc.Connections = fakeConnections{errs: map[string]error{"host": connection.ErrNotConnected}}
+
+	_, err := e.svc.Join(ctx, "dm", roomID, "host", deviceSecret)
+	require.NoError(t, err)
+
+	assert.Empty(t, e.ctl.callsTo(http.MethodPost, "/v1/rooms/"+roomID+"/start")[0].auth)
+}
+
+func TestJoin_NeedsTheRunningMeeting(t *testing.T) {
+	e := newEnv(t)
+
+	_, err := e.svc.Join(ctx, "dm", roomID, "bob", deviceSecret)
+	require.ErrorIs(t, err, ErrNoMeeting)
+
+	e.seed(t, "dm", nil)
+	_, err = e.svc.Join(ctx, "dm", "another-room", "bob", deviceSecret)
+	require.ErrorIs(t, err, ErrNoMeeting)
+
+	_, err = e.svc.Join(ctx, "dm", roomID, "carol", deviceSecret)
+	require.ErrorIs(t, err, ErrForbidden)
+	assert.Zero(t, e.ctl.callCount())
+}
+
+func TestEndByHost_EndsTheMeetingEverywhere(t *testing.T) {
+	e := newEnv(t)
+	am := e.seed(t, "dm", nil)
+
+	card, err := e.svc.EndByHost(ctx, "dm", "", "host")
+	require.NoError(t, err)
+
+	deletes := e.ctl.callsTo(http.MethodDelete, "/v1/events/"+eventID)
+	require.Len(t, deletes, 1, "deleting the event closes the room for everyone in it")
+	assert.Equal(t, "Bearer tok-host", deletes[0].auth)
+	assert.Nil(t, e.stored(t, "dm"))
+	require.NotNil(t, card)
+	assert.Equal(t, "ENDED", card.GetProp("status"))
+	assert.Equal(t, "ENDED", e.api.posts[am.PostID].GetProp("status"))
+	ended := e.api.eventsNamed("meeting_ended")
+	require.Len(t, ended, 1)
+	assert.Equal(t, "dm", ended[0].broadcast.ChannelId)
+	assert.Equal(t, roomID, ended[0].payload["room_id"])
+}
+
+func TestEndByHost_OnlyTheHostEndsOnlyItsMeeting(t *testing.T) {
+	e := newEnv(t)
+	e.seed(t, "dm", nil)
+
+	_, err := e.svc.EndByHost(ctx, "dm", "", "bob")
+	require.ErrorIs(t, err, ErrNotHost)
+	_, err = e.svc.EndByHost(ctx, "dm", "an-earlier-room", "host")
+	require.ErrorIs(t, err, ErrNoMeeting, "a stale card must not end the meeting that runs now")
+
+	assert.NotNil(t, e.stored(t, "dm"))
+	assert.Zero(t, e.ctl.callCount())
+}
+
+func TestEndByHost_EndsEvenWhenOpenTalkCannotBeTold(t *testing.T) {
+	cases := []struct {
+		name         string
+		notConnected bool
+		deleteStatus int
+		info         bool
+		want         string
+	}{
+		{name: "host disconnected", notConnected: true, want: "not connected to OpenTalk"},
+		{name: "controller error", deleteStatus: http.StatusInternalServerError, want: "deleting the OpenTalk event failed"},
+		{name: "event already gone", deleteStatus: http.StatusForbidden, info: true, want: "already deleted"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newEnv(t)
+			e.seed(t, "dm", nil)
+			if tc.notConnected {
+				e.svc.Connections = fakeConnections{errs: map[string]error{"host": connection.ErrNotConnected}}
+			}
+			if tc.deleteStatus != 0 {
+				e.ctl.fail["DELETE /v1/events/"+eventID] = tc.deleteStatus
+			}
+
+			card, err := e.svc.EndByHost(ctx, "dm", roomID, "host")
+
+			require.NoError(t, err)
+			assert.Equal(t, "ENDED", card.GetProp("status"))
+			assert.Nil(t, e.stored(t, "dm"))
+			assert.Len(t, e.api.eventsNamed("meeting_ended"), 1)
+			logged := e.api.warns
+			if tc.info {
+				logged = e.api.infos
+			}
+			assert.Contains(t, fmt.Sprint(logged), tc.want)
+		})
+	}
+}
+
+func TestEndByHost_RetriesAfterAConcurrentWrite(t *testing.T) {
+	e := newEnv(t)
+	e.seed(t, "dm", nil)
+	e.api.interfere = func() { require.NoError(t, e.svc.Heartbeat("dm", "host")) }
+
+	_, err := e.svc.EndByHost(ctx, "dm", roomID, "host")
+	require.NoError(t, err)
+
+	assert.Nil(t, e.stored(t, "dm"))
+	assert.Len(t, e.ctl.callsTo(http.MethodDelete, "/v1/events/"+eventID), 1)
+}
+
+func TestEndIfStale_EndsAtTheLastSignOfLife(t *testing.T) {
+	e := newEnv(t)
+	lastHeartbeat := time.Now().UTC().Add(-7 * time.Minute).Truncate(time.Second)
+	am := e.seed(t, "dm", func(am *store.ActiveMeeting) {
+		am.HostHeartbeatReceived = true
+		am.LastHeartbeat = lastHeartbeat
+	})
+
+	ended, err := e.svc.EndIfStale(ctx, "dm", func(*store.ActiveMeeting) bool { return true })
+	require.NoError(t, err)
+
+	require.NotNil(t, ended)
+	assert.Nil(t, e.stored(t, "dm"))
+	assert.Len(t, e.ctl.callsTo(http.MethodDelete, "/v1/events/"+eventID), 1, "a reaped meeting must close its OpenTalk room too")
+	assert.EqualValues(t, lastHeartbeat.Unix(), e.api.posts[am.PostID].GetProp("ended_at"))
+}
+
+func TestEndIfStale_KeepsAMeetingThatCameBackToLife(t *testing.T) {
+	e := newEnv(t)
+	e.seed(t, "dm", nil)
+	stale := func(am *store.ActiveMeeting) bool { return !am.HostHeartbeatReceived }
+
+	ended, err := e.svc.EndIfStale(ctx, "dm", func(*store.ActiveMeeting) bool { return false })
+	require.NoError(t, err)
+	assert.Nil(t, ended)
+
+	e.api.interfere = func() { require.NoError(t, e.svc.Heartbeat("dm", "host")) }
+	ended, err = e.svc.EndIfStale(ctx, "dm", stale)
+	require.NoError(t, err)
+	assert.Nil(t, ended, "a heartbeat between the check and the delete keeps the meeting")
+
+	assert.NotNil(t, e.stored(t, "dm"))
+	assert.Zero(t, e.ctl.callCount())
+}
+
+func TestDismiss_LastRecipientMakesTheCallMissed(t *testing.T) {
+	e := newEnv(t)
+	am := e.seed(t, "dm", nil)
+
+	outcome, card, err := e.svc.Dismiss(ctx, "dm", roomID, "bob")
+	require.NoError(t, err)
+
+	assert.Equal(t, Missed, outcome)
+	require.NotNil(t, card)
+	assert.Equal(t, "MISSED", card.GetProp("status"))
+	assert.Equal(t, "MISSED", e.api.posts[am.PostID].GetProp("status"))
+	assert.Nil(t, e.stored(t, "dm"))
+	assert.Len(t, e.ctl.callsTo(http.MethodDelete, "/v1/events/"+eventID), 1)
+	assert.Len(t, e.api.eventsNamed("meeting_ended"), 1)
+}
+
+// Bots and deactivated members can never decline, so the call is missed once the people did.
+func TestDismiss_GroupCallIsMissedOnceEveryPersonDeclined(t *testing.T) {
+	e := newEnv(t)
+	e.seed(t, "gm", nil)
+
+	outcome, _, err := e.svc.Dismiss(ctx, "gm", roomID, "bob")
+	require.NoError(t, err)
+	assert.Equal(t, Declined, outcome)
+	assert.Equal(t, []string{"bob"}, e.stored(t, "gm").Dismissed)
+
+	outcome, _, err = e.svc.Dismiss(ctx, "gm", roomID, "carol")
+	require.NoError(t, err)
+	assert.Equal(t, Missed, outcome)
+	assert.Nil(t, e.stored(t, "gm"))
+}
+
+func TestDismiss_AnsweredCallIsNeverMissed(t *testing.T) {
+	e := newEnv(t)
+	e.seed(t, "dm", nil)
+	_, err := e.svc.Join(ctx, "dm", roomID, "bob", deviceSecret)
+	require.NoError(t, err)
+
+	outcome, card, err := e.svc.Dismiss(ctx, "dm", roomID, "bob")
+	require.NoError(t, err)
+
+	assert.Equal(t, Declined, outcome)
+	assert.Nil(t, card)
+	assert.NotNil(t, e.stored(t, "dm"), "declining on another device after answering must not end the call")
+	assert.Empty(t, e.api.eventsNamed("meeting_ended"))
+}
+
+// A join recorded between the decline's read and its write wins: the call is no longer missed.
+func TestDismiss_LosesAgainstAConcurrentJoin(t *testing.T) {
+	e := newEnv(t)
+	e.seed(t, "dm", nil)
+	e.api.interfere = func() {
+		_, err := e.svc.recordJoin("dm", roomID, "bob")
+		require.NoError(t, err)
+	}
+
+	outcome, _, err := e.svc.Dismiss(ctx, "dm", roomID, "bob")
+	require.NoError(t, err)
+
+	assert.Equal(t, Declined, outcome)
+	assert.NotNil(t, e.stored(t, "dm"))
+}
+
+func TestDismiss_OnlyCallsCanBeDeclinedAndOnlyByRecipients(t *testing.T) {
+	e := newEnv(t)
+	e.seed(t, "town", nil)
+	e.seed(t, "dm", nil)
+
+	outcome, _, err := e.svc.Dismiss(ctx, "town", roomID, "bob")
+	require.NoError(t, err)
+	assert.Equal(t, NothingToDecline, outcome, "a channel meeting does not ring, so it cannot be declined")
+	assert.Empty(t, e.stored(t, "town").Dismissed)
+
+	outcome, _, err = e.svc.Dismiss(ctx, "dm", roomID, "host")
+	require.NoError(t, err)
+	assert.Equal(t, HostDeclined, outcome)
+
+	outcome, _, err = e.svc.Dismiss(ctx, "dm", "an-earlier-room", "bob")
+	require.NoError(t, err)
+	assert.Equal(t, NothingToDecline, outcome)
+
+	_, _, err = e.svc.Dismiss(ctx, "dm", roomID, "carol")
+	require.ErrorIs(t, err, ErrForbidden)
+
+	assert.Empty(t, e.stored(t, "dm").Dismissed)
+}
+
+func TestHeartbeat_HostAndJoinersKeepTheMeetingAlive(t *testing.T) {
+	for _, user := range []string{"host", "bob"} {
+		t.Run(user, func(t *testing.T) {
+			e := newEnv(t)
+			before := e.seed(t, "dm", func(am *store.ActiveMeeting) { am.Joiners = []string{"bob"} })
+
+			require.NoError(t, e.svc.Heartbeat("dm", user))
+
+			after := e.stored(t, "dm")
+			assert.True(t, after.HostHeartbeatReceived)
+			assert.True(t, after.LastHeartbeat.After(before.LastHeartbeat))
+		})
+	}
+}
+
+// A client that missed the end of an earlier meeting in the channel keeps heartbeating; it must
+// not keep the current meeting alive.
+func TestHeartbeat_OthersCannotKeepTheMeetingAlive(t *testing.T) {
+	e := newEnv(t)
+	e.seed(t, "gm", nil)
+	raw := e.api.kv["meeting_gm"]
+
+	require.NoError(t, e.svc.Heartbeat("gm", "bob"))
+	require.NoError(t, e.svc.Heartbeat("gm", "an-outsider"))
+
+	assert.Equal(t, raw, e.api.kv["meeting_gm"])
+}
+
+func TestHeartbeat_StoreFailureIsReported(t *testing.T) {
+	e := newEnv(t)
+	e.seed(t, "dm", nil)
+	e.api.interfere = func() { e.api.failKey = "meeting_dm" }
+
+	require.Error(t, e.svc.Heartbeat("dm", "host"))
+}
+
+func TestCard_OnlyMeetingCardsTheUserCanRead(t *testing.T) {
+	e := newEnv(t)
+	am := e.seed(t, "dm", nil)
+	other, appErr := e.api.CreatePost(&model.Post{ChannelId: "dm", UserId: "host", Message: "private"})
+	require.Nil(t, appErr)
+
+	assert.NotNil(t, e.svc.Card("dm", am.PostID, "bob"))
+	assert.Nil(t, e.svc.Card("dm", other.Id, "bob"), "not a meeting card")
+	assert.Nil(t, e.svc.Card("town", am.PostID, "bob"), "not in the named channel")
+	assert.Nil(t, e.svc.Card("dm", am.PostID, "carol"), "not readable by the caller")
+	assert.Nil(t, e.svc.Card("dm", "no-such-post", "bob"))
+}
+
+func TestListActive_RemovesRecordsItCannotDecrypt(t *testing.T) {
+	e := newEnv(t)
+	e.seed(t, "dm", nil)
+	foreign, err := crypto.Encrypt([]byte("another-key-of-at-least-32-bytes!"), []byte(`{}`), []byte("meeting_gm"))
+	require.NoError(t, err)
+	e.api.kv["meeting_gm"] = foreign
+	e.api.kv["user_info_v2_x"] = []byte("not a meeting")
+
+	list, err := e.svc.ListActive()
+	require.NoError(t, err)
+
+	require.Len(t, list, 1)
+	assert.Equal(t, "dm", list[0].ChannelID)
+	assert.NotContains(t, e.api.kv, "meeting_gm")
+	assert.Contains(t, e.api.kv, "user_info_v2_x")
+}

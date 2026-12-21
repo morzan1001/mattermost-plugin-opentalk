@@ -27,7 +27,7 @@ func TestJoin_PrintsRoomURL(t *testing.T) {
 		RoomID:    "room-9",
 		CreatedAt: time.Now(),
 	}
-	api.On("KVGet", mock.AnythingOfType("string")).Return(activeMeetingJSON(t, am), nil)
+	api.On("KVGet", mock.AnythingOfType("string")).Return(storedMeeting(t, am), nil)
 
 	h := newHandler(api)
 	h.FrontendURL = "https://opentalk.example"

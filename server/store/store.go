@@ -10,6 +10,9 @@ import (
 
 var ErrNotFound = errors.New("key not found in store")
 
+// ErrUndecryptable marks a stored record that no longer decrypts, typically after TokenEncryptionKey was regenerated.
+var ErrUndecryptable = errors.New("stored record does not decrypt with the current encryption key")
+
 // hashKey derives a fixed-length, prefix-stable KV key from a free-form
 // identifier. 16 hex chars of SHA-256 keep the key well below Mattermost's
 // 150-rune KV-key limit (model.KeyValueKeyMaxRunes = 150).

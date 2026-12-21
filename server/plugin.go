@@ -2,25 +2,20 @@ package main
 
 import (
 	"context"
-	"crypto/rand"
-	"encoding/hex"
-	"errors"
 	"fmt"
 	nethttp "net/http"
 	"strings"
-	"sync"
 	"sync/atomic"
 	"time"
 
 	"github.com/mattermost/mattermost/server/public/model"
 	"github.com/mattermost/mattermost/server/public/plugin"
-	"github.com/mattermost/mattermost/server/public/pluginapi"
 
 	"github.com/morzan1001/mattermost-plugin-opentalk/server/command"
 	"github.com/morzan1001/mattermost-plugin-opentalk/server/connection"
 	pluginhttp "github.com/morzan1001/mattermost-plugin-opentalk/server/http"
 	"github.com/morzan1001/mattermost-plugin-opentalk/server/i18n"
-	"github.com/morzan1001/mattermost-plugin-opentalk/server/opentalk"
+	"github.com/morzan1001/mattermost-plugin-opentalk/server/meeting"
 	"github.com/morzan1001/mattermost-plugin-opentalk/server/post"
 	"github.com/morzan1001/mattermost-plugin-opentalk/server/reaper"
 	"github.com/morzan1001/mattermost-plugin-opentalk/server/store"
@@ -37,8 +32,6 @@ const (
 type Plugin struct {
 	plugin.MattermostPlugin
 
-	client *pluginapi.Client
-
 	runtime atomic.Pointer[runtimeConfig]
 
 	botUserID string
@@ -46,48 +39,9 @@ type Plugin struct {
 	store *store.Store
 
 	reaper *reaper.Reaper
-
-	channelLocks sync.Map
-}
-
-// channelMembersOf pages through every member of a channel and returns the
-// flat list of user IDs. A single GetChannelMembers call is capped at 200 by
-// the Mattermost plugin API, so any channel larger than 200 members needs
-// pagination — without it the dismiss-quorum check silently truncated and
-// channel-broadcast loops missed users.
-func (p *Plugin) channelMembersOf(channelID string) []string {
-	const perPage = 200
-	const safetyCap = 10000
-	out := make([]string, 0, perPage)
-	for page := 0; len(out) < safetyCap; page++ {
-		members, err := p.API.GetChannelMembers(channelID, page, perPage)
-		if err != nil || len(members) == 0 {
-			return out
-		}
-		for _, m := range members {
-			out = append(out, m.UserId)
-		}
-		if len(members) < perPage {
-			return out
-		}
-	}
-	return out
-}
-
-// acquireChannelLock serialises in-process operations for a channel so the
-// LoadActiveMeeting -> external-service -> SaveActiveMeeting sequence in
-// MeetingsCreate / CreateMeeting cannot interleave with itself. CAS on
-// SaveActiveMeeting still protects cross-node races.
-func (p *Plugin) acquireChannelLock(channelID string) func() {
-	mu, _ := p.channelLocks.LoadOrStore(channelID, &sync.Mutex{})
-	m := mu.(*sync.Mutex)
-	m.Lock()
-	return m.Unlock
 }
 
 func (p *Plugin) OnActivate() error {
-	p.client = pluginapi.NewClient(p.API, p.Driver)
-
 	botID, err := p.API.EnsureBotUser(&model.Bot{
 		Username:    botUsername,
 		DisplayName: botDisplayName,
@@ -100,12 +54,7 @@ func (p *Plugin) OnActivate() error {
 
 	p.store = store.New(p.API)
 
-	// Heartbeat-driven reaper: stale meetings (no heartbeat for >5min) are
-	// ended within ~60s. The encryption key is resolved per-tick so a
-	// config rotation propagates without a restart.
-	p.reaper = reaper.New(p.API, p.store, p.endMeetingFromReaper,
-		func() []byte { return []byte(p.getConfiguration().TokenEncryptionKey) },
-		60*time.Second, 5*time.Minute)
+	p.reaper = reaper.New(p.API, p.currentMeetings, 60*time.Second, 5*time.Minute)
 	p.reaper.Start()
 
 	serverLocale := "en"
@@ -138,25 +87,14 @@ func (p *Plugin) ExecuteCommand(c *plugin.Context, args *model.CommandArgs) (*mo
 	}
 	cfg := rc.cfg
 	h := &command.Handler{
-		API:            p.API,
-		Store:          p.store,
-		Connections:    p.connections(rc),
-		EncryptionKey:  []byte(cfg.TokenEncryptionKey),
-		SiteURL:        p.getSiteURL(),
-		PluginID:       pluginID,
-		FrontendURL:    cfg.OpenTalkFrontendURL,
-		MeetingCreator: p.CreateMeeting,
-		OpenTalk:       rc.openTalk,
-		PostGetter: func(postID string) (*model.Post, error) {
-			mp, appErr := p.API.GetPost(postID)
-			if appErr != nil {
-				return nil, appErr
-			}
-			return mp, nil
-		},
-		PostUpdater: func(mp *model.Post) error {
-			return p.client.Post.UpdatePost(mp)
-		},
+		API:           p.API,
+		Store:         p.store,
+		Connections:   p.connections(rc),
+		EncryptionKey: []byte(cfg.TokenEncryptionKey),
+		SiteURL:       p.getSiteURL(),
+		PluginID:      pluginID,
+		FrontendURL:   cfg.OpenTalkFrontendURL,
+		Meetings:      p.meetings(rc),
 		Broadcaster: func(event string, payload map[string]any, b *model.WebsocketBroadcast) {
 			p.API.PublishWebSocketEvent(event, payload, b)
 		},
@@ -170,24 +108,7 @@ func (p *Plugin) OnDeactivate() error {
 	return nil
 }
 
-// endMeetingFromReaper transitions a stale meeting to ENDED status. MISSED is
-// reserved for the "all DM recipients declined before joining" path.
-func (p *Plugin) endMeetingFromReaper(am *store.ActiveMeeting) {
-	if am.PostID != "" {
-		if pp, appErr := p.API.GetPost(am.PostID); appErr == nil && pp != nil {
-			post.ApplyEndedStatus(pp, time.Now().UTC(), p.localeOf(am.HostUserID))
-			_ = p.client.Post.UpdatePost(pp)
-		}
-	}
-	_ = p.store.DeleteActiveMeeting(am.ChannelID)
-	_ = p.store.DeleteDismissals(am.ChannelID, am.RoomID)
-	p.API.PublishWebSocketEvent("meeting_ended", map[string]any{
-		"channel_id": am.ChannelID,
-		"room_id":    am.RoomID,
-	}, &model.WebsocketBroadcast{ChannelId: am.ChannelID})
-}
-
-// NotificationWillBePushed drops the standard push for the meeting bot post; notifyMeetingStarted's
+// NotificationWillBePushed drops the standard push for the meeting bot post; the plugin's own
 // call push has no PostType (SenderId cannot separate them, the bot authors both).
 // A non-nil return counts as a modification, so allowed pushes return nil.
 func (p *Plugin) NotificationWillBePushed(push *model.PushNotification, mmUserID string) (*model.PushNotification, string) {
@@ -227,6 +148,29 @@ func (p *Plugin) connections(rc *runtimeConfig) *connection.Manager {
 	}
 }
 
+func (p *Plugin) meetings(rc *runtimeConfig) *meeting.Service {
+	return &meeting.Service{
+		API:           p.API,
+		Store:         p.store,
+		EncryptionKey: []byte(rc.cfg.TokenEncryptionKey),
+		OpenTalk:      rc.openTalk,
+		Connections:   p.connections(rc),
+		BotUserID:     p.botUserID,
+		FrontendURL:   rc.cfg.OpenTalkFrontendURL,
+		WaitingRoom:   rc.cfg.DefaultWaitingRoom,
+		EnableSIP:     rc.cfg.DefaultEnableSIP,
+	}
+}
+
+// currentMeetings is nil while no valid configuration is published, which pauses the reaper.
+func (p *Plugin) currentMeetings() reaper.Meetings {
+	rc := p.runtime.Load()
+	if rc == nil {
+		return nil
+	}
+	return p.meetings(rc)
+}
+
 func (p *Plugin) getSiteURL() string {
 	cfg := p.API.GetConfig()
 	if cfg != nil && cfg.ServiceSettings.SiteURL != nil {
@@ -239,22 +183,6 @@ func splitScopes(s string) []string {
 	return strings.Fields(s)
 }
 
-// displayNameOf returns the user's preferred display name in this priority:
-// nickname > first+last > username. Falls back to username on any nil/empty.
-func displayNameOf(u *model.User) string {
-	if u == nil {
-		return ""
-	}
-	if nick := strings.TrimSpace(u.Nickname); nick != "" {
-		return nick
-	}
-	full := strings.TrimSpace(u.FirstName + " " + u.LastName)
-	if full != "" {
-		return full
-	}
-	return u.Username
-}
-
 // ServeHTTP routes plugin HTTP requests through the gorilla/mux-Router in
 // server/http. Returns 503 while no valid configuration has been loaded.
 func (p *Plugin) ServeHTTP(c *plugin.Context, w nethttp.ResponseWriter, r *nethttp.Request) {
@@ -264,295 +192,21 @@ func (p *Plugin) ServeHTTP(c *plugin.Context, w nethttp.ResponseWriter, r *netht
 		return
 	}
 
-	cfg := rc.cfg
 	handlers := &pluginhttp.Handlers{
-		Store:         p.store,
-		OIDC:          rc.oidc,
-		EncryptionKey: []byte(cfg.TokenEncryptionKey),
+		Store: p.store,
+		OIDC:  rc.oidc,
 		BroadcastFunc: func(event string, payload map[string]any, b *model.WebsocketBroadcast) {
 			p.API.PublishWebSocketEvent(event, payload, b)
 		},
-
 		Connections:   p.connections(rc),
-		OpenTalk:      rc.openTalk,
-		RoomserverURL: cfg.OpenTalkRoomserverURL,
-		Defaults: pluginhttp.MeetingDefaults{
-			EnableSIP:   cfg.DefaultEnableSIP,
-			WaitingRoom: cfg.DefaultWaitingRoom,
-		},
-
-		BotUserID:   p.botUserID,
-		FrontendURL: cfg.OpenTalkFrontendURL,
-		// pluginapi.Post.CreatePost mutates in-place; adapt to (post, error) shape.
-		CreatePost: func(mp *model.Post) (*model.Post, error) {
-			if err := p.client.Post.CreatePost(mp); err != nil {
-				return nil, err
-			}
-			return mp, nil
-		},
-		HostUsernameOf: func(mmUserID string) string {
-			u, err := p.API.GetUser(mmUserID)
-			if err != nil || u == nil {
-				return ""
-			}
-			return u.Username
-		},
-		HostDisplayNameOf: func(mmUserID string) string {
-			u, err := p.API.GetUser(mmUserID)
-			if err != nil || u == nil {
-				return ""
-			}
-			return displayNameOf(u)
-		},
-		LocaleOf: p.localeOf,
-
-		PostGetter: func(postID string) (*model.Post, error) {
-			pp, appErr := p.API.GetPost(postID)
-			if appErr != nil {
-				return nil, appErr
-			}
-			return pp, nil
-		},
-		PostUpdater: func(mp *model.Post) error {
-			return p.client.Post.UpdatePost(mp)
-		},
-
-		ChannelMembersOf: func(channelID string) []string {
-			return p.channelMembersOf(channelID)
-		},
-		IsChannelMember: func(channelID, mmUserID string) bool {
-			if channelID == "" || mmUserID == "" {
-				return false
-			}
-			m, err := p.API.GetChannelMember(channelID, mmUserID)
-			return err == nil && m != nil
-		},
-		AcquireChannelLock:   p.acquireChannelLock,
-		NotifyMeetingStarted: p.notifyMeetingStarted,
-		IsDMChannel: func(channelID string) bool {
-			ch, err := p.API.GetChannel(channelID)
-			if err != nil || ch == nil {
-				return false
-			}
-			return ch.Type == model.ChannelTypeDirect || ch.Type == model.ChannelTypeGroup
-		},
+		Meetings:      p.meetings(rc),
+		RoomserverURL: rc.cfg.OpenTalkRoomserverURL,
+		LocaleOf:      p.localeOf,
 		LogWarn: func(msg string, args ...any) {
 			p.API.LogWarn(msg, args...)
 		},
 	}
 	pluginhttp.NewRouter(handlers).ServeHTTP(w, r)
-}
-
-// CreateMeeting provisions an OpenTalk event + bot post for channelID on
-// behalf of mmUserID.
-func (p *Plugin) CreateMeeting(channelID, mmUserID string) (*store.ActiveMeeting, error) {
-	rc := p.runtime.Load()
-	cfg := rc.cfg
-
-	release := p.acquireChannelLock(channelID)
-	defer release()
-
-	encKey := []byte(cfg.TokenEncryptionKey)
-	if existing, lErr := p.store.LoadActiveMeeting(encKey, channelID); lErr == nil && existing != nil {
-		return existing, store.ErrMeetingAlreadyActive
-	}
-
-	deviceSecret, err := generateDeviceSecret()
-	if err != nil {
-		return nil, err
-	}
-
-	ot := rc.openTalk
-
-	hostUsername := mmUserID
-	hostDisplayName := mmUserID
-	hostLocale := ""
-	if u, err := p.API.GetUser(mmUserID); err == nil && u != nil {
-		hostUsername = u.Username
-		hostDisplayName = displayNameOf(u)
-		hostLocale = u.Locale
-	}
-
-	guestAccess := opentalk.GuestAccessDirectAccess
-	if cfg.DefaultWaitingRoom {
-		guestAccess = opentalk.GuestAccessWaitingRoom
-	}
-	var token string
-	var event *opentalk.Event
-	err = p.connections(rc).WithAccessToken(context.Background(), mmUserID, func(tok string) error {
-		var cErr error
-		token = tok
-		event, cErr = ot.CreateEvent(tok, opentalk.CreateEventRequest{
-			Title: i18n.T(hostLocale, i18n.Translatable{
-				DE: "Mattermost-Meeting",
-				EN: "Mattermost meeting",
-			}),
-			GuestAccess: guestAccess,
-		})
-		return cErr
-	})
-	if err != nil {
-		return nil, fmt.Errorf("create event: %w", err)
-	}
-
-	if _, err := ot.StartRoom(token, event.Room.ID, opentalk.StartRequest{DeviceSecret: deviceSecret}); err != nil {
-		return nil, fmt.Errorf("start room: %w", err)
-	}
-
-	am := &store.ActiveMeeting{
-		ChannelID:     channelID,
-		EventID:       event.ID,
-		RoomID:        event.Room.ID,
-		HostUserID:    mmUserID,
-		CreatedAt:     time.Now().UTC(),
-		LastHeartbeat: time.Now().UTC(),
-		EnableSIP:     cfg.DefaultEnableSIP,
-	}
-	if err := p.store.CreateActiveMeetingAtomic(encKey, am); err != nil {
-		if errors.Is(err, store.ErrMeetingAlreadyActive) {
-			if dErr := ot.DeleteEvent(token, event.ID); dErr != nil {
-				p.API.LogWarn("[opentalk] rollback DeleteEvent failed", "event", event.ID, "err", dErr.Error())
-			}
-			if existing, lErr := p.store.LoadActiveMeeting(encKey, channelID); lErr == nil && existing != nil {
-				return existing, store.ErrMeetingAlreadyActive
-			}
-			return nil, store.ErrMeetingAlreadyActive
-		}
-		return nil, fmt.Errorf("persist meeting: %w", err)
-	}
-
-	ch, chErr := p.API.GetChannel(channelID)
-	isDM := chErr == nil && ch != nil &&
-		(ch.Type == model.ChannelTypeDirect || ch.Type == model.ChannelTypeGroup)
-
-	botPost := post.BuildMeetingPost(am, cfg.OpenTalkFrontendURL, hostUsername, hostDisplayName, hostLocale, isDM)
-	botPost.UserId = p.botUserID
-	if err := p.client.Post.CreatePost(botPost); err != nil {
-		return nil, fmt.Errorf("post meeting card: %w", err)
-	}
-	am.PostID = botPost.Id
-	if err := p.store.SaveActiveMeeting(encKey, am); err != nil {
-		return nil, fmt.Errorf("persist meeting (with post_id): %w", err)
-	}
-
-	p.notifyMeetingStarted(am)
-
-	return am, nil
-}
-
-// notifyMeetingStarted is the single entry point for "a meeting just became
-// joinable" notifications. Both the HTTP MeetingsCreate path and the
-// slash-command path funnel through here so DMs always ring the recipients,
-// not only when the meeting is started via /opentalk start. Safe to call
-// more than once for the same meeting (e.g. on a header-button click while
-// a stale meeting is still in KV) — the receiving webapp reduces to the
-// newest ring per channel.
-func (p *Plugin) notifyMeetingStarted(am *store.ActiveMeeting) {
-	if am == nil {
-		return
-	}
-	ch, chErr := p.API.GetChannel(am.ChannelID)
-	if chErr != nil || ch == nil {
-		return
-	}
-
-	hostName := am.HostUserID
-	if u, uErr := p.API.GetUser(am.HostUserID); uErr == nil && u != nil {
-		hostName = displayNameOf(u)
-	}
-
-	payload := map[string]any{
-		"channel_id":   am.ChannelID,
-		"room_id":      am.RoomID,
-		"host_user_id": am.HostUserID,
-		"host_name":    hostName,
-		"post_id":      am.PostID,
-	}
-
-	isDM := ch.Type == model.ChannelTypeDirect || ch.Type == model.ChannelTypeGroup
-	if !isDM {
-		// Channel meeting: passive toast for everyone else.
-		p.API.PublishWebSocketEvent("meeting_started", payload, &model.WebsocketBroadcast{
-			ChannelId: am.ChannelID,
-			OmitUsers: map[string]bool{am.HostUserID: true},
-		})
-		return
-	}
-
-	members := p.channelMembersOf(am.ChannelID)
-	recipients := make([]string, 0, len(members))
-	for _, uid := range members {
-		if uid != am.HostUserID {
-			recipients = append(recipients, uid)
-		}
-	}
-
-	// Defense-in-depth: fire both ChannelId- and UserId-scoped broadcasts.
-	// Either path on its own has cluster / cache edge cases under which MM
-	// silently drops the event; sending via both gives us two independent
-	// delivery routes. The webapp reducer is idempotent on channelID so a
-	// double-delivery is harmless.
-	p.API.PublishWebSocketEvent("incoming_call", payload, &model.WebsocketBroadcast{
-		ChannelId: am.ChannelID,
-		OmitUsers: map[string]bool{am.HostUserID: true},
-	})
-	for _, uid := range recipients {
-		p.API.PublishWebSocketEvent("incoming_call", payload, &model.WebsocketBroadcast{
-			UserId: uid,
-		})
-	}
-	p.API.LogInfo("[opentalk] incoming_call broadcast",
-		"channel_id", am.ChannelID,
-		"room_id", am.RoomID,
-		"recipients", strings.Join(recipients, ","),
-	)
-
-	// Respect the server's push privacy setting: with generic contents the
-	// sender's name must not appear in the push payload.
-	pushContents := model.FullNotification
-	if mmCfg := p.API.GetConfig(); mmCfg != nil && mmCfg.EmailSettings.PushNotificationContents != nil {
-		pushContents = *mmCfg.EmailSettings.PushNotificationContents
-	}
-	generic := pushContents == model.GenericNotification || pushContents == model.GenericNoChannelNotification
-
-	// Best-effort push notification per recipient; skip DND users.
-	for _, uid := range recipients {
-		status, _ := p.API.GetUserStatus(uid)
-		if status != nil && status.Status == model.StatusDnd {
-			continue
-		}
-		message := i18n.T(p.localeOf(uid), i18n.Translatable{
-			DE: "Anruf von " + hostName,
-			EN: "Incoming call from " + hostName,
-		})
-		if generic {
-			message = i18n.T(p.localeOf(uid), i18n.Translatable{
-				DE: "Eingehender Anruf",
-				EN: "Incoming call",
-			})
-		}
-		// Leave PostType empty: NotificationWillBePushed drops pushes typed as the meeting post.
-		push := &model.PushNotification{
-			Version:     model.PushMessageV2,
-			Type:        model.PushTypeMessage,
-			TeamId:      ch.TeamId,
-			ChannelId:   am.ChannelID,
-			SenderId:    p.botUserID,
-			ChannelType: ch.Type,
-			Message:     message,
-		}
-		if pErr := p.API.SendPushNotification(push, uid); pErr != nil {
-			p.API.LogWarn("[opentalk] push failed", "user", uid, "err", pErr.Error())
-		}
-	}
-}
-
-func generateDeviceSecret() (string, error) {
-	b := make([]byte, 32)
-	if _, err := rand.Read(b); err != nil {
-		return "", fmt.Errorf("generate device secret: %w", err)
-	}
-	return hex.EncodeToString(b), nil
 }
 
 // localeOf returns the user's MM locale for i18n lookups. Empty string

@@ -3,6 +3,7 @@ package command
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 
@@ -10,7 +11,7 @@ import (
 	"github.com/mattermost/mattermost/server/public/plugin"
 
 	"github.com/morzan1001/mattermost-plugin-opentalk/server/i18n"
-	"github.com/morzan1001/mattermost-plugin-opentalk/server/opentalk"
+	"github.com/morzan1001/mattermost-plugin-opentalk/server/meeting"
 	"github.com/morzan1001/mattermost-plugin-opentalk/server/store"
 )
 
@@ -23,6 +24,12 @@ type Connections interface {
 	Disconnect(ctx context.Context, mmUserID string) error
 }
 
+// Meetings is the meeting lifecycle, implemented by meeting.Service.
+type Meetings interface {
+	Create(ctx context.Context, channelID, hostID, deviceSecret string) (*meeting.Started, error)
+	EndByHost(ctx context.Context, channelID, roomID, userID string) (*model.Post, error)
+}
+
 // Handler bundles the dependencies needed by /opentalk subcommands.
 type Handler struct {
 	API           plugin.API
@@ -33,15 +40,7 @@ type Handler struct {
 	PluginID      string
 	FrontendURL   string
 
-	MeetingCreator func(channelID, mmUserID string) (*store.ActiveMeeting, error)
-
-	// OpenTalk lets /opentalk end delete the OpenTalk event, mirroring the
-	// HTTP end path. It may be nil; the caller then skips it.
-	OpenTalk *opentalk.Client
-
-	PostGetter func(postID string) (*model.Post, error)
-
-	PostUpdater func(p *model.Post) error
+	Meetings Meetings
 
 	Broadcaster func(event string, payload map[string]any, broadcast *model.WebsocketBroadcast)
 
@@ -117,14 +116,12 @@ func ephemeral(msg string) *model.CommandResponse {
 // each subcommand phrase the "no meeting" case in its own words.
 func (h *Handler) requireActiveMeeting(channelID, locale string, notFound i18n.Translatable) (*store.ActiveMeeting, *model.CommandResponse) {
 	am, err := h.Store.LoadActiveMeeting(h.EncryptionKey, channelID)
-	if err == store.ErrNotFound {
+	if errors.Is(err, store.ErrNotFound) || errors.Is(err, store.ErrUndecryptable) {
 		return nil, ephemeral(i18n.T(locale, notFound))
 	}
 	if err != nil {
-		return nil, ephemeral(fmt.Sprintf(i18n.T(locale, i18n.Translatable{
-			DE: "Lookup fehlgeschlagen: %v",
-			EN: "Lookup failed: %v",
-		}), err))
+		h.API.LogWarn("[opentalk] loading the channel's meeting failed", "channel", channelID, "err", err.Error())
+		return nil, ephemeral(i18n.T(locale, tryAgainLater))
 	}
 	return am, nil
 }

@@ -1,7 +1,8 @@
 package reaper
 
 import (
-	"encoding/json"
+	"context"
+	"errors"
 	"sync"
 	"testing"
 	"time"
@@ -15,202 +16,138 @@ import (
 	"github.com/morzan1001/mattermost-plugin-opentalk/server/store"
 )
 
-// ---------------------------------------------------------------------------
-// Mock helpers
-// ---------------------------------------------------------------------------
-
-// meetingBytes serialises an ActiveMeeting to JSON as stored by store.Store.
-func meetingBytes(t *testing.T, am *store.ActiveMeeting) []byte {
-	t.Helper()
-	b, err := json.Marshal(am)
-	require.NoError(t, err)
-	return b
+// fakeMeetings lists meetings and ends those whose current state, by default the listed one, is stale.
+type fakeMeetings struct {
+	mu      sync.Mutex
+	list    []*store.ActiveMeeting
+	listErr error
+	// current overrides the state EndIfStale decides on, per channel.
+	current map[string]*store.ActiveMeeting
+	endErr  error
+	ended   []string
 }
 
-// meetingKVKey returns the KV key for a channel meeting, mirroring
-// store.meetingKey (unexported in the store package).
-func meetingKVKey(channelID string) string {
-	return "meeting_" + channelID
+func (f *fakeMeetings) ListActive() ([]*store.ActiveMeeting, error) {
+	return f.list, f.listErr
 }
 
-// mockLeaderAcquire wires the API so the reaper's leader-election always wins.
-func mockLeaderAcquire(api *plugintest.API) {
+func (f *fakeMeetings) EndIfStale(_ context.Context, channelID string, stale func(*store.ActiveMeeting) bool) (*store.ActiveMeeting, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.endErr != nil {
+		return nil, f.endErr
+	}
+	am, ok := f.current[channelID]
+	if !ok {
+		for _, listed := range f.list {
+			if listed.ChannelID == channelID {
+				am = listed
+			}
+		}
+	}
+	if am == nil || !stale(am) {
+		return nil, nil
+	}
+	f.ended = append(f.ended, channelID)
+	return am, nil
+}
+
+func leaderAPI() *plugintest.API {
+	api := &plugintest.API{}
 	api.On("KVGet", leaderKey).Return([]byte(nil), (*model.AppError)(nil))
 	api.On("KVSetWithOptions", leaderKey, mock.Anything, mock.AnythingOfType("model.PluginKVSetOptions")).
 		Return(true, (*model.AppError)(nil))
-}
-
-// setupAPIWithMeetings wires a plugintest.API to return the given meetings
-// from KVList + KVGet, simulating how store.Store.ListActiveMeetings works.
-// Non-meeting keys returned by KVList are ignored by the store.
-func setupAPIWithMeetings(t *testing.T, meetings []*store.ActiveMeeting) *plugintest.API {
-	t.Helper()
-	api := &plugintest.API{}
-	mockLeaderAcquire(api)
-
-	keys := make([]string, 0, len(meetings))
-	for _, am := range meetings {
-		keys = append(keys, meetingKVKey(am.ChannelID))
-	}
-	api.On("KVList", 0, 200).Return(keys, nil).Once()
-	api.On("KVList", 1, 200).Return([]string{}, nil).Maybe()
-
-	for _, am := range meetings {
-		api.On("KVGet", meetingKVKey(am.ChannelID)).Return(meetingBytes(t, am), nil)
-	}
-
+	api.On("LogInfo", mock.AnythingOfType("string"), mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything).
+		Return().Maybe()
 	return api
 }
 
-// ---------------------------------------------------------------------------
-// Tests
-// ---------------------------------------------------------------------------
-
-func TestRunOnce_EmptyStore(t *testing.T) {
-	api := &plugintest.API{}
-	mockLeaderAcquire(api)
-	api.On("KVList", 0, 200).Return([]string{}, nil)
-
-	s := store.New(api)
-	var ended []*store.ActiveMeeting
-	r := New(api, s, func(am *store.ActiveMeeting) { ended = append(ended, am) },
-		func() []byte { return nil },
-		time.Minute, 5*time.Minute)
-
-	r.RunOnce()
-
-	assert.Empty(t, ended, "empty store: no meetings should be ended")
+func newReaper(api *plugintest.API, m *fakeMeetings) *Reaper {
+	return New(api, func() Meetings { return m }, time.Minute, 5*time.Minute)
 }
 
-func TestRunOnce_FreshMeeting_NotEnded(t *testing.T) {
-	fresh := &store.ActiveMeeting{
-		ChannelID:             "ch-fresh",
-		RoomID:                "room-fresh",
-		LastHeartbeat:         time.Now().UTC(), // just now → fresh
-		HostHeartbeatReceived: true,
-	}
-
-	api := setupAPIWithMeetings(t, []*store.ActiveMeeting{fresh})
-
-	s := store.New(api)
-	var ended []*store.ActiveMeeting
-	r := New(api, s, func(am *store.ActiveMeeting) { ended = append(ended, am) },
-		func() []byte { return nil },
-		time.Minute, 5*time.Minute)
-
-	r.RunOnce()
-
-	assert.Empty(t, ended, "fresh meeting should not be ended")
-}
-
-func TestRunOnce_StaleMeeting_Ended(t *testing.T) {
-	stale := &store.ActiveMeeting{
-		ChannelID:             "ch-stale",
-		RoomID:                "room-stale",
-		LastHeartbeat:         time.Now().UTC().Add(-10 * time.Minute), // 10 min ago
-		HostHeartbeatReceived: true,
-	}
-
-	api := setupAPIWithMeetings(t, []*store.ActiveMeeting{stale})
-	api.On("LogInfo",
-		mock.AnythingOfType("string"),
-		mock.Anything, mock.Anything,
-		mock.Anything, mock.Anything,
-		mock.Anything, mock.Anything,
-	).Return()
-
-	s := store.New(api)
-	var ended []*store.ActiveMeeting
-	r := New(api, s, func(am *store.ActiveMeeting) { ended = append(ended, am) },
-		func() []byte { return nil },
-		time.Minute, 5*time.Minute) // staleness = 5 min
-
-	r.RunOnce()
-
-	require.Len(t, ended, 1)
-	assert.Equal(t, "ch-stale", ended[0].ChannelID)
-}
-
-func TestRunOnce_MixedMeetings_OnlyStaleEnded(t *testing.T) {
+func TestRunOnce_EndsOnlyStaleMeetings(t *testing.T) {
 	now := time.Now().UTC()
-	fresh := &store.ActiveMeeting{
-		ChannelID:             "ch-1",
-		RoomID:                "room-1",
-		LastHeartbeat:         now, // just now
-		HostHeartbeatReceived: true,
-	}
-	stale := &store.ActiveMeeting{
-		ChannelID:             "ch-2",
-		RoomID:                "room-2",
-		LastHeartbeat:         now.Add(-20 * time.Minute), // 20 min ago
-		HostHeartbeatReceived: true,
-	}
+	m := &fakeMeetings{list: []*store.ActiveMeeting{
+		{ChannelID: "fresh", LastHeartbeat: now, HostHeartbeatReceived: true},
+		{ChannelID: "stale", LastHeartbeat: now.Add(-10 * time.Minute), HostHeartbeatReceived: true},
+		// No heartbeat yet, but younger than the pre-heartbeat grace although older than the staleness.
+		{ChannelID: "young", CreatedAt: now.Add(-10 * time.Minute), LastHeartbeat: now.Add(-10 * time.Minute)},
+		{ChannelID: "old", CreatedAt: now.Add(-31 * time.Minute)},
+		// A fresh heartbeat keeps an old meeting.
+		{ChannelID: "long", CreatedAt: now.Add(-2 * time.Hour), LastHeartbeat: now.Add(-time.Minute), HostHeartbeatReceived: true},
+	}}
 
-	api := setupAPIWithMeetings(t, []*store.ActiveMeeting{fresh, stale})
-	api.On("LogInfo",
-		mock.AnythingOfType("string"),
-		mock.Anything, mock.Anything,
-		mock.Anything, mock.Anything,
-		mock.Anything, mock.Anything,
-	).Return()
+	newReaper(leaderAPI(), m).RunOnce()
 
-	s := store.New(api)
-	var ended []*store.ActiveMeeting
-	r := New(api, s, func(am *store.ActiveMeeting) { ended = append(ended, am) },
-		func() []byte { return nil },
-		time.Minute, 5*time.Minute)
-
-	r.RunOnce()
-
-	require.Len(t, ended, 1, "only the stale meeting should be ended")
-	assert.Equal(t, "ch-2", ended[0].ChannelID)
+	assert.ElementsMatch(t, []string{"stale", "old"}, m.ended)
 }
 
-func TestRunOnce_ListActiveMeetingsError_LogsWarnDoesNotPanic(t *testing.T) {
+// A heartbeat between the listing and the end must keep the meeting: the decision is taken again on the stored state.
+func TestRunOnce_DecidesAgainOnTheStoredState(t *testing.T) {
+	now := time.Now().UTC()
+	m := &fakeMeetings{
+		list:    []*store.ActiveMeeting{{ChannelID: "ch", LastHeartbeat: now.Add(-10 * time.Minute), HostHeartbeatReceived: true}},
+		current: map[string]*store.ActiveMeeting{"ch": {ChannelID: "ch", LastHeartbeat: now, HostHeartbeatReceived: true}},
+	}
+
+	newReaper(leaderAPI(), m).RunOnce()
+
+	assert.Empty(t, m.ended)
+}
+
+// Without a configuration the encryption key is missing, and every record would look like an orphan.
+func TestRunOnce_DoesNothingWithoutAConfiguration(t *testing.T) {
 	api := &plugintest.API{}
-	mockLeaderAcquire(api)
-	api.On("KVList", 0, 200).Return(
-		[]string(nil),
-		&model.AppError{Message: "kv list failed"},
-	)
-	api.On("LogWarn",
-		mock.AnythingOfType("string"),
-		mock.Anything, mock.Anything,
-	).Return()
 
-	s := store.New(api)
-	var ended []*store.ActiveMeeting
-	r := New(api, s, func(am *store.ActiveMeeting) { ended = append(ended, am) },
-		func() []byte { return nil },
-		time.Minute, 5*time.Minute)
+	New(api, func() Meetings { return nil }, time.Minute, 5*time.Minute).RunOnce()
 
-	assert.NotPanics(t, func() { r.RunOnce() })
-	assert.Empty(t, ended)
-	api.AssertCalled(t, "LogWarn", mock.AnythingOfType("string"), mock.Anything, mock.Anything)
+	api.AssertNotCalled(t, "KVGet", mock.Anything)
+	api.AssertNotCalled(t, "KVSetWithOptions", mock.Anything, mock.Anything, mock.Anything)
+}
+
+// Only the node holding the lease reaps, so one cluster node runs the pass per tick.
+func TestRunOnce_NonLeaderDoesNotReap(t *testing.T) {
+	api := &plugintest.API{}
+	api.On("KVGet", leaderKey).Return([]byte("other-node"), (*model.AppError)(nil))
+	m := &fakeMeetings{list: []*store.ActiveMeeting{{ChannelID: "stale", HostHeartbeatReceived: true}}}
+
+	newReaper(api, m).RunOnce()
+
+	assert.Empty(t, m.ended)
+}
+
+func TestRunOnce_FailuresAreLogged(t *testing.T) {
+	t.Run("listing", func(t *testing.T) {
+		api := leaderAPI()
+		api.On("LogWarn", "[opentalk] reaper: listing the meetings failed", "err", "kv list failed").Return().Once()
+
+		newReaper(api, &fakeMeetings{listErr: errors.New("kv list failed")}).RunOnce()
+		api.AssertExpectations(t)
+	})
+	t.Run("ending", func(t *testing.T) {
+		api := leaderAPI()
+		api.On("LogWarn", "[opentalk] reaper: ending a stale meeting failed", "channel_id", "a", "err", "kv down").Return().Once()
+		api.On("LogWarn", "[opentalk] reaper: ending a stale meeting failed", "channel_id", "b", "err", "kv down").Return().Once()
+		m := &fakeMeetings{
+			list:   []*store.ActiveMeeting{{ChannelID: "a", HostHeartbeatReceived: true}, {ChannelID: "b", HostHeartbeatReceived: true}},
+			endErr: errors.New("kv down"),
+		}
+
+		newReaper(api, m).RunOnce()
+		api.AssertExpectations(t)
+	})
 }
 
 func TestStartStop_Idempotent(t *testing.T) {
-	api := &plugintest.API{}
-	api.On("KVGet", leaderKey).Return([]byte(nil), (*model.AppError)(nil)).Maybe()
-	api.On("KVSetWithOptions", leaderKey, mock.Anything, mock.AnythingOfType("model.PluginKVSetOptions")).
-		Return(true, (*model.AppError)(nil)).Maybe()
-	api.On("KVList", 0, 200).Return([]string{}, nil).Maybe()
+	api := leaderAPI()
+	r := New(api, func() Meetings { return &fakeMeetings{} }, 50*time.Millisecond, 5*time.Minute)
 
-	s := store.New(api)
-	r := New(api, s, func(*store.ActiveMeeting) {},
-		func() []byte { return nil },
-		50*time.Millisecond, 5*time.Minute)
-
-	// Double Start — second call must be a no-op, not a panic or double launch.
 	assert.NotPanics(t, func() {
 		r.Start()
 		r.Start()
 	})
-
-	// Give the goroutine a moment to settle.
 	time.Sleep(10 * time.Millisecond)
-
-	// Double Stop — second call must be a no-op.
 	assert.NotPanics(t, func() {
 		r.Stop()
 		r.Stop()
@@ -218,18 +155,9 @@ func TestStartStop_Idempotent(t *testing.T) {
 }
 
 // TestStartStop_ConcurrentSafe exercises Start/Stop under the race detector.
-// Run with: go test -race ./server/reaper/...
 func TestStartStop_ConcurrentSafe(t *testing.T) {
-	api := &plugintest.API{}
-	api.On("KVGet", leaderKey).Return([]byte(nil), (*model.AppError)(nil)).Maybe()
-	api.On("KVSetWithOptions", leaderKey, mock.Anything, mock.AnythingOfType("model.PluginKVSetOptions")).
-		Return(true, (*model.AppError)(nil)).Maybe()
-	api.On("KVList", 0, 200).Return([]string{}, nil).Maybe()
-
-	s := store.New(api)
-	r := New(api, s, func(*store.ActiveMeeting) {},
-		func() []byte { return nil },
-		50*time.Millisecond, 5*time.Minute)
+	api := leaderAPI()
+	r := New(api, func() Meetings { return &fakeMeetings{} }, 50*time.Millisecond, 5*time.Minute)
 
 	var wg sync.WaitGroup
 	for range 4 {
@@ -240,180 +168,5 @@ func TestStartStop_ConcurrentSafe(t *testing.T) {
 		})
 	}
 	wg.Wait()
-}
-
-// TestRunOnce_PreHeartbeat_StaleByOldRule_KeptByGrace covers the case where
-// no webapp heartbeat has been received yet and the meeting's LastHeartbeat
-// is already older than the existing 5-min staleness window — but CreatedAt
-// is younger than the new 30-min grace window. The grace branch must keep it.
-func TestRunOnce_PreHeartbeat_StaleByOldRule_KeptByGrace(t *testing.T) {
-	now := time.Now().UTC()
-	young := &store.ActiveMeeting{
-		ChannelID:             "ch-grace",
-		RoomID:                "room-grace",
-		CreatedAt:             now.Add(-10 * time.Minute),
-		LastHeartbeat:         now.Add(-10 * time.Minute),
-		HostHeartbeatReceived: false,
-	}
-
-	api := setupAPIWithMeetings(t, []*store.ActiveMeeting{young})
-
-	s := store.New(api)
-	var ended []*store.ActiveMeeting
-	r := New(api, s, func(am *store.ActiveMeeting) { ended = append(ended, am) },
-		func() []byte { return nil },
-		time.Minute, 5*time.Minute)
-
-	r.RunOnce()
-
-	assert.Empty(t, ended,
-		"pre-heartbeat meeting under the 30-min grace must not be ended even though LastHeartbeat is older than the 5-min staleness")
-}
-
-// TestRunOnce_PreHeartbeat_OldEnough_Ended covers the case where no webapp
-// heartbeat has been received and the meeting is older than the pre-heartbeat
-// grace window — must be ended.
-func TestRunOnce_PreHeartbeat_OldEnough_Ended(t *testing.T) {
-	stale := &store.ActiveMeeting{
-		ChannelID:             "ch-old",
-		RoomID:                "room-old",
-		CreatedAt:             time.Now().UTC().Add(-31 * time.Minute), // older than 30m grace
-		LastHeartbeat:         time.Now().UTC().Add(-31 * time.Minute),
-		HostHeartbeatReceived: false,
-	}
-
-	api := setupAPIWithMeetings(t, []*store.ActiveMeeting{stale})
-	api.On("LogInfo",
-		mock.AnythingOfType("string"),
-		mock.Anything, mock.Anything,
-		mock.Anything, mock.Anything,
-		mock.Anything, mock.Anything,
-	).Return()
-
-	s := store.New(api)
-	var ended []*store.ActiveMeeting
-	r := New(api, s, func(am *store.ActiveMeeting) { ended = append(ended, am) },
-		func() []byte { return nil },
-		time.Minute, 5*time.Minute)
-
-	r.RunOnce()
-
-	require.Len(t, ended, 1)
-	assert.Equal(t, "ch-old", ended[0].ChannelID)
-}
-
-// TestRunOnce_NonLeader_NoReap verifies that a node which loses the
-// leader-election CAS does not touch ActiveMeetings, so only one cluster node
-// runs the mutation pass per tick.
-func TestRunOnce_NonLeader_NoReap(t *testing.T) {
-	api := &plugintest.API{}
-	api.On("KVGet", leaderKey).Return([]byte("other-node"), (*model.AppError)(nil))
-	api.On("KVSetWithOptions", leaderKey, mock.Anything, mock.AnythingOfType("model.PluginKVSetOptions")).
-		Return(false, (*model.AppError)(nil))
-
-	s := store.New(api)
-	var ended []*store.ActiveMeeting
-	r := New(api, s, func(am *store.ActiveMeeting) { ended = append(ended, am) },
-		func() []byte { return nil },
-		time.Minute, 5*time.Minute)
-
-	r.RunOnce()
-
-	assert.Empty(t, ended)
-	api.AssertNotCalled(t, "KVList", mock.Anything, mock.Anything)
-}
-
-// TestRunOnce_PostHeartbeat_FreshHeartbeat_NotEnded covers a meeting where
-// the webapp has heartbeat at least once and the heartbeat is recent — the
-// existing 5-minute staleness path must keep it alive even if CreatedAt is old.
-func TestRunOnce_PostHeartbeat_FreshHeartbeat_NotEnded(t *testing.T) {
-	old := &store.ActiveMeeting{
-		ChannelID:             "ch-active",
-		RoomID:                "room-active",
-		CreatedAt:             time.Now().UTC().Add(-2 * time.Hour), // very old
-		LastHeartbeat:         time.Now().UTC(),                     // beat just now
-		HostHeartbeatReceived: true,
-	}
-
-	api := setupAPIWithMeetings(t, []*store.ActiveMeeting{old})
-
-	s := store.New(api)
-	var ended []*store.ActiveMeeting
-	r := New(api, s, func(am *store.ActiveMeeting) { ended = append(ended, am) },
-		func() []byte { return nil },
-		time.Minute, 5*time.Minute)
-
-	r.RunOnce()
-
-	assert.Empty(t, ended, "actively-heartbeating meeting must not be ended")
-}
-
-// TestRunOnce_HeartbeatBetweenListAndDecision_SavesMeeting covers the race
-// where the list snapshot shows a stale LastHeartbeat but a webapp heartbeat
-// lands before the reaper's decision: the reload must see the fresh record
-// and skip the entry.
-func TestRunOnce_HeartbeatBetweenListAndDecision_SavesMeeting(t *testing.T) {
-	now := time.Now().UTC()
-	staleSnapshot := &store.ActiveMeeting{
-		ChannelID:             "ch-race",
-		RoomID:                "room-race",
-		CreatedAt:             now.Add(-time.Hour),
-		LastHeartbeat:         now.Add(-10 * time.Minute), // stale vs 5-min cutoff
-		HostHeartbeatReceived: true,
-	}
-	freshRecord := &store.ActiveMeeting{
-		ChannelID:             "ch-race",
-		RoomID:                "room-race",
-		CreatedAt:             now.Add(-time.Hour),
-		LastHeartbeat:         now, // heartbeat landed after the list snapshot
-		HostHeartbeatReceived: true,
-	}
-
-	api := &plugintest.API{}
-	mockLeaderAcquire(api)
-	api.On("KVList", 0, 200).Return([]string{meetingKVKey("ch-race")}, nil).Once()
-	api.On("KVList", 1, 200).Return([]string{}, nil).Maybe()
-	api.On("KVGet", meetingKVKey("ch-race")).Return(meetingBytes(t, staleSnapshot), nil).Once()
-	api.On("KVGet", meetingKVKey("ch-race")).Return(meetingBytes(t, freshRecord), nil).Once()
-
-	s := store.New(api)
-	var ended []*store.ActiveMeeting
-	r := New(api, s, func(am *store.ActiveMeeting) { ended = append(ended, am) },
-		func() []byte { return nil },
-		time.Minute, 5*time.Minute)
-
-	r.RunOnce()
-
-	assert.Empty(t, ended, "heartbeat landing between list and decision must save the meeting")
-	// leader election + list snapshot read + freshness reload.
-	api.AssertNumberOfCalls(t, "KVGet", 3)
-}
-
-// TestRunOnce_DeletedBetweenListAndDecision_SkipsEntry covers the reload
-// erroring because end/dismiss removed the record after the list snapshot.
-func TestRunOnce_DeletedBetweenListAndDecision_SkipsEntry(t *testing.T) {
-	staleSnapshot := &store.ActiveMeeting{
-		ChannelID:             "ch-gone",
-		RoomID:                "room-gone",
-		CreatedAt:             time.Now().UTC().Add(-time.Hour),
-		LastHeartbeat:         time.Now().UTC().Add(-10 * time.Minute),
-		HostHeartbeatReceived: true,
-	}
-
-	api := &plugintest.API{}
-	mockLeaderAcquire(api)
-	api.On("KVList", 0, 200).Return([]string{meetingKVKey("ch-gone")}, nil).Once()
-	api.On("KVList", 1, 200).Return([]string{}, nil).Maybe()
-	api.On("KVGet", meetingKVKey("ch-gone")).Return(meetingBytes(t, staleSnapshot), nil).Once()
-	api.On("KVGet", meetingKVKey("ch-gone")).Return([]byte(nil), nil).Once()
-
-	s := store.New(api)
-	var ended []*store.ActiveMeeting
-	r := New(api, s, func(am *store.ActiveMeeting) { ended = append(ended, am) },
-		func() []byte { return nil },
-		time.Minute, 5*time.Minute)
-
-	r.RunOnce()
-
-	assert.Empty(t, ended, "entry deleted after the snapshot must not be force-ended")
+	require.NotPanics(t, func() { r.Stop() })
 }

@@ -16,18 +16,33 @@ import (
 
 	"github.com/morzan1001/mattermost-plugin-opentalk/server/connection"
 	"github.com/morzan1001/mattermost-plugin-opentalk/server/crypto"
+	"github.com/morzan1001/mattermost-plugin-opentalk/server/meeting"
 	"github.com/morzan1001/mattermost-plugin-opentalk/server/oidc"
 	"github.com/morzan1001/mattermost-plugin-opentalk/server/store"
 )
 
-// fakeConnections hands every user the same access token. Other methods panic.
-type fakeConnections struct {
-	Connections
-	token string
+// stubMeetings answers with its funcs.
+type stubMeetings struct {
+	create    func(channelID, hostID, deviceSecret string) (*meeting.Started, error)
+	endByHost func(channelID, roomID, userID string) (*model.Post, error)
 }
 
-func (f fakeConnections) WithAccessToken(_ context.Context, _ string, call func(token string) error) error {
-	return call(f.token)
+func (s stubMeetings) Create(_ context.Context, channelID, hostID, deviceSecret string) (*meeting.Started, error) {
+	return s.create(channelID, hostID, deviceSecret)
+}
+
+func (s stubMeetings) EndByHost(_ context.Context, channelID, roomID, userID string) (*model.Post, error) {
+	return s.endByHost(channelID, roomID, userID)
+}
+
+// storedMeeting is am as the store writes it.
+func storedMeeting(t *testing.T, am *store.ActiveMeeting) []byte {
+	t.Helper()
+	plain, err := json.Marshal(am)
+	require.NoError(t, err)
+	raw, err := crypto.Encrypt(encKey, plain, []byte("meeting_"+am.ChannelID))
+	require.NoError(t, err)
+	return raw
 }
 
 var encKey = []byte("0123456789abcdef0123456789abcdef")

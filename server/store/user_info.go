@@ -11,9 +11,6 @@ import (
 	"github.com/morzan1001/mattermost-plugin-opentalk/server/crypto"
 )
 
-// ErrUndecryptable marks a stored record that no longer decrypts, typically after TokenEncryptionKey was regenerated.
-var ErrUndecryptable = errors.New("stored record does not decrypt with the current encryption key")
-
 type UserInfo struct {
 	MattermostUserID string `json:"mm_user_id"`
 	// Issuer and ClientID name the OIDC client the tokens were issued to.
