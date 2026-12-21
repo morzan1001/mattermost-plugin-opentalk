@@ -15,10 +15,10 @@ beforeEach(() => {
     window.localStorage.clear();
 });
 
-function makeStore(connected: boolean) {
+function makeStore(connected: boolean, connectMethod = 'browser') {
     const store = {
         getState: () => ({
-            'plugins-com.github.morzan1001.mattermost-plugin-opentalk': {oauth: {connected}},
+            'plugins-com.github.morzan1001.mattermost-plugin-opentalk': {oauth: {connected, connectMethod}},
         }),
         dispatch: jest.fn(),
         subscribe: jest.fn(),
@@ -67,19 +67,51 @@ describe('startMeetingAction', () => {
         expect(body.device_secret.length).toBe(64); // 32 bytes hex
     });
 
-    it('dispatches an error notice on fetch error', async () => {
-        mockFetch.mockResolvedValue({
-            ok: false,
-            status: 500,
-            text: async () => 'boom',
-        });
+    it('points to the slash command instead of a browser tab when only the device flow is allowed', async () => {
+        const store = makeStore(false, 'device');
+        await startMeetingAction(store)({id: 'ch-1'});
+        expect(mockOpen).not.toHaveBeenCalled();
+        expect(mockFetch).not.toHaveBeenCalled();
+        expect(store.dispatch.mock.calls[0][0].payload.message).toBe('Connect your OpenTalk account with /opentalk connect, then try again.');
+    });
+
+    function noticeOf(store: ReturnType<typeof makeStore>) {
+        return store.dispatch.mock.calls.map((call) => call[0]).find((a) => a?.type === 'opentalk/notice/set')?.payload;
+    }
+
+    it('names an unexpected server status', async () => {
+        mockFetch.mockResolvedValue({ok: false, status: 500, json: async () => Promise.reject(new SyntaxError('no JSON'))});
         const store = makeStore(true);
-        const action = startMeetingAction(store);
-        await action({id: 'ch-1'});
-        const noticeCall = store.dispatch.mock.calls.find(
-            (c) => c[0]?.type === 'opentalk/notice/set',
-        );
-        expect(noticeCall).toBeDefined();
-        expect(noticeCall[0].payload.message).toContain('500');
+        await startMeetingAction(store)({id: 'ch-1'});
+        expect(noticeOf(store)?.message).toBe('Failed to create the meeting: Unexpected response from the server (HTTP 500)');
+    });
+
+    it('flips to disconnected and offers to reconnect when the OpenTalk connection is dead', async () => {
+        mockFetch.mockResolvedValue({ok: false, status: 401, json: async () => ({error: 'reauth_required'})});
+        const store = makeStore(true);
+        await startMeetingAction(store)({id: 'ch-1'});
+        expect(store.dispatch).toHaveBeenCalledWith({type: 'opentalk/oauth/set_connected', connected: false, email: undefined});
+        expect(noticeOf(store)).toEqual({
+            kind: 'error',
+            message: 'Failed to create the meeting: The connection to your OpenTalk account has expired',
+            action: 'connect',
+        });
+        expect(mockOpen).not.toHaveBeenCalled();
+    });
+
+    it('tells a user whose Mattermost session is gone to reload, and stays connected', async () => {
+        mockFetch.mockResolvedValue({ok: false, status: 401, json: async () => ({error: 'unauthorized'})});
+        const store = makeStore(true);
+        await startMeetingAction(store)({id: 'ch-1'});
+        expect(store.dispatch).not.toHaveBeenCalledWith(expect.objectContaining({type: 'opentalk/oauth/set_connected'}));
+        expect(noticeOf(store)?.message).toBe('Failed to create the meeting: Your Mattermost session is no longer valid. Reload the page and sign in again.');
+        expect(noticeOf(store)?.action).toBeUndefined();
+    });
+
+    it('points an admin at the Keycloak setup when OpenTalk rejects the plugin token', async () => {
+        mockFetch.mockResolvedValue({ok: false, status: 502, json: async () => ({error: 'opentalk_token_rejected'})});
+        const store = makeStore(true);
+        await startMeetingAction(store)({id: 'ch-1'});
+        expect(noticeOf(store)?.message).toContain('audience mapper');
     });
 });

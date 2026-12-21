@@ -1,9 +1,15 @@
+import type {Dispatch} from 'redux';
+
 import type {EndReason} from './signaling/conference_room';
 
-import type {NoticeKind} from '../store/slice_notice';
+import {RestError} from '../client/rest';
+import {noticeSet, type NoticeKind} from '../store/slice_notice';
+import {setConnected} from '../store/slice_oauth';
 import {t, type Translatable} from '../util/i18n';
 
 const MEETING_ENDED: Translatable = {de: 'Das Meeting wurde beendet', en: 'The meeting has ended'};
+const BANNED: Translatable = {de: 'Ein Moderator hat dich aus dem Meeting ausgeschlossen', en: 'A moderator banned you from the meeting'};
+const ROOM_FULL: Translatable = {de: 'Das Meeting ist voll', en: 'The meeting is full'};
 
 const ENDED_NOTICES: Record<EndReason, {kind: NoticeKind; text: Translatable}> = {
     encrypted: {
@@ -14,9 +20,9 @@ const ENDED_NOTICES: Record<EndReason, {kind: NoticeKind; text: Translatable}> =
         },
     },
     kicked: {kind: 'error', text: {de: 'Ein Moderator hat dich aus dem Meeting entfernt', en: 'A moderator removed you from the meeting'}},
-    banned: {kind: 'error', text: {de: 'Ein Moderator hat dich aus dem Meeting ausgeschlossen', en: 'A moderator banned you from the meeting'}},
+    banned: {kind: 'error', text: BANNED},
     guest_access_disabled: {kind: 'error', text: {de: 'Der Gastzugang zum Meeting wurde abgeschaltet', en: 'Guest access to the meeting was turned off'}},
-    room_full: {kind: 'error', text: {de: 'Das Meeting ist voll', en: 'The meeting is full'}},
+    room_full: {kind: 'error', text: ROOM_FULL},
     debriefed: {kind: 'info', text: {de: 'Ein Moderator hat das Meeting beendet', en: 'A moderator ended the meeting'}},
     time_limit_reached: {kind: 'info', text: {de: 'Das Meeting hat sein Zeitlimit erreicht', en: 'The meeting reached its time limit'}},
     room_deleted: {kind: 'info', text: MEETING_ENDED},
@@ -44,4 +50,45 @@ const COMMAND_ERRORS: Record<string, Translatable> = {
 
 export function commandErrorMessage(error: string): string {
     return t(COMMAND_ERRORS[error] ?? {de: 'Der Server hat die Aktion abgelehnt', en: 'The server rejected the action'});
+}
+
+// Error codes of the plugin REST contract.
+const REST_ERRORS: Record<string, Translatable> = {
+    unauthorized: {
+        de: 'Deine Mattermost-Sitzung ist nicht mehr gültig. Lade die Seite neu und melde dich erneut an.',
+        en: 'Your Mattermost session is no longer valid. Reload the page and sign in again.',
+    },
+    reauth_required: {de: 'Die Verbindung zu deinem OpenTalk-Konto ist abgelaufen', en: 'The connection to your OpenTalk account has expired'},
+    opentalk_token_rejected: {
+        de: 'OpenTalk lehnt die Anmeldung des Plugins ab. Ein Administrator muss die Keycloak-Einstellungen des Plugins prüfen (Audience-Mapper).',
+        en: 'OpenTalk rejects the plugin\'s sign-in. An administrator needs to check the plugin\'s Keycloak settings (audience mapper).',
+    },
+    opentalk_unavailable: {de: 'OpenTalk ist gerade nicht erreichbar. Versuche es gleich noch einmal.', en: 'OpenTalk cannot be reached right now. Try again in a moment.'},
+    opentalk_error: {de: 'OpenTalk hat die Anfrage abgelehnt. Details stehen im Mattermost-Serverlog.', en: 'OpenTalk rejected the request. The Mattermost server log has the details.'},
+    forbidden: {de: 'Dafür fehlt dir in diesem Kanal die Berechtigung', en: 'You are not allowed to do this in this channel'},
+    not_found: {de: 'Dieses Meeting läuft nicht mehr', en: 'This meeting is no longer running'},
+    guests_not_allowed: {de: 'Der OpenTalk-Tarif des Gastgebers lässt keine Gäste zu', en: 'The host\'s OpenTalk plan does not allow guests'},
+    banned: BANNED,
+    room_full: ROOM_FULL,
+};
+
+export function failureReason(err: unknown): string {
+    if (!(err instanceof RestError)) {
+        return t({de: 'Die Verbindung zu OpenTalk ist fehlgeschlagen', en: 'The connection to OpenTalk failed'});
+    }
+    const known = err.code === undefined ? undefined : REST_ERRORS[err.code];
+    return t(known ?? {de: `Unerwartete Antwort des Servers (HTTP ${err.status})`, en: `Unexpected response from the server (HTTP ${err.status})`});
+}
+
+// A dead OpenTalk connection also flips the account to disconnected and offers to reconnect.
+export function reportFailure(dispatch: Dispatch, prefix: Translatable, err: unknown): void {
+    const reauth = err instanceof RestError && err.code === 'reauth_required';
+    if (reauth) {
+        dispatch(setConnected(false));
+    }
+    if (!(err instanceof RestError)) {
+        // eslint-disable-next-line no-console
+        console.warn(`[opentalk] ${prefix.en}:`, err);
+    }
+    dispatch(noticeSet({kind: 'error', message: `${t(prefix)}: ${failureReason(err)}`, action: reauth ? 'connect' : undefined}));
 }

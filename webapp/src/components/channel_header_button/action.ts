@@ -2,12 +2,14 @@ import type {Store, Action} from 'redux';
 
 import type {GlobalState} from '@mattermost/types/store';
 
-import {createMeeting, getOrCreateDeviceSecret, MeetingActiveError, pluginURL} from '../../client/rest';
+import {startConnectFlow} from '../../client/connect';
+import {createMeeting, getOrCreateDeviceSecret, MeetingActiveError} from '../../client/rest';
 import {startConferenceConnection} from '../../conference/controller';
+import {reportFailure} from '../../conference/notices';
 import {noticeSet} from '../../store/slice_notice';
 import {selectCurrentDisplayName} from '../../util/display_name';
 import {t} from '../../util/i18n';
-import {selectOAuthConnected} from '../../util/selectors';
+import {selectConnectMethod, selectOAuthConnected} from '../../util/selectors';
 
 export function startMeetingAction(store: Store<GlobalState, Action>) {
     return async (channel?: {id: string}) => {
@@ -21,13 +23,7 @@ export function startMeetingAction(store: Store<GlobalState, Action>) {
         }
 
         if (!selectOAuthConnected(store.getState())) {
-            // Not connected: open the OAuth flow directly instead of telling the
-            // user to type a slash command.
-            window.open(pluginURL('/oauth/start'), '_blank', 'noopener');
-            store.dispatch(noticeSet({
-                kind: 'info',
-                message: t({de: 'Verbinde dein OpenTalk-Konto im neuen Tab, dann erneut starten.', en: 'Connect your OpenTalk account in the new tab, then start again.'}),
-            }));
+            startConnectFlow(store.dispatch, selectConnectMethod(store.getState()));
             return;
         }
         try {
@@ -42,10 +38,7 @@ export function startMeetingAction(store: Store<GlobalState, Action>) {
                 await startConferenceConnection(e.roomID, channel.id, displayName, store);
                 return;
             }
-            store.dispatch(noticeSet({
-                kind: 'error',
-                message: `${t({de: 'Meeting konnte nicht erstellt werden', en: 'Failed to create meeting'})}: ${(e as Error).message}`,
-            }));
+            reportFailure(store.dispatch, {de: 'Meeting konnte nicht erstellt werden', en: 'Failed to create the meeting'}, e);
         }
     };
 }

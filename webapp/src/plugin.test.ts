@@ -398,6 +398,16 @@ describe('Plugin', () => {
                 expect(s.dispatch).toHaveBeenCalledWith({type: 'opentalk/oauth/set_connected', connected: true, email: 'a@b'});
             });
 
+            it('records how the admin lets users connect their OpenTalk account', async () => {
+                const s = setup();
+                (getConnectionStatus as jest.Mock).mockResolvedValue({connected: false, connect_method: 'device'});
+
+                s.plugin.initialize(s.registry, s.store);
+                await flushPromises();
+
+                expect(s.dispatch).toHaveBeenCalledWith({type: 'opentalk/oauth/connect_method_set', connectMethod: 'device'});
+            });
+
             it('applies me.ringtone_enabled locally without echoing a POST', async () => {
                 const s = setup();
                 (getConnectionStatus as jest.Mock).mockResolvedValue({connected: true, ringtone_enabled: false});

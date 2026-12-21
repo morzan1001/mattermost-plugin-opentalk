@@ -141,6 +141,10 @@ export function selectOAuthConnected(state: AnyState): boolean {
     return state?.[stateKey]?.oauth?.connected === true;
 }
 
+export function selectConnectMethod(state: AnyState): import('../client/rest').ConnectMethod {
+    return state?.[stateKey]?.oauth?.connectMethod ?? 'browser';
+}
+
 // Notice slice
 
 export function selectNotice(state: AnyState): import('../store/slice_notice').NoticeState {

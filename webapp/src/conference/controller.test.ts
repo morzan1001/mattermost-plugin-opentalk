@@ -195,7 +195,7 @@ import {pickScreenSource} from './livekit/screen_picker';
 import * as trackRegistryMock from './livekit/track_registry';
 import {JoinCancelledError, SessionEndedError, type ConnectedEvent} from './signaling/conference_room';
 
-import {endMeeting} from '../client/rest';
+import {endMeeting, RestError} from '../client/rest';
 import pluginReducer from '../store/reducer';
 import {sessionReducer, setCamEnabled} from '../store/slice_session';
 import {selectSession} from '../util/selectors';
@@ -1206,6 +1206,23 @@ describe('stale session events after teardown', () => {
         expect(dispatched.find((a) => a.type === 'opentalk/session/connect_error')?.payload?.error).toBe('boom');
         expect(dispatched.find((a) => a.type === 'opentalk/notice/set')).toBeDefined();
     });
+
+    it('names the server reason of a refused join instead of its raw status', async () => {
+        helpers.reg.clientConnectFactory = () => Promise.reject(new RestError(404, 'not_found'));
+        const store = makeTestStore();
+        await startConferenceConnection('room-1', 'ch-1', 'Alice', store);
+
+        expect(dispatched.find((a) => a.type === 'opentalk/notice/set')?.payload?.message).toBe('Could not join the meeting: This meeting is no longer running');
+    });
+
+    it('turns a dead OpenTalk connection of the host into a reconnect offer', async () => {
+        helpers.reg.clientConnectFactory = () => Promise.reject(new RestError(401, 'reauth_required'));
+        const store = makeTestStore();
+        await startConferenceConnection('room-1', 'ch-1', 'Alice', store);
+
+        expect(dispatched).toContainEqual({type: 'opentalk/oauth/set_connected', connected: false, email: undefined});
+        expect(dispatched.find((a) => a.type === 'opentalk/notice/set')?.payload?.action).toBe('connect');
+    });
 });
 
 describe('activeConferenceChannelID', () => {
@@ -1328,7 +1345,7 @@ describe('endActiveMeeting', () => {
         await Promise.resolve();
         c().trigger('connected', joinedEvent({isRoomOwner: true}));
         const clientRef = c();
-        jest.mocked(endMeeting).mockRejectedValueOnce(new Error('endMeeting failed: 502'));
+        jest.mocked(endMeeting).mockRejectedValueOnce(new RestError(502, 'opentalk_error'));
 
         await endActiveMeeting();
 
@@ -1345,7 +1362,7 @@ describe('endActiveMeeting', () => {
         c().trigger('connected', joinedEvent({isRoomOwner: true}));
 
         const clientRef = c();
-        jest.mocked(endMeeting).mockRejectedValueOnce(new Error('endMeeting failed: 403'));
+        jest.mocked(endMeeting).mockRejectedValueOnce(new RestError(403, 'forbidden'));
         dispatched = [];
 
         await endActiveMeeting();
@@ -1357,7 +1374,26 @@ describe('endActiveMeeting', () => {
         const notice = dispatched.find((a) => a.type === 'opentalk/notice/set');
         expect(notice).toBeDefined();
         expect(notice?.payload?.kind).toBe('error');
-        expect(notice?.payload?.message).toBe('Failed to end the meeting');
+        expect(notice?.payload?.message).toBe('Failed to end the meeting: You are not allowed to do this in this channel');
+    });
+
+    it('marks the account disconnected and offers to reconnect when the host token is gone', async () => {
+        const store = makeTestStore('ch-end');
+        setActiveStore(store);
+        startConferenceConnection('room-1', 'ch-end', 'Alice', store);
+        await Promise.resolve();
+        c().trigger('connected', joinedEvent({isRoomOwner: true}));
+        jest.mocked(endMeeting).mockRejectedValueOnce(new RestError(401, 'reauth_required'));
+        dispatched = [];
+
+        await endActiveMeeting();
+
+        expect(dispatched).toContainEqual({type: 'opentalk/oauth/set_connected', connected: false, email: undefined});
+        expect(dispatched.find((a) => a.type === 'opentalk/notice/set')?.payload).toEqual({
+            kind: 'error',
+            message: 'Failed to end the meeting: The connection to your OpenTalk account has expired',
+            action: 'connect',
+        });
     });
 });
 

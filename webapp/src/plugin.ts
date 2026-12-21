@@ -33,7 +33,7 @@ import manifest from './manifest';
 import reducer from './store/reducer';
 import {activeMeetingStarted, activeMeetingEnded} from './store/slice_active_meetings';
 import {incomingCallReceived, incomingCallCleared, incomingCallsReset} from './store/slice_incoming_calls';
-import {setConnected} from './store/slice_oauth';
+import {connectMethodSet, setConnected} from './store/slice_oauth';
 import type {PluginRegistry} from './types/mattermost-webapp';
 import {registerOpenTalkUserSettings, readRingtone, writeRingtone, applyRingtoneLocal} from './user_settings';
 import {setModuleLocale, t} from './util/i18n';
@@ -282,6 +282,9 @@ export default class Plugin {
             try {
                 const me = await getConnectionStatus();
                 store.dispatch(setConnected(me.connected, me.email));
+                if (me.connect_method) {
+                    store.dispatch(connectMethodSet(me.connect_method));
+                }
 
                 // Server snapshot is authoritative; apply without POSTing.
                 if (me.ringtone_enabled != null) {

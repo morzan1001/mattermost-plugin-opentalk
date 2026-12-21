@@ -23,11 +23,14 @@ export interface CreateMeetingResponse {
     websocket_url: string;
 }
 
+export type ConnectMethod = 'browser' | 'device' | 'both';
+
 export interface MeResponse {
     connected: boolean;
     email?: string;
     sub?: string;
     ringtone_enabled?: boolean | null;
+    connect_method?: ConnectMethod;
 }
 
 export async function getConnectionStatus(): Promise<MeResponse> {

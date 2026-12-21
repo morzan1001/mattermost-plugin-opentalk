@@ -2,9 +2,10 @@ import type React from 'react';
 import {useEffect} from 'react';
 import {useDispatch, useSelector} from 'react-redux';
 
+import {startConnectFlow} from '../../client/connect';
 import {noticeCleared} from '../../store/slice_notice';
 import {useT} from '../../util/i18n';
-import {selectNotice} from '../../util/selectors';
+import {selectConnectMethod, selectNotice} from '../../util/selectors';
 
 // Persistent root component: surfaces transient plugin notices (join failures,
 // create errors) that would otherwise be swallowed when the widget tears down
@@ -13,6 +14,7 @@ const NoticeBanner: React.FC = () => {
     const dispatch = useDispatch();
     const t = useT();
     const notice = useSelector(selectNotice);
+    const connectMethod = useSelector(selectConnectMethod);
 
     useEffect(() => {
         if (!notice.message || notice.kind !== 'info') {
@@ -56,6 +58,26 @@ const NoticeBanner: React.FC = () => {
             }}
         >
             <span>{notice.message}</span>
+            {notice.action === 'connect' && (
+                <button
+                    type='button'
+                    data-testid='opentalk-notice-connect'
+                    onClick={() => startConnectFlow(dispatch, connectMethod)}
+                    style={{
+                        background: '#00B59C',
+                        color: 'white',
+                        border: 'none',
+                        borderRadius: 6,
+                        padding: '6px 12px',
+                        fontSize: 13,
+                        fontWeight: 600,
+                        cursor: 'pointer',
+                        whiteSpace: 'nowrap',
+                    }}
+                >
+                    {t({de: 'Neu verbinden', en: 'Reconnect'})}
+                </button>
+            )}
             <button
                 type='button'
                 onClick={() => dispatch(noticeCleared())}

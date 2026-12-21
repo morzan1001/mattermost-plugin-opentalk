@@ -15,7 +15,7 @@ import {
     startLocalScreenShare,
     stopLocalScreenShare,
 } from './local_media';
-import {commandErrorMessage, endedNotice} from './notices';
+import {commandErrorMessage, endedNotice, reportFailure} from './notices';
 import {JoinCancelledError, SessionEndedError, type LivekitAccess} from './signaling/conference_room';
 import type {Participant} from './signaling/modules/core';
 import {clearOpenTalkStatus, setOpenTalkStatus} from './status';
@@ -424,19 +424,16 @@ async function establishConference(
         store.dispatch(participantRemoved({id}));
     });
     let connectErrorDispatched = false;
-    const dispatchConnectError = (message: string) => {
+    const dispatchConnectError = (err: Error) => {
         if (connectErrorDispatched) {
             return;
         }
         connectErrorDispatched = true;
-        store.dispatch(connectError({error: message}));
+        store.dispatch(connectError({error: err.message}));
 
         // Teardown hides the widget, so surface the error here; rejoin attempts stay silent.
         if (opts.notifyOnFailure) {
-            store.dispatch(noticeSet({
-                kind: 'error',
-                message: `${t({de: 'Meeting-Beitritt fehlgeschlagen', en: 'Could not join the meeting'})}: ${message}`,
-            }));
+            reportFailure(store.dispatch, {de: 'Meeting-Beitritt fehlgeschlagen', en: 'Could not join the meeting'}, err);
         }
     };
 
@@ -463,7 +460,7 @@ async function establishConference(
         }
 
         // Dispatch after teardown or disconnected() wipes it in the same tick.
-        tearDownActiveConference().finally(() => dispatchConnectError(err.message));
+        tearDownActiveConference().finally(() => dispatchConnectError(err));
     });
 
     store.dispatch(connectStarted({channelID, roomID}));
@@ -472,9 +469,7 @@ async function establishConference(
         await client.connect(roomID, channelID, displayName, getOrCreateDeviceSecret());
         joinSettled = true;
         return true;
-
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    } catch (e: any) {
+    } catch (e: unknown) {
         // A superseded attempt (manual join took over) must stay fully inert.
         if (activeClient !== client) {
             return false;
@@ -486,7 +481,7 @@ async function establishConference(
         if (e instanceof SessionEndedError) {
             throw e;
         }
-        dispatchConnectError(e?.message ?? String(e));
+        dispatchConnectError(e as Error);
         return false;
     }
 }
@@ -612,12 +607,7 @@ export async function endActiveMeeting(): Promise<void> {
 
             // The server-side meeting stays "in progress" until the reaper; surface
             // it so the user knows the channel is still blocked for a restart.
-            store.dispatch(noticeSet({
-                kind: 'error',
-                message: t({de: 'Meeting konnte nicht beendet werden', en: 'Failed to end the meeting'}),
-            }));
-            // eslint-disable-next-line no-console
-            console.warn('[opentalk] endActiveMeeting failed:', (err as Error).message);
+            reportFailure(store.dispatch, {de: 'Meeting konnte nicht beendet werden', en: 'Failed to end the meeting'}, err);
         }
     }
     await leaveActiveConference();
