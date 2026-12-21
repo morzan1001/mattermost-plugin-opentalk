@@ -558,8 +558,7 @@ describe('join failures', () => {
         rejectConnect(new Error('could not connect to the signaling server'));
         await flush();
 
-        const errAction = dispatched.find((a) => a.type === 'opentalk/session/connect_error');
-        expect(errAction?.payload?.error).toBe('could not connect to the signaling server');
+        expect(dispatched.map((a) => a.type)).toContain('opentalk/session/disconnected');
         expect(dispatched.filter((a) => a.type === 'opentalk/notice/set').map((a) => a.payload.message)).toEqual(['Could not join the meeting: The connection to OpenTalk failed']);
     });
 });
@@ -623,7 +622,6 @@ describe('classified drop notices', () => {
 
         expect(notices()).toHaveLength(1);
         expect(notices()[0].payload).toEqual({kind: 'error', message: 'The meeting is full'});
-        expect(dispatched.find((a) => a.type === 'opentalk/session/connect_error')).toBeUndefined();
     });
 
     it('defers a close during the join to the connect rejection path', async () => {
@@ -648,7 +646,7 @@ describe('classified drop notices', () => {
         await flush();
 
         expect(notices()).toHaveLength(1);
-        expect(dispatched.find((a) => a.type === 'opentalk/session/connect_error')).toBeDefined();
+        expect(dispatched.map((a) => a.type)).toContain('opentalk/session/disconnected');
     });
 });
 
@@ -1232,7 +1230,6 @@ describe('auto rejoin', () => {
         await flush();
 
         expect(dispatched.some((a) => a.type === 'opentalk/session/connected' && a.payload?.localParticipantId === 'self')).toBe(true);
-        expect(dispatched.filter((a) => a.type === 'opentalk/session/connect_error')).toHaveLength(1);
         expect(reconnectAttempts()).toEqual([1, 2, 0]);
         expect(notices()).toHaveLength(0);
     });
@@ -1400,7 +1397,6 @@ describe('stale session events after teardown', () => {
         await startConferenceConnection('room-1', 'ch-1', 'Alice', store);
 
         expect(dispatched.find((a) => a.type === 'opentalk/notice/set')).toBeUndefined();
-        expect(dispatched.find((a) => a.type === 'opentalk/session/connect_error')).toBeUndefined();
     });
 
     it('still reports a genuine join failure through the connect rejection path', async () => {
@@ -1408,7 +1404,6 @@ describe('stale session events after teardown', () => {
         const store = makeTestStore();
         await startConferenceConnection('room-1', 'ch-1', 'Alice', store);
 
-        expect(dispatched.find((a) => a.type === 'opentalk/session/connect_error')?.payload?.error).toBe('boom');
         expect(dispatched.find((a) => a.type === 'opentalk/notice/set')).toBeDefined();
     });
 

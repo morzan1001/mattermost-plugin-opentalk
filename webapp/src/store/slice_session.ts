@@ -5,7 +5,6 @@ const ACTION_TYPES = {
     CONNECTED: 'opentalk/session/connected',
     PARTICIPANTS_CHANGED: 'opentalk/session/participants_changed',
     DISCONNECTED: 'opentalk/session/disconnected',
-    CONNECT_ERROR: 'opentalk/session/connect_error',
     SET_MIC_ENABLED: 'opentalk/session/set_mic_enabled',
     SET_CAM_ENABLED: 'opentalk/session/set_cam_enabled',
     SET_SCREEN_SHARE_ENABLED: 'opentalk/session/set_screen_share_enabled',
@@ -21,14 +20,13 @@ const ACTION_TYPES = {
     SET_AUDIO_BLOCKED: 'opentalk/session/set_audio_blocked',
 } as const;
 
-export type SessionStatus = 'idle' | 'connecting' | 'waiting' | 'connected' | 'leaving';
+export type SessionStatus = 'idle' | 'connecting' | 'waiting' | 'connected';
 
 export interface SessionState {
     status: SessionStatus;
     channelID?: string;
     roomID?: string;
     participantCount: number;
-    error?: string;
     micEnabled: boolean;
     camEnabled: boolean;
     screenShareEnabled: boolean;
@@ -101,9 +99,6 @@ export function participantsChanged(payload: {participantCount: number}) {
 export function disconnected() {
     return {type: ACTION_TYPES.DISCONNECTED};
 }
-export function connectError(payload: {error: string}) {
-    return {type: ACTION_TYPES.CONNECT_ERROR, payload};
-}
 export function setMicEnabled(value: boolean) {
     return {type: ACTION_TYPES.SET_MIC_ENABLED, payload: {value}};
 }
@@ -165,7 +160,6 @@ export function sessionReducer(state: SessionState = initial, action: AnyAction)
             isRoomOwner: action.payload.isRoomOwner === true,
             localParticipantId: action.payload.localParticipantId,
             raiseHandsEnabled: action.payload.raiseHandsEnabled === true,
-            error: undefined,
             joinedAt: action.payload.joinedAt,
             ...action.payload.view,
             reconnectAttempt: 0,
@@ -178,8 +172,6 @@ export function sessionReducer(state: SessionState = initial, action: AnyAction)
     case ACTION_TYPES.DISCONNECTED:
         // Per-attempt teardowns must not kill the rejoin banner mid-loop.
         return {...initial, reconnectAttempt: state.reconnectAttempt};
-    case ACTION_TYPES.CONNECT_ERROR:
-        return {...initial, error: action.payload.error, reconnectAttempt: state.reconnectAttempt};
     case ACTION_TYPES.SET_MIC_ENABLED:
         return {...state, micEnabled: action.payload.value};
     case ACTION_TYPES.SET_CAM_ENABLED:

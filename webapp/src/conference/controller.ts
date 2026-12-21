@@ -49,7 +49,6 @@ import {
     connected,
     participantsChanged,
     disconnected,
-    connectError,
     setMicEnabled,
     setCamEnabled,
     setScreenShareEnabled,
@@ -433,9 +432,6 @@ async function establishConference(
         await tearDownActiveConference();
         if (e instanceof JoinCancelledError) {
             return false;
-        }
-        if (!(e instanceof SessionEndedError)) {
-            store.dispatch(connectError({error: (e as Error).message}));
         }
         throw e;
     }

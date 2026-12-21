@@ -219,9 +219,6 @@ const MeetingMiniBar: React.FC = () => {
                             </button>
                         </>
                     )}
-                    {session.status === 'leaving' && (
-                        <span style={{padding: '0 12px', fontSize: 13}}>{t({de: 'Trenne …', en: 'Disconnecting …'})}</span>
-                    )}
                     {session.status === 'connected' && (
                         <>
                             <div

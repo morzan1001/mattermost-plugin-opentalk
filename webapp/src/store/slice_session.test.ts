@@ -5,7 +5,6 @@ import {
     connected,
     participantsChanged,
     disconnected,
-    connectError,
     setMicEnabled,
     setCamEnabled,
     setScreenShareEnabled,
@@ -67,14 +66,13 @@ describe('sessionReducer', () => {
         });
     });
 
-    it('reflects connected and clears error', () => {
+    it('reflects connected', () => {
         const next = sessionReducer(
             {
                 status: 'connecting',
                 channelID: 'c',
                 roomID: 'r',
                 participantCount: 0,
-                error: 'old',
                 micEnabled: false,
                 isHost: false,
                 isRoomOwner: false,
@@ -93,7 +91,6 @@ describe('sessionReducer', () => {
         expect(next.status).toBe('connected');
         expect(next.participantCount).toBe(3);
         expect(next.reconnectAttempt).toBe(0);
-        expect(next.error).toBeUndefined();
         expect(next.joinedAt).toBe(1234);
     });
 
@@ -165,37 +162,6 @@ describe('sessionReducer', () => {
             reconnectAttempt: 3,
             audioBlocked: false,
         });
-    });
-
-    it('reflects connectError back to idle with error', () => {
-        const next = sessionReducer(
-            {
-                status: 'connecting',
-                channelID: 'c',
-                roomID: 'r',
-                participantCount: 0,
-                micEnabled: false,
-                isHost: false,
-                isRoomOwner: false,
-                camEnabled: false,
-                screenShareEnabled: false,
-                livekitConnected: false,
-                screenSharePermitted: false,
-                expanded: true,
-                minimized: false,
-                joinedAt: 99999,
-                raiseHandsEnabled: true,
-                reconnectAttempt: 1,
-                audioBlocked: false,
-            },
-            connectError({error: 'boom'}),
-        );
-        expect(next.status).toBe('idle');
-        expect(next.error).toBe('boom');
-        expect(next.expanded).toBe(false);
-        expect(next.minimized).toBe(false);
-        expect(next.joinedAt).toBeUndefined();
-        expect(next.reconnectAttempt).toBe(1);
     });
 
     it('toggles micEnabled', () => {

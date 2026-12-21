@@ -42,8 +42,7 @@ const IncomingCallModal: React.FC = () => {
 
     // CRITICAL: always mounted as RootComponent — gate effects on isShowingCall
     // so the ringtone doesn't start at app-init when there's no incoming call.
-    // Hand off to SwitchCallModal for every non-idle state ('connecting',
-    // 'connected', 'leaving') so the two modals never overlap.
+    // Hand off to SwitchCallModal for every non-idle state so the two modals never overlap.
     const isShowingCall = call !== null && sessionStatus === 'idle';
 
     // After a failed accept the call shows again for a retry, but it must not
