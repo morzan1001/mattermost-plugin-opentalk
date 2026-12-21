@@ -91,6 +91,36 @@ export function setOpenTalkStatus(): void {
     setOpenTalkStatusAsync(epoch).catch(() => { /* swallow */ });
 }
 
+// Mattermost rejects a status whose expiry has passed; the zero time it sends for "don't clear" is not an expiry.
+function hasExpired(status: CustomStatus): boolean {
+    const expiresAt = status.expires_at ? Date.parse(status.expires_at) : NaN;
+    return expiresAt > 0 && expiresAt <= Date.now();
+}
+
+async function restoreStatus(prior: CustomStatus | null): Promise<void> {
+    if (prior?.emoji && !hasExpired(prior)) {
+        const r = await fetch(apiURL('/users/me/status/custom'), {
+            method: 'PUT',
+            headers: {
+                'Content-Type': 'application/json',
+                ...csrfHeaders(),
+            },
+            credentials: 'include',
+            body: JSON.stringify(prior),
+        });
+        if (r.ok) {
+            return;
+        }
+    }
+
+    // Whatever cannot be restored, the four-hour meeting status must not outlive the call.
+    await fetch(apiURL('/users/me/status/custom'), {
+        method: 'DELETE',
+        headers: csrfHeaders(),
+        credentials: 'include',
+    });
+}
+
 export function clearOpenTalkStatus(): void {
     if (!statusSet) {
         return;
@@ -99,21 +129,5 @@ export function clearOpenTalkStatus(): void {
     statusEpoch++;
     const prior = readPriorStatus();
     writePriorStatus(null);
-    if (!prior || !prior.emoji) {
-        fetch(apiURL('/users/me/status/custom'), {
-            method: 'DELETE',
-            headers: csrfHeaders(),
-            credentials: 'include',
-        }).catch(() => { /* swallow */ });
-        return;
-    }
-    fetch(apiURL('/users/me/status/custom'), {
-        method: 'PUT',
-        headers: {
-            'Content-Type': 'application/json',
-            ...csrfHeaders(),
-        },
-        credentials: 'include',
-        body: JSON.stringify(prior),
-    }).catch(() => { /* swallow */ });
+    restoreStatus(prior).catch(() => { /* swallow */ });
 }
