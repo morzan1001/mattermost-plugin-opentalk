@@ -13,6 +13,7 @@ import (
 
 	"github.com/morzan1001/mattermost-plugin-opentalk/server/connection"
 	"github.com/morzan1001/mattermost-plugin-opentalk/server/crypto"
+	"github.com/morzan1001/mattermost-plugin-opentalk/server/opentalk"
 	"github.com/morzan1001/mattermost-plugin-opentalk/server/store"
 )
 
@@ -35,7 +36,7 @@ func TestCreate_RingsADirectCallAndStartsTheHost(t *testing.T) {
 	require.Len(t, start, 1)
 	assert.Equal(t, "Bearer tok-host", start[0].auth, "the host starts its own room and so becomes moderator")
 	assert.Equal(t, map[string]any{"device_secret": deviceSecret}, start[0].body)
-	assert.Equal(t, token, started.Start.Token)
+	assert.Equal(t, "wss://controller.example/v1/signaling/"+token, started.WebSocketURL)
 
 	am := e.stored(t, "dm")
 	require.NotNil(t, am)
@@ -78,7 +79,7 @@ func TestCreate_WithoutDeviceSecretLeavesTheHostUnstarted(t *testing.T) {
 	started, err := e.svc.Create(ctx, "town", "host", "")
 	require.NoError(t, err)
 
-	assert.Nil(t, started.Start)
+	assert.Empty(t, started.WebSocketURL)
 	assert.Empty(t, e.ctl.callsTo(http.MethodPost, "/v1/rooms/"+roomID+"/start"))
 	assert.NotNil(t, e.stored(t, "town"))
 }
@@ -229,10 +230,10 @@ func TestJoin_HostStartsWithItsToken(t *testing.T) {
 	e := newEnv(t)
 	e.seed(t, "dm", nil)
 
-	start, err := e.svc.Join(ctx, "dm", roomID, "host", deviceSecret)
+	websocketURL, err := e.svc.Join(ctx, "dm", roomID, "host", deviceSecret)
 	require.NoError(t, err)
 
-	assert.Equal(t, token, start.Token)
+	assert.Equal(t, "wss://controller.example/v1/signaling/"+token, websocketURL)
 	calls := e.ctl.callsTo(http.MethodPost, "/v1/rooms/"+roomID+"/start")
 	require.Len(t, calls, 1)
 	assert.Equal(t, "Bearer tok-host", calls[0].auth)
@@ -254,6 +255,29 @@ func TestJoin_OthersStartAsGuestsAndAreRecorded(t *testing.T) {
 	stop := e.api.eventsNamed("incoming_call_dismissed")
 	require.Len(t, stop, 1)
 	assert.Equal(t, "bob", stop[0].broadcast.UserId, "only the joiner's own sessions stop ringing")
+}
+
+func TestWebsocketURL(t *testing.T) {
+	cases := []struct {
+		address, override, want string
+	}{
+		{"https://controller.example/", "", "wss://controller.example/v1/signaling/" + token},
+		{"http://localhost:8090/", "", "ws://localhost:8090/v1/signaling/" + token},
+		{"https://controller.example", "", "wss://controller.example/v1/signaling/" + token},
+		{"http://controller.internal:8090/", "https://opentalk.example/signaling/", "wss://opentalk.example/signaling/v1/signaling/" + token},
+		{"http://controller.internal:8090/", "wss://opentalk.example", "wss://opentalk.example/v1/signaling/" + token},
+	}
+	for _, tc := range cases {
+		t.Run(tc.address+" "+tc.override, func(t *testing.T) {
+			svc := &Service{SignalingURLOverride: tc.override}
+			got, err := svc.websocketURL(&opentalk.StartResponse{Token: token, RoomserverAddress: tc.address})
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, got)
+		})
+	}
+
+	_, err := (&Service{}).websocketURL(&opentalk.StartResponse{Token: token, RoomserverAddress: "ftp://controller.example/"})
+	require.ErrorIs(t, err, opentalk.ErrUnexpectedResponse)
 }
 
 func TestJoin_HostWithoutConnectionJoinsAsGuest(t *testing.T) {

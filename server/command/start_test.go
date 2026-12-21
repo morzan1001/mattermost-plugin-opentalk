@@ -48,6 +48,7 @@ func TestStart_ExplainsFailuresWithoutUpstreamDetails(t *testing.T) {
 		{fmt.Errorf("%w: %w", connection.ErrTokenRejected, upstream), "audience mapper"},
 		{fmt.Errorf("%w: dial tcp: timeout", oidc.ErrUnavailable), "cannot be reached"},
 		{fmt.Errorf("create event: %w", upstream), "check the server log"},
+		{fmt.Errorf("create event: %w", &opentalk.APIError{Status: http.StatusForbidden, Code: "feature_disabled", Body: "x"}), "does not allow guests"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.text, func(t *testing.T) {

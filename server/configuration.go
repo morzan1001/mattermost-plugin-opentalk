@@ -15,7 +15,8 @@ import (
 type Configuration struct {
 	OpenTalkControllerURL string
 	OpenTalkFrontendURL   string
-	OpenTalkRoomserverURL string
+	// SignalingURLOverride is optional; browsers then open signaling there instead of the controller's roomserver address.
+	SignalingURLOverride string
 
 	OIDCAuthority    string
 	OIDCClientID     string
@@ -39,8 +40,11 @@ func (c *Configuration) IsValid() error {
 	if c.OpenTalkFrontendURL == "" {
 		return errors.New("OpenTalkFrontendURL must not be empty")
 	}
-	if c.OpenTalkRoomserverURL == "" {
-		return errors.New("OpenTalkRoomserverURL must not be empty")
+	if c.SignalingURLOverride != "" {
+		u, err := url.Parse(c.SignalingURLOverride)
+		if err != nil || !slices.Contains([]string{"https", "http", "wss", "ws"}, u.Scheme) || u.Host == "" {
+			return fmt.Errorf("SignalingURLOverride %q is not an absolute http(s) or ws(s) URL", c.SignalingURLOverride)
+		}
 	}
 	if c.OIDCAuthority == "" {
 		return errors.New("OIDCAuthority must not be empty")

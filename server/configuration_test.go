@@ -21,7 +21,6 @@ func validConfiguration() *Configuration {
 	return &Configuration{
 		OpenTalkControllerURL: "https://controller.example",
 		OpenTalkFrontendURL:   "https://opentalk.example",
-		OpenTalkRoomserverURL: "wss://controller.example",
 		OIDCAuthority:         "https://keycloak.example/realms/opentalk",
 		OIDCClientID:          "mattermost-plugin-opentalk",
 		OIDCClientSecret:      "secret",
@@ -40,7 +39,8 @@ func TestConfiguration_IsValid(t *testing.T) {
 	}{
 		{"empty controller URL", func(c *Configuration) { c.OpenTalkControllerURL = "" }, "OpenTalkControllerURL"},
 		{"empty frontend URL", func(c *Configuration) { c.OpenTalkFrontendURL = "" }, "OpenTalkFrontendURL"},
-		{"empty roomserver URL", func(c *Configuration) { c.OpenTalkRoomserverURL = "" }, "OpenTalkRoomserverURL"},
+		{"relative signaling override", func(c *Configuration) { c.SignalingURLOverride = "/signaling" }, "SignalingURLOverride"},
+		{"signaling override of another scheme", func(c *Configuration) { c.SignalingURLOverride = "ftp://opentalk.example" }, "SignalingURLOverride"},
 		{"empty OIDC authority", func(c *Configuration) { c.OIDCAuthority = "" }, "OIDCAuthority"},
 		{"empty client ID", func(c *Configuration) { c.OIDCClientID = "" }, "OIDCClientID"},
 		{"no openid scope", func(c *Configuration) { c.OIDCScopes = "email profile offline_access" }, `"openid"`},
@@ -69,6 +69,14 @@ func TestConfiguration_IsValid(t *testing.T) {
 			c := validConfiguration()
 			c.ConnectMethod = method
 			assert.NoError(t, c.IsValid(), method)
+		}
+	})
+
+	t.Run("accepts a signaling override", func(t *testing.T) {
+		for _, override := range []string{"https://opentalk.example", "wss://opentalk.example/signaling/"} {
+			c := validConfiguration()
+			c.SignalingURLOverride = override
+			assert.NoError(t, c.IsValid(), override)
 		}
 	})
 
@@ -145,7 +153,6 @@ func TestPlugin_OnConfigurationChange(t *testing.T) {
 				cfg := dest.(*Configuration)
 				cfg.OpenTalkControllerURL = ctlSrv.URL
 				cfg.OpenTalkFrontendURL = "https://opentalk.example"
-				cfg.OpenTalkRoomserverURL = "wss://controller.example"
 				cfg.OIDCAuthority = oidcSrv.URL
 				cfg.OIDCClientID = "mattermost-plugin-opentalk"
 				cfg.OIDCClientSecret = "secret"
@@ -186,7 +193,6 @@ func TestPlugin_OnConfigurationChange(t *testing.T) {
 				cfg := dest.(*Configuration)
 				cfg.OpenTalkControllerURL = down.URL
 				cfg.OpenTalkFrontendURL = "https://opentalk.example"
-				cfg.OpenTalkRoomserverURL = "wss://controller.example"
 				cfg.OIDCAuthority = down.URL
 				cfg.OIDCClientID = "mattermost-plugin-opentalk"
 				cfg.OIDCScopes = "openid email profile offline_access"

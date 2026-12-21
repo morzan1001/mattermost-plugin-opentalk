@@ -35,9 +35,9 @@
                      "display_name": "Frontend URL",
                      "help_text": "Base URL of the OpenTalk Web Frontend, used for the meeting links in posts.",
                      "default": ""},
-                    {"key": "OpenTalkRoomserverURL", "type": "text",
-                     "display_name": "Roomserver URL (WebSocket)",
-                     "help_text": "Base WebSocket URL of the OpenTalk Roomserver, e.g. wss://controller.opentalk.example. The plugin connects to <URL>/signaling and authenticates via the Sec-WebSocket-Protocol ticket.",
+                    {"key": "SignalingURLOverride", "type": "text",
+                     "display_name": "Signaling URL override",
+                     "help_text": "Optional. Base URL on which browsers open the OpenTalk signaling WebSocket, e.g. https://controller.opentalk.example. Leave empty to use the address the controller returns, which is the Controller URL as the controller sees it. Set it when Mattermost reaches the controller under a URL that browsers cannot reach.",
                      "default": ""}
                 ]
             },
@@ -88,7 +88,9 @@
                     {"key": "DefaultEnableSIP", "type": "bool",
                      "display_name": "Enable SIP dial-in by default", "default": false},
                     {"key": "DefaultWaitingRoom", "type": "bool",
-                     "display_name": "Enable waiting room by default", "default": false}
+                     "display_name": "Enable waiting room by default",
+                     "help_text": "Off: everyone who joins from Mattermost or with the meeting link enters the meeting directly. On: they wait in the waiting room until a moderator admits them. The host always enters directly.",
+                     "default": false}
                 ]
             }
         ]

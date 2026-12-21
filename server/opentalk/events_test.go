@@ -20,7 +20,8 @@ func TestCreateEvent_SendsAdhocTimeIndependentEvent(t *testing.T) {
 	assert.Equal(t, "/v1/events", got.uri)
 	assert.Equal(t, []string{"Bearer host-token"}, got.auth)
 	assert.Equal(t, "application/json", got.ctype)
-	assert.JSONEq(t, `{"title":"Mattermost meeting","description":"","guest_access":"direct_access","is_time_independent":true,"is_adhoc":true}`,
+	assert.JSONEq(t, `{"title":"Mattermost meeting","description":"","guest_access":"direct_access","is_time_independent":true,"is_adhoc":true,
+		"waiting_room":false}`,
 		string(got.body), "title and description are required; guest_access must be explicit because the controller defaults to waiting_room")
 }
 

@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+
+	"github.com/google/uuid"
 )
 
 // StartRoom obtains a signaling token. With the owner's token the caller joins as moderator;
@@ -16,6 +18,10 @@ func (c *Client) StartRoom(token, roomID string, req StartRequest) (*StartRespon
 	}
 	if out.Token == "" || out.RoomserverAddress == "" {
 		return nil, fmt.Errorf("%w: POST /v1/rooms/{id}/start: missing token or roomserver_address", ErrUnexpectedResponse)
+	}
+	// The token becomes a path segment of the signaling URL.
+	if _, err := uuid.Parse(out.Token); err != nil {
+		return nil, fmt.Errorf("%w: POST /v1/rooms/{id}/start: token is not a UUID", ErrUnexpectedResponse)
 	}
 	return &out, nil
 }

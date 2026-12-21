@@ -16,6 +16,8 @@ func (c *Client) CreateEvent(token string, req CreateEventRequest) (*Event, erro
 		IsTimeIndependent bool   `json:"is_time_independent"`
 		// Ad-hoc events send no creation mails.
 		IsAdhoc bool `json:"is_adhoc"`
+		// Always false: true would hold back invitees too, while guest_access already decides for guests.
+		WaitingRoom bool `json:"waiting_room"`
 	}{CreateEventRequest: req, IsTimeIndependent: true, IsAdhoc: true}
 
 	var ev Event

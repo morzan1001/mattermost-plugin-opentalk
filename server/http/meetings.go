@@ -11,14 +11,13 @@ import (
 
 	"github.com/morzan1001/mattermost-plugin-opentalk/server/i18n"
 	"github.com/morzan1001/mattermost-plugin-opentalk/server/meeting"
-	"github.com/morzan1001/mattermost-plugin-opentalk/server/opentalk"
 	"github.com/morzan1001/mattermost-plugin-opentalk/server/store"
 )
 
 // Meetings is the meeting lifecycle, implemented by meeting.Service.
 type Meetings interface {
 	Create(ctx context.Context, channelID, hostID, deviceSecret string) (*meeting.Started, error)
-	Join(ctx context.Context, channelID, roomID, userID, deviceSecret string) (*opentalk.StartResponse, error)
+	Join(ctx context.Context, channelID, roomID, userID, deviceSecret string) (string, error)
 	EndByHost(ctx context.Context, channelID, roomID, userID string) (*model.Post, error)
 	Dismiss(ctx context.Context, channelID, roomID, userID string) (meeting.Dismissal, *model.Post, error)
 	Heartbeat(channelID, userID string) error
@@ -53,11 +52,9 @@ type createMeetingRequest struct {
 }
 
 type createMeetingResponse struct {
-	RoomID            string `json:"room_id"`
-	Token             string `json:"token"`
-	RoomserverAddress string `json:"roomserver_address"`
-	RoomserverURL     string `json:"roomserver_url"`
-	PostID            string `json:"post_id,omitempty"`
+	RoomID       string `json:"room_id"`
+	PostID       string `json:"post_id"`
+	WebSocketURL string `json:"websocket_url"`
 }
 
 // MeetingsCreate handles POST /api/v1/meetings: it creates a meeting in the channel and starts the
@@ -98,11 +95,9 @@ func (h *Handlers) MeetingsCreate(w nethttp.ResponseWriter, r *nethttp.Request) 
 	}
 
 	writeJSON(w, nethttp.StatusOK, createMeetingResponse{
-		RoomID:            started.Meeting.RoomID,
-		Token:             started.Start.Token,
-		RoomserverAddress: started.Start.RoomserverAddress,
-		RoomserverURL:     h.RoomserverURL,
-		PostID:            started.Meeting.PostID,
+		RoomID:       started.Meeting.RoomID,
+		PostID:       started.Meeting.PostID,
+		WebSocketURL: started.WebSocketURL,
 	})
 }
 
@@ -112,9 +107,7 @@ type joinMeetingRequest struct {
 }
 
 type joinMeetingResponse struct {
-	Token             string `json:"token"`
-	RoomserverAddress string `json:"roomserver_address"`
-	RoomserverURL     string `json:"roomserver_url"`
+	WebSocketURL string `json:"websocket_url"`
 }
 
 // MeetingsJoin handles POST /api/v1/meetings/{room_id}/join.
@@ -136,7 +129,7 @@ func (h *Handlers) MeetingsJoin(w nethttp.ResponseWriter, r *nethttp.Request) {
 		return
 	}
 
-	start, err := h.Meetings.Join(r.Context(), body.ChannelID, roomID, mmUserID, body.DeviceSecret)
+	websocketURL, err := h.Meetings.Join(r.Context(), body.ChannelID, roomID, mmUserID, body.DeviceSecret)
 	switch {
 	case errors.Is(err, meeting.ErrForbidden):
 		writeError(w, nethttp.StatusForbidden, codeForbidden)
@@ -149,11 +142,7 @@ func (h *Handlers) MeetingsJoin(w nethttp.ResponseWriter, r *nethttp.Request) {
 		return
 	}
 
-	writeJSON(w, nethttp.StatusOK, joinMeetingResponse{
-		Token:             start.Token,
-		RoomserverAddress: start.RoomserverAddress,
-		RoomserverURL:     h.RoomserverURL,
-	})
+	writeJSON(w, nethttp.StatusOK, joinMeetingResponse{WebSocketURL: websocketURL})
 }
 
 type endMeetingRequest struct {

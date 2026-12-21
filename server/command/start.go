@@ -10,6 +10,7 @@ import (
 	"github.com/morzan1001/mattermost-plugin-opentalk/server/connection"
 	"github.com/morzan1001/mattermost-plugin-opentalk/server/i18n"
 	"github.com/morzan1001/mattermost-plugin-opentalk/server/meeting"
+	"github.com/morzan1001/mattermost-plugin-opentalk/server/opentalk"
 	"github.com/morzan1001/mattermost-plugin-opentalk/server/store"
 )
 
@@ -44,6 +45,11 @@ func startFailure(err error) i18n.Translatable {
 		}
 	case errors.Is(err, connection.ErrNotConnected):
 		return notConnected
+	case opentalk.KindOf(err) == opentalk.KindFeatureDisabled:
+		return i18n.Translatable{
+			DE: "Dein OpenTalk-Tarif erlaubt keine Gäste, Meetings aus Mattermost brauchen sie aber. Bitte wende dich an deine Systemadministration.",
+			EN: "Your OpenTalk tariff does not allow guests, which meetings from Mattermost need. Please contact your system administrator.",
+		}
 	}
 	switch connection.Classify(err) {
 	case connection.FailureReauth:

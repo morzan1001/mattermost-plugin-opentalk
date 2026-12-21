@@ -5,6 +5,7 @@ import (
 	nethttp "net/http"
 
 	"github.com/morzan1001/mattermost-plugin-opentalk/server/connection"
+	"github.com/morzan1001/mattermost-plugin-opentalk/server/opentalk"
 )
 
 // Error codes of the plugin REST contract; the webapp maps each to a message.
@@ -16,6 +17,8 @@ const (
 	codeTokenRejected  = "opentalk_token_rejected"
 	codeUnavailable    = "opentalk_unavailable"
 	codeOpenTalkError  = "opentalk_error"
+	codeGuestsDenied   = "guests_not_allowed"
+	codeBanned         = "banned"
 )
 
 func writeError(w nethttp.ResponseWriter, status int, code string) {
@@ -36,6 +39,19 @@ func (h *Handlers) failOpenTalk(w nethttp.ResponseWriter, logTag string, err err
 }
 
 func openTalkFailure(err error) (int, string) {
+	switch opentalk.KindOf(err) {
+	case opentalk.KindFeatureDisabled:
+		// core::guests_allowed is the only tariff feature the plugin's calls depend on.
+		return nethttp.StatusForbidden, codeGuestsDenied
+	case opentalk.KindBanned:
+		return nethttp.StatusForbidden, codeBanned
+	case opentalk.KindWrongPassword:
+		// Plugin rooms have no password; someone set one in OpenTalk.
+		return nethttp.StatusForbidden, codeForbidden
+	case opentalk.KindAuthRequired, opentalk.KindForbidden, opentalk.KindNotFound:
+		// /start answers so when the room is gone or no longer admits guests.
+		return nethttp.StatusNotFound, codeNotFound
+	}
 	switch connection.Classify(err) {
 	case connection.FailureReauth:
 		return nethttp.StatusUnauthorized, codeReauthRequired

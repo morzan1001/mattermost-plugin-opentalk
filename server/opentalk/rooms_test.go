@@ -52,6 +52,13 @@ func TestStartRoom_RejectsLegacyTicketResponse(t *testing.T) {
 	assert.NotContains(t, err.Error(), "res-456")
 }
 
+func TestStartRoom_RejectsATokenThatIsNoUUID(t *testing.T) {
+	srv, _ := recordingServer(t, http.StatusOK, []byte(`{"token":"../../v1/users/me","roomserver_address":"http://localhost:8090/"}`))
+
+	_, err := NewClient(srv.URL).StartRoom("tok", "room-1", StartRequest{DeviceSecret: "kcc37YvMYaky6KN6pyASWcMP6QnLUf1q"})
+	require.ErrorIs(t, err, ErrUnexpectedResponse)
+}
+
 func TestStartRoom_ErrorClasses(t *testing.T) {
 	for _, tc := range []struct {
 		name   string

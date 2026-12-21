@@ -26,9 +26,8 @@ type Handlers struct {
 	OIDC          *oidc.Client
 	BroadcastFunc func(event string, payload map[string]any, broadcast *model.WebsocketBroadcast)
 
-	Connections   Connections
-	Meetings      Meetings
-	RoomserverURL string
+	Connections Connections
+	Meetings    Meetings
 
 	// LocaleOf returns the MM locale string for a user. Empty string is
 	// treated as English by i18n.T.

@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/url"
 	"slices"
 	"strings"
 	"time"
@@ -50,15 +51,17 @@ type Service struct {
 	Connections   Connections
 	BotUserID     string
 	FrontendURL   string
+	// SignalingURLOverride replaces the roomserver address from /start as the browsers' signaling base.
+	SignalingURLOverride string
 	// WaitingRoom holds guests in the waiting room until a moderator admits them.
 	WaitingRoom bool
 	EnableSIP   bool
 }
 
-// Started is a created meeting. Start is the host's signaling start when the host was started too.
+// Started is a created meeting. WebSocketURL is where the host's client connects, when the host was started too.
 type Started struct {
-	Meeting *store.ActiveMeeting
-	Start   *opentalk.StartResponse
+	Meeting      *store.ActiveMeeting
+	WebSocketURL string
 }
 
 // Create starts a meeting hosted by hostID: the OpenTalk event, the meeting card and the ring or
@@ -133,11 +136,14 @@ func (s *Service) Create(ctx context.Context, channelID, hostID, deviceSecret st
 
 // provision turns a fresh event into the channel's meeting. On error the caller deletes the event.
 func (s *Service) provision(ctx context.Context, ch *model.Channel, host *model.User, event *opentalk.Event, deviceSecret string) (*Started, error) {
-	var start *opentalk.StartResponse
+	var websocketURL string
 	if deviceSecret != "" {
-		var err error
-		if start, err = s.startWithToken(ctx, host.Id, event.Room.ID, deviceSecret); err != nil {
+		start, err := s.startWithToken(ctx, host.Id, event.Room.ID, deviceSecret)
+		if err != nil {
 			return nil, fmt.Errorf("start the host: %w", err)
+		}
+		if websocketURL, err = s.websocketURL(start); err != nil {
+			return nil, err
 		}
 	}
 
@@ -175,7 +181,7 @@ func (s *Service) provision(ctx context.Context, ch *model.Channel, host *model.
 	}
 
 	s.notifyStarted(ch, host, am)
-	return &Started{Meeting: am, Start: start}, nil
+	return &Started{Meeting: am, WebSocketURL: websocketURL}, nil
 }
 
 // ringAgain repeats the ring or toast when the host starts the running meeting again, but not
@@ -195,16 +201,17 @@ func (s *Service) ringAgain(ch *model.Channel, host *model.User, am *store.Activ
 	}
 }
 
-// Join starts userID in the channel's meeting roomID. The host starts with its own token and so
-// becomes moderator; everyone else starts as a guest without one, so they need no OpenTalk
-// account, and a stale token of theirs cannot turn the room's guest access into a refusal.
-func (s *Service) Join(ctx context.Context, channelID, roomID, userID, deviceSecret string) (*opentalk.StartResponse, error) {
+// Join starts userID in the channel's meeting roomID and returns where its client connects. The
+// host starts with its own token and so becomes moderator; everyone else starts as a guest without
+// one, so they need no OpenTalk account, and a stale token of theirs cannot turn the room's guest
+// access into a refusal.
+func (s *Service) Join(ctx context.Context, channelID, roomID, userID, deviceSecret string) (string, error) {
 	if !s.isMember(channelID, userID) {
-		return nil, ErrForbidden
+		return "", ErrForbidden
 	}
 	am, err := s.recordJoin(channelID, roomID, userID)
 	if err != nil {
-		return nil, err
+		return "", err
 	}
 
 	var start *opentalk.StartResponse
@@ -218,12 +225,37 @@ func (s *Service) Join(ctx context.Context, channelID, roomID, userID, deviceSec
 		start, err = s.OpenTalk.StartRoom("", roomID, guest)
 	}
 	if err != nil {
-		return nil, err
+		return "", err
 	}
 
 	// The user answered on this device, so their other sessions stop ringing and do not decline.
 	s.stopRinging(am, userID)
-	return start, nil
+	return s.websocketURL(start)
+}
+
+// websocketURL is the signaling URL for a start's single-use token: the roomserver address, or the
+// override, turned into ws(s) and extended by v1/signaling/<token>.
+func (s *Service) websocketURL(start *opentalk.StartResponse) (string, error) {
+	base := start.RoomserverAddress
+	if s.SignalingURLOverride != "" {
+		base = s.SignalingURLOverride
+	}
+	u, err := url.Parse(base)
+	if err != nil {
+		return "", fmt.Errorf("%w: roomserver address: %w", opentalk.ErrUnexpectedResponse, err)
+	}
+	switch u.Scheme {
+	case "http":
+		u.Scheme = "ws"
+	case "https":
+		u.Scheme = "wss"
+	case "ws", "wss":
+	default:
+		return "", fmt.Errorf("%w: roomserver address %q is not an http(s) URL", opentalk.ErrUnexpectedResponse, base)
+	}
+	u.Path = strings.TrimSuffix(u.Path, "/") + "/v1/signaling/" + start.Token
+	u.RawPath = ""
+	return u.String(), nil
 }
 
 // recordJoin returns the meeting and, for anyone but the host, records that they answered. It runs

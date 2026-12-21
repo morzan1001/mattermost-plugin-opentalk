@@ -25,7 +25,7 @@ import (
 type stubMeetings struct {
 	t         *testing.T
 	create    func(channelID, hostID, deviceSecret string) (*meeting.Started, error)
-	join      func(channelID, roomID, userID, deviceSecret string) (*opentalk.StartResponse, error)
+	join      func(channelID, roomID, userID, deviceSecret string) (string, error)
 	endByHost func(channelID, roomID, userID string) (*model.Post, error)
 	dismiss   func(channelID, roomID, userID string) (meeting.Dismissal, *model.Post, error)
 	heartbeat func(channelID, userID string) error
@@ -37,7 +37,7 @@ func (s *stubMeetings) Create(_ context.Context, channelID, hostID, deviceSecret
 	return s.create(channelID, hostID, deviceSecret)
 }
 
-func (s *stubMeetings) Join(_ context.Context, channelID, roomID, userID, deviceSecret string) (*opentalk.StartResponse, error) {
+func (s *stubMeetings) Join(_ context.Context, channelID, roomID, userID, deviceSecret string) (string, error) {
 	require.NotNil(s.t, s.join, "unexpected Join")
 	return s.join(channelID, roomID, userID, deviceSecret)
 }
@@ -65,8 +65,7 @@ func (s *stubMeetings) Card(channelID, postID, userID string) *model.Post {
 func meetingHandlers(m *stubMeetings) (*Handlers, *[]string) {
 	var logged []string
 	return &Handlers{
-		Meetings:      m,
-		RoomserverURL: "wss://controller.example",
+		Meetings: m,
 		LogWarn: func(msg string, args ...any) {
 			logged = append(logged, fmt.Sprint(append([]any{msg}, args...)...))
 		},
@@ -92,16 +91,15 @@ func TestMeetingsCreate_StartsTheHost(t *testing.T) {
 		assert.Equal(t, "host-1", hostID)
 		assert.Equal(t, "dev-secret-0123456789", deviceSecret)
 		return &meeting.Started{
-			Meeting: &store.ActiveMeeting{RoomID: "room-1", PostID: "post-1"},
-			Start:   &opentalk.StartResponse{Token: "tok", RoomserverAddress: "https://controller.example/"},
+			Meeting:      &store.ActiveMeeting{RoomID: "room-1", PostID: "post-1"},
+			WebSocketURL: "wss://controller.example/v1/signaling/tok",
 		}, nil
 	}})
 
 	rr := serve(h, "/api/v1/meetings", "host-1", createBody)
 
 	require.Equal(t, nethttp.StatusOK, rr.Code, rr.Body.String())
-	assert.JSONEq(t, `{"room_id":"room-1","post_id":"post-1","token":"tok",
-		"roomserver_address":"https://controller.example/","roomserver_url":"wss://controller.example"}`, rr.Body.String())
+	assert.JSONEq(t, `{"room_id":"room-1","post_id":"post-1","websocket_url":"wss://controller.example/v1/signaling/tok"}`, rr.Body.String())
 }
 
 func TestMeetingsCreate_RunningMeetingIsAConflict(t *testing.T) {
@@ -139,6 +137,7 @@ func TestMeetingsCreate_MapsFailuresToContractCodes(t *testing.T) {
 		{fmt.Errorf("%w: unauthorized_client", oidc.ErrRejected), nethttp.StatusBadGateway, "opentalk_error"},
 		{&opentalk.APIError{Status: nethttp.StatusBadGateway}, nethttp.StatusServiceUnavailable, "opentalk_unavailable"},
 		{&opentalk.APIError{Status: nethttp.StatusConflict, Code: "conflict", Body: "internal host db-7.corp"}, nethttp.StatusBadGateway, "opentalk_error"},
+		{&opentalk.APIError{Status: nethttp.StatusForbidden, Code: "feature_disabled", Body: `{"code":"feature_disabled"}`}, nethttp.StatusForbidden, "guests_not_allowed"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.code+"/"+tc.err.Error(), func(t *testing.T) {
@@ -162,16 +161,15 @@ func TestMeetingsCreate_MapsFailuresToContractCodes(t *testing.T) {
 var joinBody = map[string]string{"channel_id": "ch-1", "device_secret": "dev-secret-0123456789"}
 
 func TestMeetingsJoin_ReturnsTheStart(t *testing.T) {
-	h, _ := meetingHandlers(&stubMeetings{t: t, join: func(channelID, roomID, userID, deviceSecret string) (*opentalk.StartResponse, error) {
+	h, _ := meetingHandlers(&stubMeetings{t: t, join: func(channelID, roomID, userID, deviceSecret string) (string, error) {
 		assert.Equal(t, []string{"ch-1", "room-1", "u1", "dev-secret-0123456789"}, []string{channelID, roomID, userID, deviceSecret})
-		return &opentalk.StartResponse{Token: "tok", RoomserverAddress: "https://controller.example/"}, nil
+		return "wss://controller.example/v1/signaling/tok", nil
 	}})
 
 	rr := serve(h, "/api/v1/meetings/room-1/join", "u1", joinBody)
 
 	require.Equal(t, nethttp.StatusOK, rr.Code, rr.Body.String())
-	assert.JSONEq(t, `{"token":"tok","roomserver_address":"https://controller.example/","roomserver_url":"wss://controller.example"}`,
-		rr.Body.String())
+	assert.JSONEq(t, `{"websocket_url":"wss://controller.example/v1/signaling/tok"}`, rr.Body.String())
 }
 
 func TestMeetingsJoin_MapsFailuresToContractCodes(t *testing.T) {
@@ -183,12 +181,17 @@ func TestMeetingsJoin_MapsFailuresToContractCodes(t *testing.T) {
 		{meeting.ErrForbidden, nethttp.StatusForbidden, "forbidden"},
 		{meeting.ErrNoMeeting, nethttp.StatusNotFound, "not_found"},
 		{connection.ErrReauthRequired, nethttp.StatusUnauthorized, "reauth_required"},
-		{&opentalk.APIError{Method: "POST", Path: "/v1/rooms/room-1/start", Status: nethttp.StatusInternalServerError}, nethttp.StatusBadGateway, "opentalk_error"},
+		{startRefusal(nethttp.StatusUnauthorized, ""), nethttp.StatusNotFound, "not_found"},
+		{startRefusal(nethttp.StatusForbidden, ""), nethttp.StatusNotFound, "not_found"},
+		{startRefusal(nethttp.StatusNotFound, "not_found"), nethttp.StatusNotFound, "not_found"},
+		{startRefusal(nethttp.StatusForbidden, "banned"), nethttp.StatusForbidden, "banned"},
+		{startRefusal(nethttp.StatusUnauthorized, "wrong_room_password"), nethttp.StatusForbidden, "forbidden"},
+		{startRefusal(nethttp.StatusInternalServerError, ""), nethttp.StatusBadGateway, "opentalk_error"},
 	}
 	for _, tc := range cases {
-		t.Run(tc.code, func(t *testing.T) {
-			h, _ := meetingHandlers(&stubMeetings{t: t, join: func(string, string, string, string) (*opentalk.StartResponse, error) {
-				return nil, tc.err
+		t.Run(tc.code+"/"+tc.err.Error(), func(t *testing.T) {
+			h, _ := meetingHandlers(&stubMeetings{t: t, join: func(string, string, string, string) (string, error) {
+				return "", tc.err
 			}})
 
 			rr := serve(h, "/api/v1/meetings/room-1/join", "u1", joinBody)
@@ -197,6 +200,15 @@ func TestMeetingsJoin_MapsFailuresToContractCodes(t *testing.T) {
 			assert.JSONEq(t, `{"error":"`+tc.code+`"}`, rr.Body.String())
 		})
 	}
+}
+
+// startRefusal is a /start answer as the controller sends it: JSON with code, or an empty body.
+func startRefusal(status int, code string) error {
+	apiErr := &opentalk.APIError{Method: "POST", Path: "/v1/rooms/room-1/start", Status: status, Code: code}
+	if code != "" {
+		apiErr.Body = `{"code":"` + code + `"}`
+	}
+	return apiErr
 }
 
 func TestMeetingsEnd(t *testing.T) {

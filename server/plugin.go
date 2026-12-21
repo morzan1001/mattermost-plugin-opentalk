@@ -150,15 +150,16 @@ func (p *Plugin) connections(rc *runtimeConfig) *connection.Manager {
 
 func (p *Plugin) meetings(rc *runtimeConfig) *meeting.Service {
 	return &meeting.Service{
-		API:           p.API,
-		Store:         p.store,
-		EncryptionKey: []byte(rc.cfg.TokenEncryptionKey),
-		OpenTalk:      rc.openTalk,
-		Connections:   p.connections(rc),
-		BotUserID:     p.botUserID,
-		FrontendURL:   rc.cfg.OpenTalkFrontendURL,
-		WaitingRoom:   rc.cfg.DefaultWaitingRoom,
-		EnableSIP:     rc.cfg.DefaultEnableSIP,
+		API:                  p.API,
+		Store:                p.store,
+		EncryptionKey:        []byte(rc.cfg.TokenEncryptionKey),
+		OpenTalk:             rc.openTalk,
+		Connections:          p.connections(rc),
+		BotUserID:            p.botUserID,
+		FrontendURL:          rc.cfg.OpenTalkFrontendURL,
+		SignalingURLOverride: rc.cfg.SignalingURLOverride,
+		WaitingRoom:          rc.cfg.DefaultWaitingRoom,
+		EnableSIP:            rc.cfg.DefaultEnableSIP,
 	}
 }
 
@@ -198,10 +199,9 @@ func (p *Plugin) ServeHTTP(c *plugin.Context, w nethttp.ResponseWriter, r *netht
 		BroadcastFunc: func(event string, payload map[string]any, b *model.WebsocketBroadcast) {
 			p.API.PublishWebSocketEvent(event, payload, b)
 		},
-		Connections:   p.connections(rc),
-		Meetings:      p.meetings(rc),
-		RoomserverURL: rc.cfg.OpenTalkRoomserverURL,
-		LocaleOf:      p.localeOf,
+		Connections: p.connections(rc),
+		Meetings:    p.meetings(rc),
+		LocaleOf:    p.localeOf,
 		LogWarn: func(msg string, args ...any) {
 			p.API.LogWarn(msg, args...)
 		},
