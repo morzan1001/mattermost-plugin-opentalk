@@ -1,5 +1,5 @@
 import type React from 'react';
-import {useEffect, useMemo, useRef, useState} from 'react';
+import {useEffect, useRef, useState} from 'react';
 import {useDispatch, useSelector, useStore} from 'react-redux';
 
 import {apiURL, dismissIncomingCall} from '../../client/rest';
@@ -11,13 +11,12 @@ import {
     incomingCallDismissed,
     incomingCallCleared,
     INCOMING_CALL_FRESHNESS_MS,
-    type IncomingCall,
 } from '../../store/slice_incoming_calls';
 import {readRingtone, RINGTONE_CHANGED_EVENT, ringtoneSettingKey} from '../../user_settings';
 import {isEditableTarget} from '../../util/editable_target';
 import {useT} from '../../util/i18n';
 import {initialsOf} from '../../util/initials';
-import {selectCurrentDisplayName, selectSessionStatus, selectIncomingCallsByChannelID} from '../../util/selectors';
+import {selectCurrentDisplayName, selectSessionStatus, selectRingingCall} from '../../util/selectors';
 
 const IncomingCallModal: React.FC = () => {
     const dispatch = useDispatch();
@@ -28,14 +27,7 @@ const IncomingCallModal: React.FC = () => {
     const sessionStatus = useSelector(selectSessionStatus);
     const currentDisplayName = useSelector(selectCurrentDisplayName);
 
-    const byChannelID = useSelector(selectIncomingCallsByChannelID);
-    const call = useMemo<IncomingCall | null>(() => {
-        const nonDismissed = Object.values(byChannelID).filter((c) => !c.dismissed);
-        if (nonDismissed.length === 0) {
-            return null;
-        }
-        return nonDismissed.reduce((latest, c) => (c.receivedAt > latest.receivedAt ? c : latest));
-    }, [byChannelID]);
+    const call = useSelector(selectRingingCall);
 
     const [busy, setBusy] = useState(false);
     const [avatarError, setAvatarError] = useState(false);

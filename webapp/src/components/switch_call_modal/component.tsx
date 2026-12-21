@@ -1,5 +1,5 @@
 import type React from 'react';
-import {useEffect, useMemo, useRef, useState} from 'react';
+import {useEffect, useRef, useState} from 'react';
 import ReactDOM from 'react-dom';
 import {useDispatch, useSelector, useStore} from 'react-redux';
 
@@ -8,14 +8,10 @@ import {switchConference} from '../../conference/controller';
 import {useEscapeLayer} from '../../hooks/use_escape_layer';
 import {useOverlayRoot} from '../../hooks/use_overlay_root';
 import {useRingDeadline} from '../../hooks/use_ring_deadline';
-import {
-    incomingCallDismissed,
-    incomingCallCleared,
-    type IncomingCall,
-} from '../../store/slice_incoming_calls';
+import {incomingCallDismissed, incomingCallCleared} from '../../store/slice_incoming_calls';
 import {isEditableTarget} from '../../util/editable_target';
 import {useT} from '../../util/i18n';
-import {selectChannelID, selectCurrentDisplayName, selectSession, selectIncomingCallsByChannelID} from '../../util/selectors';
+import {selectChannelID, selectCurrentDisplayName, selectSession, selectRingingCall} from '../../util/selectors';
 
 const cancelStyle: React.CSSProperties = {
     background: 'transparent',
@@ -48,14 +44,7 @@ const SwitchCallModal: React.FC = () => {
     // A ring during a fullscreen call must show inside the fullscreen view.
     const root = useOverlayRoot();
 
-    const byChannelID = useSelector(selectIncomingCallsByChannelID);
-    const call = useMemo<IncomingCall | null>(() => {
-        const nonDismissed = Object.values(byChannelID).filter((c) => !c.dismissed);
-        if (nonDismissed.length === 0) {
-            return null;
-        }
-        return nonDismissed.reduce((latest, c) => (c.receivedAt > latest.receivedAt ? c : latest));
-    }, [byChannelID]);
+    const call = useSelector(selectRingingCall);
 
     const [busy, setBusy] = useState(false);
 

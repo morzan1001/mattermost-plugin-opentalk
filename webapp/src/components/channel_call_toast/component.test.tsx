@@ -29,6 +29,8 @@ interface MakeStoreOptions {
     activeMeetings?: any;
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     sessionOverrides?: any;
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    incomingCalls?: any;
 }
 
 function makeStore({
@@ -36,6 +38,7 @@ function makeStore({
     channelType = 'O',
     activeMeetings = {byChannelID: {'ch-1': mockMeeting}},
     sessionOverrides = {},
+    incomingCalls = {byChannelID: {}},
 }: MakeStoreOptions = {}) {
     const dispatched: unknown[] = [];
     const store = createStore(() => ({
@@ -60,6 +63,7 @@ function makeStore({
                 ...sessionOverrides,
             },
             activeMeetings,
+            incomingCalls,
         },
     }));
 
@@ -192,6 +196,30 @@ describe('ChannelCallToast', () => {
     it('stays hidden while a dropped call is rejoining', () => {
         renderToast(makeStore({sessionOverrides: {status: 'idle', reconnectAttempt: 1}}));
         expect(screen.queryByTestId('channel-call-toast')).toBeNull();
+    });
+
+    describe('under a ring prompt', () => {
+        const ring = {channelID: 'dm-1', roomID: 'room-dm', hostUserID: 'bob', hostName: 'Bob', receivedAt: Date.now(), dismissed: false};
+
+        it('stays hidden while the idle ring prompt is up', () => {
+            renderToast(makeStore({incomingCalls: {byChannelID: {'dm-1': ring}}}));
+            expect(screen.queryByTestId('channel-call-toast')).toBeNull();
+        });
+
+        it('stays hidden while the switch prompt is up', () => {
+            renderToast(makeStore({sessionOverrides: {status: 'connected', channelID: 'ch-other'}, incomingCalls: {byChannelID: {'dm-1': ring}}}));
+            expect(screen.queryByTestId('channel-call-toast')).toBeNull();
+        });
+
+        it('shows while the accepted ring is connecting, which shows no prompt', () => {
+            renderToast(makeStore({sessionOverrides: {status: 'connecting', channelID: 'dm-1'}, incomingCalls: {byChannelID: {'dm-1': ring}}}));
+            expect(screen.getByTestId('channel-call-toast')).toBeInTheDocument();
+        });
+
+        it('shows again once the ring is declined', () => {
+            renderToast(makeStore({incomingCalls: {byChannelID: {'dm-1': {...ring, dismissed: true}}}}));
+            expect(screen.getByTestId('channel-call-toast')).toBeInTheDocument();
+        });
     });
 
     it('stays off the expanded call view', () => {

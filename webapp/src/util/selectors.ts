@@ -149,6 +149,20 @@ export function selectIncomingCallsByChannelID(state: AnyState): Record<string, 
     return state?.[stateKey]?.incomingCalls?.byChannelID ?? {};
 }
 
+export function selectRingingCall(state: AnyState): import('../store/slice_incoming_calls').IncomingCall | null {
+    const ringing = Object.values(selectIncomingCallsByChannelID(state)).filter((c) => !c.dismissed);
+    if (ringing.length === 0) {
+        return null;
+    }
+    return ringing.reduce((latest, c) => (c.receivedAt > latest.receivedAt ? c : latest));
+}
+
+// The idle ring prompt or the switch prompt is up; a ring for the call being joined shows neither.
+export function selectRingPromptShown(state: AnyState): boolean {
+    const call = selectRingingCall(state);
+    return call !== null && (selectSessionStatus(state) === 'idle' || call.channelID !== selectChannelID(state));
+}
+
 // OAuth slice
 
 export function selectOAuthConnection(state: AnyState): import('../store/slice_oauth').OAuthConnection {
