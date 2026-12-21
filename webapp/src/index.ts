@@ -1,3 +1,4 @@
+import manifest from './manifest';
 import Plugin from './plugin';
 
 declare global {
@@ -6,4 +7,4 @@ declare global {
     }
 }
 
-window.registerPlugin('com.github.morzan1001.mattermost-plugin-opentalk', new Plugin());
+window.registerPlugin(manifest.id, new Plugin());

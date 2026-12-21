@@ -1,4 +1,5 @@
 import {capturesVideo} from '../conference/signaling/modules/consent';
+import manifest from '../manifest';
 import {isConsentPending, type ConsentSliceState} from '../store/slice_consent';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -6,7 +7,7 @@ type AnyState = any;
 
 export {selectCurrentDisplayName} from './display_name';
 
-export const PLUGIN_STATE_KEY = 'plugins-com.github.morzan1001.mattermost-plugin-opentalk';
+export const PLUGIN_STATE_KEY = `plugins-${manifest.id}`;
 
 const stateKey = PLUGIN_STATE_KEY;
 

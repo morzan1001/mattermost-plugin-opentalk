@@ -1,9 +1,8 @@
 import {setRingtonePref} from './client/rest';
 import {OpenTalkSettingsSection} from './components/user_settings_section/component';
+import manifest from './manifest';
 import type {PluginRegistry} from './types/mattermost-webapp';
 import {t} from './util/i18n';
-
-const pluginID = 'com.github.morzan1001.mattermost-plugin-opentalk';
 
 export const ringtoneSettingKey = 'opentalk:ringtone:v1';
 const legacyRingtoneSettingKey = 'opentalk:ringtone-enabled';
@@ -51,7 +50,7 @@ export function writeRingtone(enabled: boolean): void {
 
 export function registerOpenTalkUserSettings(registry: PluginRegistry): void {
     registry.registerUserSettings({
-        id: pluginID,
+        id: manifest.id,
         uiName: 'OpenTalk',
         icon: 'icon-phone-outline',
         sections: [
