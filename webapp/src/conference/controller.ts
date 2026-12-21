@@ -3,7 +3,7 @@ import type {Store, Action} from 'redux';
 import {OpenTalkConferenceClient} from './client';
 import {isElectron, getDesktopSources, captureDesktopStream} from './livekit/desktop_capturer';
 import {getMuteOnJoin} from './livekit/devices';
-import {LiveKitRoom, participantIdFromIdentity} from './livekit/room';
+import {LiveKitRoom, participantIdFromIdentity, type DisconnectedEvent} from './livekit/room';
 import {pickScreenSource} from './livekit/screen_picker';
 import * as trackRegistry from './livekit/track_registry';
 import {JoinCancelledError, SessionEndedError, type EndReason} from './signaling/conference_room';
@@ -468,12 +468,19 @@ function bringUpLiveKit(url: string, token: string, store: AnyStore, onMediaDrop
             });
     });
 
-    lk.on('disconnected', () => {
+    lk.on('disconnected', (data) => {
         // Teardown nulls activeLiveKit first; only an unexpected drop sees it.
         if (activeLiveKit !== lk) {
             return;
         }
-        onMediaDrop();
+        if ((data as DisconnectedEvent).recoverable) {
+            onMediaDrop();
+            return;
+        }
+
+        // The signaling session announces why (kick, ban, room end) and owns the teardown.
+        activeLiveKit = null;
+        store.dispatch(setLivekitConnected(false));
     });
 
     // Screen share is also kind:'video'; branch on source or it overwrites the camera tile.

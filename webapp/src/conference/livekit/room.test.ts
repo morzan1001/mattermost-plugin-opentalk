@@ -24,6 +24,16 @@ jest.mock('livekit-client', () => {
                 },
             },
         })),
+        DisconnectReason: {
+            CLIENT_INITIATED: 1,
+            DUPLICATE_IDENTITY: 2,
+            SERVER_SHUTDOWN: 3,
+            PARTICIPANT_REMOVED: 4,
+            ROOM_DELETED: 5,
+            SIGNAL_CLOSE: 9,
+            ROOM_CLOSED: 10,
+            CONNECTION_TIMEOUT: 14,
+        },
         RoomEvent: {
             Disconnected: 'disconnected',
             TrackSubscribed: 'track_subscribed',
@@ -70,16 +80,25 @@ describe('LiveKitRoom', () => {
         expect(mockRoomDisconnect).toHaveBeenCalled();
     });
 
-    it('forwards Disconnected → "disconnected" listener', () => {
+    it.each([
+        ['an unknown reason', undefined, true],
+        ['SERVER_SHUTDOWN', 3, true],
+        ['SIGNAL_CLOSE', 9, true],
+        ['CONNECTION_TIMEOUT', 14, true],
+        ['CLIENT_INITIATED', 1, false],
+        ['DUPLICATE_IDENTITY', 2, false],
+        ['PARTICIPANT_REMOVED', 4, false],
+        ['ROOM_DELETED', 5, false],
+        ['ROOM_CLOSED', 10, false],
+    ])('forwards Disconnected with %s as recoverable=%s', (_name, reason, recoverable) => {
         const r = new LiveKitRoom();
         const cb = jest.fn();
         r.on('disconnected', cb);
 
-        // Find the handler that was registered for 'disconnected' and call it.
         const disconnectedHandler = mockRoomOn.mock.calls.find((c) => c[0] === 'disconnected')?.[1];
-        expect(disconnectedHandler).toBeDefined();
-        disconnectedHandler();
-        expect(cb).toHaveBeenCalled();
+        disconnectedHandler(reason);
+
+        expect(cb).toHaveBeenCalledWith({recoverable});
     });
 
     it('on() returns an unsubscribe function', () => {

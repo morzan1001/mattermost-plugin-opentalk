@@ -4,6 +4,7 @@ import {
     Track,
     LocalVideoTrack,
     ConnectionState,
+    DisconnectReason,
     type RemoteTrack,
     type RemoteTrackPublication,
     type RemoteParticipant,
@@ -26,6 +27,20 @@ interface TrackSubscribedData {
     publication: RemoteTrackPublication;
     participant: RemoteParticipant;
 }
+
+export interface DisconnectedEvent {
+    recoverable: boolean;
+}
+
+// Deliberate ends rather than network failures: our own disconnect, a removal
+// by the roomserver (kick, ban, waiting room) or a closed room.
+const FINAL_DISCONNECT_REASONS = new Set<DisconnectReason>([
+    DisconnectReason.CLIENT_INITIATED,
+    DisconnectReason.DUPLICATE_IDENTITY,
+    DisconnectReason.PARTICIPANT_REMOVED,
+    DisconnectReason.ROOM_DELETED,
+    DisconnectReason.ROOM_CLOSED,
+]);
 
 // The roomserver builds LiveKit identities as "<participant_id>:<connection_id>";
 // the bare id (a UUID, no colon) is what Redux and the tiles key on.
@@ -60,7 +75,10 @@ export class LiveKitRoom {
 
     constructor() {
         this.room = new Room({adaptiveStream: true, dynacast: true});
-        this.room.on(RoomEvent.Disconnected, () => this.emit('disconnected'));
+        this.room.on(RoomEvent.Disconnected, (reason) => {
+            const event: DisconnectedEvent = {recoverable: reason === undefined || !FINAL_DISCONNECT_REASONS.has(reason)};
+            this.emit('disconnected', event);
+        });
         this.room.on(RoomEvent.TrackSubscribed, (track, publication, participant) => {
             this.emit('track_subscribed', {track, publication, participant} as TrackSubscribedData);
 

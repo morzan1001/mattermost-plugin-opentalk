@@ -740,7 +740,7 @@ describe('auto rejoin', () => {
         const signalingBeforeDrop = c();
 
         dispatched = [];
-        droppedLk.trigger('disconnected');
+        droppedLk.trigger('disconnected', {recoverable: true});
         await flush();
 
         expect(signalingBeforeDrop.leave).toHaveBeenCalled();
@@ -779,7 +779,7 @@ describe('auto rejoin', () => {
         dispatched = [];
 
         c().trigger('closed', {recoverable: true});
-        droppedLk.trigger('disconnected');
+        droppedLk.trigger('disconnected', {recoverable: true});
         await flush();
 
         expect(joins).toBe(1);
@@ -835,7 +835,7 @@ describe('auto rejoin', () => {
             sink.resolve = resolve;
         }));
 
-        droppedLk.trigger('disconnected');
+        droppedLk.trigger('disconnected', {recoverable: true});
         await leaveActiveConference();
         sink.resolve?.();
         await flush();
@@ -937,7 +937,7 @@ describe('auto rejoin', () => {
         helpers.reg.livekitConnectError = new Error('lk down');
         dispatched = [];
 
-        lkRoom().trigger('disconnected');
+        lkRoom().trigger('disconnected', {recoverable: true});
         await flush();
 
         c().trigger('connected', joinedEvent({
@@ -1022,7 +1022,7 @@ describe('stale session events after teardown', () => {
         await Promise.resolve();
 
         dispatched = [];
-        staleLk.trigger('disconnected');
+        staleLk.trigger('disconnected', {recoverable: true});
         await flush();
 
         expect(dispatched.find((a) => a.type === 'opentalk/session/disconnected')).toBeUndefined();
@@ -1395,7 +1395,7 @@ describe('raiseLocalHand / lowerLocalHand', () => {
     });
 });
 
-describe('LiveKit "disconnected" event (recently-fixed: activeLiveKit nulled)', () => {
+describe('LiveKit "disconnected" event', () => {
     it('dispatches setLivekitConnected(false) + tracksReset and nulls activeLiveKit', async () => {
         const store = makeTestStore();
         startConferenceConnection('room-1', 'ch-1', 'Alice', store);
@@ -1406,7 +1406,7 @@ describe('LiveKit "disconnected" event (recently-fixed: activeLiveKit nulled)', 
         await Promise.resolve();
 
         dispatched = [];
-        lkRoom().trigger('disconnected');
+        lkRoom().trigger('disconnected', {recoverable: true});
 
         const types = dispatched.map((a) => a.type);
         expect(types).toContain('opentalk/session/set_livekit_connected');
@@ -1417,6 +1417,36 @@ describe('LiveKit "disconnected" event (recently-fixed: activeLiveKit nulled)', 
         dispatched = [];
         await toggleMic();
         expect(dispatched.find((a) => a.type === 'opentalk/session/set_mic_enabled')).toBeUndefined();
+    });
+
+    it('leaves a final media disconnect to the signaling session instead of rejoining', async () => {
+        const store = makeTestStore();
+        startConferenceConnection('room-1', 'ch-1', 'Alice', store);
+        await Promise.resolve();
+        c().trigger('connected', joinedEvent({livekit: {url: 'wss://lk.example', token: 'tok'}}));
+        await Promise.resolve();
+        const signaling = c();
+
+        dispatched = [];
+        lkRoom().trigger('disconnected', {recoverable: false});
+        for (let i = 0; i < 5; i++) {
+            // eslint-disable-next-line no-await-in-loop
+            await Promise.resolve();
+        }
+        jest.advanceTimersByTime(30 * 1000);
+
+        expect(dispatched).toEqual([{type: 'opentalk/session/set_livekit_connected', payload: {value: false}}]);
+        expect(signaling.leave).not.toHaveBeenCalled();
+        expect(c()).toBe(signaling);
+
+        // The kick that removed us from LiveKit then ends the session with its reason.
+        signaling.trigger('closed', {recoverable: false, reason: 'kicked'});
+        for (let i = 0; i < 5; i++) {
+            // eslint-disable-next-line no-await-in-loop
+            await Promise.resolve();
+        }
+        expect(dispatched.find((a) => a.type === 'opentalk/notice/set')?.payload?.message).toBe('A moderator removed you from the meeting');
+        expect(dispatched.filter((a) => a.type === 'opentalk/session/set_reconnect_attempt')).toHaveLength(0);
     });
 });
 
