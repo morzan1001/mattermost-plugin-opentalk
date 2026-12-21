@@ -25,14 +25,16 @@ type tokenRequest struct {
 type fakeIdP struct {
 	srv *httptest.Server
 
-	mu            sync.Mutex
-	discoveries   int
-	tokenRequests []tokenRequest
-	revocations   []tokenRequest
+	mu             sync.Mutex
+	discoveries    int
+	tokenRequests  []tokenRequest
+	revocations    []tokenRequest
+	deviceRequests []tokenRequest
 
 	discovery func(w http.ResponseWriter)
 	token     func(w http.ResponseWriter)
 	userinfo  func(w http.ResponseWriter)
+	device    func(w http.ResponseWriter)
 	metadata  map[string]any
 }
 
@@ -64,6 +66,7 @@ func (f *fakeIdP) serve(w http.ResponseWriter, r *http.Request) {
 			"userinfo_endpoint":                     f.srv.URL + "/userinfo",
 			"jwks_uri":                              f.srv.URL + "/jwks",
 			"revocation_endpoint":                   f.srv.URL + "/revoke",
+			"device_authorization_endpoint":         f.srv.URL + "/device",
 			"id_token_signing_alg_values_supported": []string{"RS256"},
 		}
 		maps.Copy(doc, f.metadata)
@@ -86,6 +89,18 @@ func (f *fakeIdP) serve(w http.ResponseWriter, r *http.Request) {
 	case "/revoke":
 		f.revocations = append(f.revocations, req)
 		w.WriteHeader(http.StatusOK)
+	case "/device":
+		f.deviceRequests = append(f.deviceRequests, req)
+		if f.device != nil {
+			f.device(w)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"device_code": "device-code-1", "user_code": "WDJB-MJHT",
+			"verification_uri":          f.srv.URL + "/realms/opentalk/device",
+			"verification_uri_complete": f.srv.URL + "/realms/opentalk/device?user_code=WDJB-MJHT",
+			"expires_in":                600, "interval": 5,
+		})
 	default:
 		http.NotFound(w, r)
 	}

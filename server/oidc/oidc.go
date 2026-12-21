@@ -31,6 +31,12 @@ var (
 	ErrUnavailable = errors.New("identity provider unavailable")
 	// ErrIssuerMismatch means an authorization response names another issuer (RFC 9207 mix-up defence).
 	ErrIssuerMismatch = errors.New("authorization response issuer mismatch")
+	// ErrDeviceGrantUnavailable means the IdP does not offer the plugin's client the device authorization grant.
+	ErrDeviceGrantUnavailable = errors.New("identity provider offers no device authorization grant to this client")
+	// ErrDeviceDenied means the user declined the device sign-in.
+	ErrDeviceDenied = errors.New("device sign-in denied")
+	// ErrDeviceExpired means the device code expired before the user approved it.
+	ErrDeviceExpired = errors.New("device code expired")
 )
 
 type Config struct {
@@ -181,6 +187,114 @@ func (c *Client) Exchange(ctx context.Context, code, pkceVerifier string) (*oaut
 		return nil, nil, fmt.Errorf("userinfo: %w", classify(err))
 	}
 	return tok, info, nil
+}
+
+// OffersDeviceGrant reports whether discovery announces a device authorization endpoint.
+func (c *Client) OffersDeviceGrant(ctx context.Context) (bool, error) {
+	d, err := c.discovered(ctx)
+	if err != nil {
+		return false, err
+	}
+	return d.oauth.Endpoint.DeviceAuthURL != "", nil
+}
+
+// DeviceAuth starts a device authorization grant (RFC 8628) bound to the PKCE verifier.
+func (c *Client) DeviceAuth(ctx context.Context, pkceVerifier string) (*oauth2.DeviceAuthResponse, error) {
+	d, err := c.discovered(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if d.oauth.Endpoint.DeviceAuthURL == "" {
+		return nil, ErrDeviceGrantUnavailable
+	}
+	// Keycloak demands PKCE here too when the client requires it for the code flow.
+	opts := []oauth2.AuthCodeOption{oauth2.S256ChallengeOption(pkceVerifier)}
+	if c.cfg.ClientSecret != "" {
+		// x/oauth2 sends no client authentication to the device endpoint.
+		opts = append(opts, oauth2.SetAuthURLParam("client_secret", c.cfg.ClientSecret))
+	}
+	da, err := d.oauth.DeviceAuth(c.withHTTP(ctx), opts...)
+	if re, ok := errors.AsType[*oauth2.RetrieveError](err); ok && re.ErrorCode == "unauthorized_client" && re.Response.StatusCode == http.StatusBadRequest {
+		// Keycloak's answer when the grant is switched off for the client; a wrong secret is a 401.
+		return nil, fmt.Errorf("%w: %w", ErrDeviceGrantUnavailable, err)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("device authorization: %w", classify(err))
+	}
+	if err := checkDeviceAuth(da); err != nil {
+		return nil, fmt.Errorf("%w: device authorization: %w", ErrRejected, err)
+	}
+	return da, nil
+}
+
+// checkDeviceAuth rejects answers that could not be polled to an end or would put a non-web link in front of the user.
+func checkDeviceAuth(da *oauth2.DeviceAuthResponse) error {
+	if da.DeviceCode == "" || da.UserCode == "" || da.Expiry.IsZero() {
+		return errors.New("the answer lacks device_code, user_code or expires_in")
+	}
+	links := []string{da.VerificationURI}
+	if da.VerificationURIComplete != "" {
+		links = append(links, da.VerificationURIComplete)
+	}
+	for _, link := range links {
+		u, err := url.Parse(link)
+		if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" {
+			return fmt.Errorf("verification URI %q is not an absolute http(s) URL", link)
+		}
+	}
+	return nil
+}
+
+// DeviceToken waits until the user approved the device code and returns the token together with its
+// userinfo. Failures to reach the IdP are retried with the same code until it expires.
+func (c *Client) DeviceToken(ctx context.Context, da *oauth2.DeviceAuthResponse, pkceVerifier string) (*oauth2.Token, *UserInfo, error) {
+	d, err := c.discovered(ctx)
+	if err != nil {
+		return nil, nil, err
+	}
+	var tok *oauth2.Token
+	for {
+		// Every call waits one interval before its first poll, which also spaces out the retries.
+		tok, err = d.oauth.DeviceAccessToken(c.withHTTP(ctx), da, oauth2.VerifierOption(pkceVerifier))
+		if err == nil {
+			break
+		}
+		if err = deviceFailure(ctx, da, err); err != nil {
+			return nil, nil, err
+		}
+	}
+	info, err := c.fetchUserInfo(ctx, d, tok)
+	if err != nil {
+		if tok.RefreshToken != "" {
+			_ = c.revoke(context.WithoutCancel(ctx), d, tok.RefreshToken)
+		}
+		return nil, nil, fmt.Errorf("userinfo: %w", classify(err))
+	}
+	return tok, info, nil
+}
+
+// deviceFailure maps a failed poll to the error that ends the flow, or nil when the next poll may succeed.
+func deviceFailure(ctx context.Context, da *oauth2.DeviceAuthResponse, err error) error {
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	if re, ok := errors.AsType[*oauth2.RetrieveError](err); ok {
+		switch re.ErrorCode {
+		case "access_denied":
+			return ErrDeviceDenied
+		case "expired_token":
+			return ErrDeviceExpired
+		}
+	}
+	// DeviceAccessToken stops at da.Expiry with a plain deadline error.
+	if !time.Now().Before(da.Expiry) {
+		return ErrDeviceExpired
+	}
+	classified := classify(err)
+	if errors.Is(classified, ErrUnavailable) {
+		return nil
+	}
+	return fmt.Errorf("device token: %w", classified)
 }
 
 func (c *Client) Refresh(ctx context.Context, refreshToken string) (*oauth2.Token, error) {
