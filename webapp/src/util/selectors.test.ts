@@ -397,6 +397,16 @@ describe('ringing call stack', () => {
         expect(selectRingingCallStack({})).toEqual([]);
         expect(selectRingingCall({})).toBeNull();
     });
+
+    it('keeps the stack reference while the ringing calls are unchanged', () => {
+        const calls = [ring('ch-1', 1000)];
+        const first = selectRingingCallStack(ringState(calls));
+        expect(selectRingingCallStack({...ringState(calls), unrelated: {}})).toBe(first);
+
+        const changed = selectRingingCallStack(ringState([ring('ch-1', 2000)]));
+        expect(changed).not.toBe(first);
+        expect(selectRingingCallStack({})).toBe(selectRingingCallStack({}));
+    });
 });
 
 describe('reconnect state', () => {

@@ -193,13 +193,23 @@ export interface RingingCallStackEntry {
     condensed: boolean;
 }
 
+const NO_RING_STACK: RingingCallStackEntry[] = [];
+let ringStack: RingingCallStackEntry[] = NO_RING_STACK;
+
 // The ring stack: the newest call shows full, older ringing calls condense behind it.
+// Keeps its reference while the ringing calls are the same, so mounted root components do not rerender on every action.
 export function selectRingingCallStack(state: AnyState): RingingCallStackEntry[] {
-    return selectRingingCalls(state).map((call, index) => ({
-        call,
-        deadlineAt: incomingCallDeadline(call),
-        condensed: index > 0,
-    }));
+    const calls = selectRingingCalls(state);
+    if (calls.length === 0) {
+        ringStack = NO_RING_STACK;
+    } else if (calls.length !== ringStack.length || calls.some((call, index) => ringStack[index].call !== call)) {
+        ringStack = calls.map((call, index) => ({
+            call,
+            deadlineAt: incomingCallDeadline(call),
+            condensed: index > 0,
+        }));
+    }
+    return ringStack;
 }
 
 export function selectRingingCall(state: AnyState): IncomingCall | null {

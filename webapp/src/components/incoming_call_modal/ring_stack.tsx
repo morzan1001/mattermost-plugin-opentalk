@@ -5,7 +5,7 @@ import {useDispatch, useStore} from 'react-redux';
 
 import './ring_stack.css';
 
-import {FLOATING_GAP, useFloatingLeft, WIDGET_CORNER_BOTTOM, WIDGET_DEFAULT_HEIGHT} from './floating';
+import {useWidgetAnchor} from './floating';
 
 import {apiURL, dismissIncomingCall, type DismissReason} from '../../client/rest';
 import {startConferenceConnection, switchConference} from '../../conference/controller';
@@ -53,6 +53,7 @@ interface RingCardProps {
     condensed: boolean;
     count: number;
     busy: boolean;
+    disabled: boolean;
     onAccept: (call: IncomingCall) => void;
     onDecline: (call: IncomingCall) => void;
 }
@@ -85,7 +86,7 @@ function CallerAvatar({call, small}: {call: IncomingCall; small: boolean}): Reac
     );
 }
 
-function RingCard({call, variant, condensed, count, busy, onAccept, onDecline}: RingCardProps): ReactElement {
+function RingCard({call, variant, condensed, count, busy, disabled, onAccept, onDecline}: RingCardProps): ReactElement {
     const t = useT();
     const reducedMotion = useReducedMotion();
     const [barWidth, setBarWidth] = useState(100);
@@ -135,7 +136,7 @@ function RingCard({call, variant, condensed, count, busy, onAccept, onDecline}: 
                             type='button'
                             className='ot-ring-card__icon-btn'
                             onClick={() => onDecline(call)}
-                            disabled={busy}
+                            disabled={disabled}
                             aria-label={declineName}
                         >
                             <Icon
@@ -149,7 +150,7 @@ function RingCard({call, variant, condensed, count, busy, onAccept, onDecline}: 
                             type='button'
                             className='ot-ring-card__icon-btn ot-ring-card__icon-btn--accept'
                             onClick={() => onAccept(call)}
-                            disabled={busy}
+                            disabled={disabled}
                             aria-label={acceptName}
                         >
                             <Icon
@@ -235,7 +236,7 @@ function RingCard({call, variant, condensed, count, busy, onAccept, onDecline}: 
                     type='button'
                     className='ot-ring-card__btn ot-ring-card__btn--decline'
                     onClick={() => onDecline(call)}
-                    disabled={busy}
+                    disabled={disabled}
                     aria-label={declineName}
                 >
                     {labels.decline}
@@ -244,7 +245,7 @@ function RingCard({call, variant, condensed, count, busy, onAccept, onDecline}: 
                     type='button'
                     className='ot-ring-card__btn ot-ring-card__btn--accept'
                     onClick={() => onAccept(call)}
-                    disabled={busy}
+                    disabled={disabled}
                     aria-label={acceptName}
                 >
                     {labels.accept}
@@ -265,20 +266,23 @@ interface RingStackProps {
 export function RingStack({variant, calls, busyKey, onAccept, onDecline}: RingStackProps): ReactElement | null {
     const t = useT();
     const root = useOverlayRoot();
-    const left = useFloatingLeft();
+    const anchor = useWidgetAnchor(variant === 'switch');
 
     if (calls.length === 0) {
         return null;
     }
     const [full, ...older] = calls;
 
-    // In a call the widget owns the corner, so the switch prompt stacks above its default height.
-    const bottom = variant === 'switch' ? WIDGET_CORNER_BOTTOM + WIDGET_DEFAULT_HEIGHT + FLOATING_GAP : WIDGET_CORNER_BOTTOM;
+    // The switch prompt appears in a call, where the widget owns the corner and can be dragged or resized.
+    const bottom = variant === 'switch' ? anchor.bottom + anchor.height + anchor.gap : anchor.bottom;
+
+    // A dismissed call leaves the stack while its request is in flight; only an action on a listed call locks the stack.
+    const busyShown = busyKey !== null && calls.some((call) => callKey(call) === busyKey);
 
     return ReactDOM.createPortal(
         <div
             className={`ot-ring-stack ot-surface ot-z-ring ot-ring-stack--${variant}`}
-            style={{left, bottom}}
+            style={{left: anchor.left, bottom}}
             role='region'
             aria-label={t({de: 'Eingehende Anrufe', en: 'Incoming calls'})}
             data-testid={variant === 'ring' ? 'incoming-call-modal' : 'switch-call-modal'}
@@ -290,6 +294,7 @@ export function RingStack({variant, calls, busyKey, onAccept, onDecline}: RingSt
                 condensed={false}
                 count={calls.length}
                 busy={busyKey === callKey(full)}
+                disabled={busyShown}
                 onAccept={onAccept}
                 onDecline={onDecline}
             />
@@ -301,6 +306,7 @@ export function RingStack({variant, calls, busyKey, onAccept, onDecline}: RingSt
                     condensed={true}
                     count={calls.length}
                     busy={busyKey === callKey(call)}
+                    disabled={busyShown}
                     onAccept={onAccept}
                     onDecline={onDecline}
                 />

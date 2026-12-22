@@ -120,6 +120,10 @@ beforeEach(() => {
 afterEach(() => {
     announceSpy.mockRestore();
     jest.useRealTimers();
+    const style = document.documentElement.style;
+    for (const name of ['--ot-widget-left', '--ot-widget-bottom', '--ot-widget-width', '--ot-widget-height', '--ot-widget-gap']) {
+        style.removeProperty(name);
+    }
 });
 
 describe('IncomingCallModal', () => {
@@ -166,11 +170,25 @@ describe('IncomingCallModal', () => {
         expect(stack).not.toHaveAttribute('role', 'dialog');
         expect(stack).not.toHaveAttribute('aria-modal');
         expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
-        expect(stack).toHaveStyle({left: '16px', bottom: '120px'});
+
+        // jsdom has no channel view, so the desktop column fallback starts at 65+240 px.
+        expect(stack).toHaveStyle({left: '321px', bottom: '120px'});
         expect(screen.getByTestId('ring-card-ring')).toHaveTextContent('Alice Tester is calling…');
         expect(screen.getByText('ringing…')).toBeInTheDocument();
         expect(screen.getByRole('button', {name: 'Accept: Alice Tester'})).toHaveClass('ot-ring-card__btn--accept');
         expect(screen.getByRole('button', {name: 'Decline: Alice Tester'})).toHaveClass('ot-ring-card__btn--decline');
+    });
+
+    it('stays at the default corner in idle even when the widget left its variables behind', () => {
+        const style = document.documentElement.style;
+        style.setProperty('--ot-widget-left', '100px');
+        style.setProperty('--ot-widget-bottom', '200px');
+        style.setProperty('--ot-widget-width', '400px');
+        style.setProperty('--ot-widget-height', '260px');
+        style.setProperty('--ot-widget-gap', '8px');
+        const store = makeStore({status: 'idle'}, {byChannelID: {'ch-1': makeCall()}});
+        renderStack(store);
+        expect(screen.getByTestId('incoming-call-modal')).toHaveStyle({left: '321px', bottom: '120px'});
     });
 
     it('aligns with the channel column when the channel view is on screen', () => {

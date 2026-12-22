@@ -9,7 +9,7 @@ import {admitAllWaiting, admitParticipant} from '../../conference/controller';
 import type {WaitingParticipant} from '../../conference/signaling/conference_room';
 import {useOverlayRoot} from '../../hooks/use_overlay_root';
 import {useT} from '../../util/i18n';
-import {selectIsHost, selectSessionChannelType, selectSessionStatus, selectWaitingParticipants} from '../../util/selectors';
+import {selectIsHost, selectSessionStatus, selectWaitingParticipants} from '../../util/selectors';
 import {useWaitingRoomPlacement} from '../incoming_call_modal/floating';
 
 const WaitingRoomCard: React.FC<{participants: WaitingParticipant[]}> = ({participants}) => {
@@ -81,16 +81,13 @@ const WaitingRoomCard: React.FC<{participants: WaitingParticipant[]}> = ({partic
     );
 };
 
-// Root component: moderators see it whenever someone waits, also after a kick
-// raised the waiting room in a room that started without one.
+// Root component: moderators see it whenever someone waits, also after a kick raised the waiting room in a direct-access room.
 const WaitingRoomPanel: React.FC = () => {
     const status = useSelector(selectSessionStatus);
     const isHost = useSelector(selectIsHost);
-    const channelType = useSelector(selectSessionChannelType);
     const participants = useSelector(selectWaitingParticipants);
 
-    // A 1:1 DM ring is a direct invitation: its callee is admitted without the host ever seeing an admit row.
-    if (status !== 'connected' || !isHost || channelType === 'D' || participants.length === 0) {
+    if (status !== 'connected' || !isHost || participants.length === 0) {
         return null;
     }
     return <WaitingRoomCard participants={participants}/>;

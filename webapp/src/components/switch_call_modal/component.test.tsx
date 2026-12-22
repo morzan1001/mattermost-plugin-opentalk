@@ -94,7 +94,20 @@ beforeEach(() => {
 afterEach(() => {
     announceSpy.mockRestore();
     jest.useRealTimers();
+    const style = document.documentElement.style;
+    for (const name of ['--ot-widget-left', '--ot-widget-bottom', '--ot-widget-width', '--ot-widget-height', '--ot-widget-gap']) {
+        style.removeProperty(name);
+    }
 });
+
+function setWidgetVars(vars: {left: number; bottom: number; width: number; height: number; gap: number}) {
+    const style = document.documentElement.style;
+    style.setProperty('--ot-widget-left', `${vars.left}px`);
+    style.setProperty('--ot-widget-bottom', `${vars.bottom}px`);
+    style.setProperty('--ot-widget-width', `${vars.width}px`);
+    style.setProperty('--ot-widget-height', `${vars.height}px`);
+    style.setProperty('--ot-widget-gap', `${vars.gap}px`);
+}
 
 describe('SwitchCallModal', () => {
     it('returns null when there is no incoming call', () => {
@@ -124,13 +137,25 @@ describe('SwitchCallModal', () => {
         const stack = screen.getByRole('region', {name: 'Incoming calls'});
         expect(stack).toBe(screen.getByTestId('switch-call-modal'));
         expect(stack).toHaveClass('ot-z-ring', 'ot-surface');
-        expect(stack).toHaveStyle({left: '16px', bottom: '288px'});
+
+        // Without a channel view jsdom falls back to the desktop column at 65+240 px and the default widget height.
+        expect(stack).toHaveStyle({left: '321px', bottom: '288px'});
         expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
         expect(screen.getByTestId('ring-card-switch')).toHaveTextContent('You are already in a call');
         expect(screen.getByTestId('ring-card-switch')).toHaveTextContent('Bob Caller is calling you. Do you want to leave the current call and switch?');
         expect(screen.getByRole('button', {name: 'Switch: Bob Caller'})).toBeInTheDocument();
         expect(screen.getByRole('button', {name: 'Cancel: Bob Caller'})).toBeInTheDocument();
         expect(announceSpy).toHaveBeenCalledWith('Bob Caller is calling you. Press Tab to Switch or Cancel.');
+    });
+
+    it('stacks above the widget at its dragged position and measured height', () => {
+        setWidgetVars({left: 100, bottom: 200, width: 400, height: 260, gap: 8});
+        const store = makeStore(
+            {status: 'connected', channelID: 'ch-live'},
+            {byChannelID: {'ch-1': mockCall()}},
+        );
+        renderModal(store);
+        expect(screen.getByTestId('switch-call-modal')).toHaveStyle({left: '100px', bottom: '468px'});
     });
 
     it('returns null when every ringing entry is dismissed', () => {
@@ -237,6 +262,24 @@ describe('SwitchCallModal', () => {
 
         expect(screen.getByRole('button', {name: 'Switching…: Bob Caller'})).toBeDisabled();
         expect(screen.getByRole('button', {name: 'Cancel: Bob Caller'})).toBeDisabled();
+    });
+
+    it('disables every ringing card while a switch is in flight', async () => {
+        const now = Date.now();
+        const store = makeStore({status: 'connected', channelID: 'ch-0'}, {byChannelID: {
+            'ch-1': mockCall({receivedAt: now - 5000, hostName: 'Alice First'}),
+            'ch-2': mockCall({channelID: 'ch-2', roomID: 'room-2', hostUserID: 'host-2', hostName: 'Bob Later', receivedAt: now}),
+        }});
+        (switchConference as jest.Mock).mockReturnValue(new Promise(() => {}));
+        renderModal(store);
+
+        await act(async () => {
+            fireEvent.click(screen.getByRole('button', {name: 'Switch: Bob Later'}));
+        });
+
+        expect(screen.getByRole('button', {name: 'Switch: Alice First'})).toBeDisabled();
+        expect(screen.getByRole('button', {name: 'Cancel: Alice First'})).toBeDisabled();
+        expect(screen.getByRole('button', {name: 'Switching…: Bob Later'})).toBeDisabled();
     });
 
     it('renders two simultaneous rings as a stack and surfaces the older one after the newest is handled', async () => {

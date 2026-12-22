@@ -11,7 +11,6 @@ import WaitingRoomPanel from './component';
 
 import {admitAllWaiting, admitParticipant} from '../../conference/controller';
 import {PLUGIN_STATE_KEY} from '../../util/selectors';
-import {FLOATING_GAP, WIDGET_CORNER_BOTTOM, WIDGET_DEFAULT_HEIGHT, WIDGET_DEFAULT_WIDTH, waitingRoomPlacement} from '../incoming_call_modal/floating';
 
 const waiting = [
     {id: 'g1', displayName: 'Guest One'},
@@ -42,6 +41,22 @@ function renderPanel(session: any, participants = waiting, locale = 'en') {
 beforeEach(() => {
     jest.clearAllMocks();
 });
+
+afterEach(() => {
+    const style = document.documentElement.style;
+    for (const name of ['--ot-widget-left', '--ot-widget-bottom', '--ot-widget-width', '--ot-widget-height', '--ot-widget-gap']) {
+        style.removeProperty(name);
+    }
+});
+
+function setWidgetVars(vars: {left: number; bottom: number; width: number; height: number; gap: number}) {
+    const style = document.documentElement.style;
+    style.setProperty('--ot-widget-left', `${vars.left}px`);
+    style.setProperty('--ot-widget-bottom', `${vars.bottom}px`);
+    style.setProperty('--ot-widget-width', `${vars.width}px`);
+    style.setProperty('--ot-widget-height', `${vars.height}px`);
+    style.setProperty('--ot-widget-gap', `${vars.gap}px`);
+}
 
 describe('WaitingRoomPanel', () => {
     it('lists everyone waiting and admits a single participant by name', () => {
@@ -94,10 +109,14 @@ describe('WaitingRoomPanel', () => {
         ['nobody waits', {}, []],
         ['the viewer is no moderator', {isHost: false}, waiting],
         ['the call is not joined yet', {status: 'waiting'}, waiting],
-        ['the call is a 1:1 direct message', {channelType: 'D'}, waiting],
     ])('renders nothing when %s', (_name, session, participants) => {
         renderPanel(session, participants);
         expect(screen.queryByTestId('waiting-room-panel')).not.toBeInTheDocument();
+    });
+
+    it('keeps the waiting room for a 1:1 direct message host when someone waits after a kick', () => {
+        renderPanel({channelType: 'D'});
+        expect(screen.getByTestId('waiting-room-panel')).toBeInTheDocument();
     });
 
     it('keeps the waiting room for group messages', () => {
@@ -105,36 +124,18 @@ describe('WaitingRoomPanel', () => {
         expect(screen.getByTestId('waiting-room-panel')).toBeInTheDocument();
     });
 
-    it('anchors beside the widget default corner so it cannot overlap the widget at 600x460', () => {
+    it('anchors beside the widget default corner when the widget publishes no box', () => {
         renderPanel({});
         const panel = screen.getByTestId('waiting-room-panel');
 
-        // jsdom viewport is 1024x768 and there is no channel view: corner at (16, 120 from the bottom).
-        expect(panel).toHaveStyle({left: '384px', bottom: '120px', width: '320px', maxHeight: '632px'});
+        // jsdom viewport is 1024x768 with no channel view: desktop column fallback 305..980, widget corner at (321, 120).
+        expect(panel).toHaveStyle({left: '689px', bottom: '120px', width: '275px', maxHeight: '560px'});
     });
 
-    it('places the panel beside the default widget width and falls back above on narrow viewports', () => {
-        const cornerLeft = 16;
-        const beside = waitingRoomPlacement(600, 460, 0);
-        expect(beside).toEqual({left: 384, bottom: 120, width: 200, maxHeight: 324});
-        expect(beside.left).toBeGreaterThanOrEqual(cornerLeft + WIDGET_DEFAULT_WIDTH + FLOATING_GAP);
-        expect(beside.left + beside.width).toBeLessThanOrEqual(600 - 16);
-        expect(beside.bottom).toBe(WIDGET_CORNER_BOTTOM);
-
-        const desktop = waitingRoomPlacement(1440, 900, 305);
-        expect(desktop).toEqual({left: 689, bottom: 120, width: 320, maxHeight: 764});
-        expect(desktop.left).toBeGreaterThanOrEqual(305 + cornerLeft + WIDGET_DEFAULT_WIDTH + FLOATING_GAP);
-
-        const narrow = waitingRoomPlacement(500, 460, 0);
-        expect(narrow.left).toBe(cornerLeft);
-        expect(narrow.bottom).toBe(WIDGET_CORNER_BOTTOM + WIDGET_DEFAULT_HEIGHT + FLOATING_GAP);
-        expect(narrow.width).toBe(320);
-        expect(narrow.maxHeight).toBeGreaterThan(0);
-
-        // An open RHS shrinks the channel column: the panel stays inside it and moves above the widget.
-        const withRhs = waitingRoomPlacement(1024, 700, 305, 580);
-        expect(withRhs).toEqual({left: 321, bottom: 288, width: 243, maxHeight: 324});
-        expect(withRhs.left + withRhs.width).toBeLessThanOrEqual(580 - 16);
+    it('anchors beside the dragged and widened widget box published on the root element', () => {
+        setWidgetVars({left: 40, bottom: 300, width: 500, height: 220, gap: 10});
+        renderPanel({});
+        expect(screen.getByTestId('waiting-room-panel')).toHaveStyle({left: '550px', bottom: '300px', width: '320px', maxHeight: '380px'});
     });
 
     it('moves into the fullscreen element so it stays visible there', () => {

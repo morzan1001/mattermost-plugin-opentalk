@@ -1,35 +1,134 @@
 import {useEffect, useState} from 'react';
 
-// Default corner of the call widget (Q-03 B): the channel column's bottom-left, above the composer.
-export const FLOATING_MARGIN = 16;
-export const WIDGET_CORNER_BOTTOM = 120;
-export const WIDGET_DEFAULT_WIDTH = 360;
-export const WIDGET_DEFAULT_HEIGHT = 160;
-export const FLOATING_GAP = 8;
+const FLOATING_GAP = 8;
 
+const FLOATING_MARGIN = 16;
+const WIDGET_CORNER_BOTTOM = 120;
+const WIDGET_DEFAULT_WIDTH = 360;
+const WIDGET_DEFAULT_HEIGHT = 160;
 const FLOATING_VIEWPORT_MARGIN = 16;
 const FLOATING_HEADER_CLEARANCE = 88;
 const WAITING_PANEL_WIDTH = 320;
 const WAITING_PANEL_MIN_SIDE_WIDTH = 180;
 
-function measureColumn(): {left: number; right: number} {
-    const column = document.getElementById('channel_view');
-    const rect = column?.getBoundingClientRect();
-    if (rect && rect.width > 0) {
-        return {left: rect.left, right: rect.right};
+const MOBILE_BREAKPOINT = 768;
+const APP_BAR_WIDTH = 44;
+const TEAM_SIDEBAR_WIDTH = 65;
+const LHS_DEFAULT_WIDTH = 240;
+
+function elementRect(selector: string): DOMRect | null {
+    const el = document.querySelector(selector) as HTMLElement | null;
+    if (!el) {
+        return null;
     }
-    return {left: 0, right: window.innerWidth};
+    const rect = el.getBoundingClientRect();
+    return rect.width > 0 || rect.height > 0 ? rect : null;
 }
 
-function measureColumnLeft(): number {
-    return measureColumn().left;
+// Same column span the call widget falls back to when #channel_view is not mounted.
+function measureColumn(): {left: number; right: number} {
+    const view = elementRect('#channel_view');
+    if (view) {
+        return {left: view.left, right: view.right};
+    }
+    const mobile = window.innerWidth <= MOBILE_BREAKPOINT;
+    const left = mobile ? 0 : TEAM_SIDEBAR_WIDTH + LHS_DEFAULT_WIDTH;
+    let right = window.innerWidth;
+    if (!mobile) {
+        const appBar = elementRect('.app-bar, #app-bar');
+        right -= appBar ? appBar.width : APP_BAR_WIDTH;
+        const rhs = elementRect('#sidebar-right');
+        if (rhs && rhs.left >= left && rhs.left < right) {
+            right = rhs.left;
+        }
+    }
+    return {left, right: Math.max(left, right)};
 }
 
-// Floating surfaces stack above the widget's default corner; outside a channel they keep the viewport margin.
-export function useFloatingLeft(): number {
-    const [left, setLeft] = useState(() => measureColumnLeft() + FLOATING_MARGIN);
+export interface WidgetAnchor {
+    left: number;
+    bottom: number;
+    width: number;
+    height: number;
+    gap: number;
+}
+
+// The call widget publishes its live box as --ot-widget-* custom properties on the root element.
+function publishedAnchor(): WidgetAnchor | null {
+    const style = document.documentElement.style;
+    const read = (name: string): number | null => {
+        const raw = style.getPropertyValue(name).trim();
+        if (!raw.endsWith('px')) {
+            return null;
+        }
+        const value = parseFloat(raw);
+        return Number.isFinite(value) ? value : null;
+    };
+    const left = read('--ot-widget-left');
+    const bottom = read('--ot-widget-bottom');
+    const width = read('--ot-widget-width');
+    const height = read('--ot-widget-height');
+    if (left === null || bottom === null || width === null || height === null || width <= 0 || height <= 0) {
+        return null;
+    }
+    return {
+        left,
+        bottom,
+        width,
+        height,
+        gap: read('--ot-widget-gap') ?? FLOATING_GAP,
+    };
+}
+
+function measureAnchor(column: {left: number; right: number}, usePublished: boolean): WidgetAnchor {
+    const published = usePublished ? publishedAnchor() : null;
+    if (published) {
+        return published;
+    }
+    return {
+        left: column.left + FLOATING_MARGIN,
+        bottom: WIDGET_CORNER_BOTTOM,
+        width: WIDGET_DEFAULT_WIDTH,
+        height: WIDGET_DEFAULT_HEIGHT,
+        gap: FLOATING_GAP,
+    };
+}
+
+interface FloatingLayout {
+    viewportWidth: number;
+    viewportHeight: number;
+    columnRight: number;
+    anchor: WidgetAnchor;
+}
+
+function measureLayout(usePublished: boolean): FloatingLayout {
+    const column = measureColumn();
+    return {
+        viewportWidth: window.innerWidth,
+        viewportHeight: window.innerHeight,
+        columnRight: column.right,
+        anchor: measureAnchor(column, usePublished),
+    };
+}
+
+function sameLayout(a: FloatingLayout, b: FloatingLayout): boolean {
+    return a.viewportWidth === b.viewportWidth &&
+        a.viewportHeight === b.viewportHeight &&
+        a.columnRight === b.columnRight &&
+        a.anchor.left === b.anchor.left &&
+        a.anchor.bottom === b.anchor.bottom &&
+        a.anchor.width === b.anchor.width &&
+        a.anchor.height === b.anchor.height &&
+        a.anchor.gap === b.anchor.gap;
+}
+
+function useFloatingLayout(usePublished: boolean): FloatingLayout {
+    const [layout, setLayout] = useState(() => measureLayout(usePublished));
     useEffect(() => {
-        const update = () => setLeft(measureColumnLeft() + FLOATING_MARGIN);
+        const update = () => {
+            const next = measureLayout(usePublished);
+            setLayout((prev) => (sameLayout(prev, next) ? prev : next));
+        };
         update();
         const column = document.getElementById('channel_view');
         let observer: ResizeObserver | null = null;
@@ -37,13 +136,20 @@ export function useFloatingLeft(): number {
             observer = new ResizeObserver(update);
             observer.observe(column);
         }
+        const styleMutations = new MutationObserver(update);
+        styleMutations.observe(document.documentElement, {attributes: true, attributeFilter: ['style']});
         window.addEventListener('resize', update);
         return () => {
             observer?.disconnect();
+            styleMutations.disconnect();
             window.removeEventListener('resize', update);
         };
-    }, []);
-    return left;
+    }, [usePublished]);
+    return layout;
+}
+
+export function useWidgetAnchor(usePublished: boolean): WidgetAnchor {
+    return useFloatingLayout(usePublished).anchor;
 }
 
 export interface WaitingRoomPlacement {
@@ -53,51 +159,28 @@ export interface WaitingRoomPlacement {
     maxHeight: number;
 }
 
-// Sits to the right of the widget's default width, or above it when the channel column is too narrow for that.
-export function waitingRoomPlacement(viewportWidth: number, viewportHeight: number, columnLeft: number, columnRight = viewportWidth): WaitingRoomPlacement {
-    const cornerLeft = columnLeft + FLOATING_MARGIN;
+export function waitingRoomPlacement(viewportWidth: number, viewportHeight: number, columnRight: number, anchor: WidgetAnchor): WaitingRoomPlacement {
     const rightEdge = Math.min(columnRight, viewportWidth) - FLOATING_VIEWPORT_MARGIN;
-    const sideLeft = cornerLeft + WIDGET_DEFAULT_WIDTH + FLOATING_GAP;
+    const sideLeft = anchor.left + anchor.width + anchor.gap;
     const sideWidth = Math.min(WAITING_PANEL_WIDTH, rightEdge - sideLeft);
     if (sideWidth >= WAITING_PANEL_MIN_SIDE_WIDTH) {
         return {
             left: sideLeft,
-            bottom: WIDGET_CORNER_BOTTOM,
+            bottom: anchor.bottom,
             width: sideWidth,
-            maxHeight: viewportHeight - WIDGET_CORNER_BOTTOM - FLOATING_VIEWPORT_MARGIN,
+            maxHeight: Math.max(0, viewportHeight - anchor.bottom - FLOATING_HEADER_CLEARANCE),
         };
     }
-    const bottom = WIDGET_CORNER_BOTTOM + WIDGET_DEFAULT_HEIGHT + FLOATING_GAP;
+    const bottom = anchor.bottom + anchor.height + anchor.gap;
     return {
-        left: cornerLeft,
+        left: anchor.left,
         bottom,
-        width: Math.max(0, Math.min(WAITING_PANEL_WIDTH, rightEdge - cornerLeft)),
+        width: Math.max(0, Math.min(WAITING_PANEL_WIDTH, rightEdge - anchor.left)),
         maxHeight: Math.max(0, viewportHeight - bottom - FLOATING_HEADER_CLEARANCE),
     };
 }
 
 export function useWaitingRoomPlacement(): WaitingRoomPlacement {
-    const compute = () => {
-        const column = measureColumn();
-        return waitingRoomPlacement(window.innerWidth, window.innerHeight, column.left, column.right);
-    };
-    const [placement, setPlacement] = useState(compute);
-    useEffect(() => {
-        const update = () => setPlacement(compute());
-        update();
-        const column = document.getElementById('channel_view');
-        let observer: ResizeObserver | null = null;
-        if (column) {
-            observer = new ResizeObserver(update);
-            observer.observe(column);
-        }
-        window.addEventListener('resize', update);
-        return () => {
-            observer?.disconnect();
-            window.removeEventListener('resize', update);
-        };
-
-        // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, []);
-    return placement;
+    const {viewportWidth, viewportHeight, columnRight, anchor} = useFloatingLayout(true);
+    return waitingRoomPlacement(viewportWidth, viewportHeight, columnRight, anchor);
 }
