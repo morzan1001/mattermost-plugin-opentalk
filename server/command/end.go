@@ -20,7 +20,7 @@ func (h *Handler) end(args *model.CommandArgs) (*model.CommandResponse, *model.A
 			DE: "In diesem Kanal läuft kein Anruf.",
 			EN: "There is no active call in this channel.",
 		})), nil
-	case errors.Is(err, meeting.ErrNotHost):
+	case errors.Is(err, meeting.ErrNotHost), errors.Is(err, meeting.ErrForbidden):
 		return ephemeral(i18n.T(locale, i18n.Translatable{
 			DE: "Nur der Gastgeber darf den Anruf beenden.",
 			EN: "Only the host can end the call.",

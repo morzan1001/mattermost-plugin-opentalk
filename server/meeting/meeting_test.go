@@ -443,6 +443,42 @@ func TestEndByHost_OnlyTheHostEndsOnlyItsMeeting(t *testing.T) {
 	assert.Zero(t, e.ctl.callCount())
 }
 
+func TestEndByHost_NonMembersAreForbiddenWithOrWithoutAMeeting(t *testing.T) {
+	t.Run("no meeting", func(t *testing.T) {
+		e := newEnv(t)
+
+		_, err := e.svc.EndByHost(ctx, "dm", "", "carol")
+		require.ErrorIs(t, err, ErrForbidden)
+		_, err = e.svc.EndByHost(ctx, "dm", roomID, "carol")
+		require.ErrorIs(t, err, ErrForbidden)
+		assert.Zero(t, e.ctl.callCount())
+	})
+
+	t.Run("running meeting", func(t *testing.T) {
+		e := newEnv(t)
+		e.seed(t, "dm", nil)
+
+		_, err := e.svc.EndByHost(ctx, "dm", "", "carol")
+		require.ErrorIs(t, err, ErrForbidden)
+		assert.NotErrorIs(t, err, ErrNoMeeting, "a non-member must not learn whether a meeting exists")
+
+		assert.NotNil(t, e.stored(t, "dm"))
+		assert.Zero(t, e.ctl.callCount())
+		assert.Empty(t, e.api.eventsNamed("meeting_ended"))
+	})
+
+	t.Run("host removed from the channel", func(t *testing.T) {
+		e := newEnv(t)
+		e.seed(t, "dm", nil)
+		e.api.members["dm"] = []model.ChannelMember{{ChannelId: "dm", UserId: "bob"}}
+
+		_, err := e.svc.EndByHost(ctx, "dm", roomID, "host")
+		require.ErrorIs(t, err, ErrForbidden)
+		assert.NotNil(t, e.stored(t, "dm"))
+		assert.Zero(t, e.ctl.callCount())
+	})
+}
+
 func TestEndByHost_EndsEvenWhenOpenTalkCannotBeTold(t *testing.T) {
 	cases := []struct {
 		name         string

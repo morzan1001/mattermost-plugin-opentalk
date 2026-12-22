@@ -299,6 +299,9 @@ func (s *Service) startWithToken(ctx context.Context, userID, roomID, deviceSecr
 // EndByHost ends the channel's meeting for everyone. roomID, when set, must name that meeting. With
 // ErrEventNotDeleted the meeting has ended in Mattermost and the card is returned all the same.
 func (s *Service) EndByHost(ctx context.Context, channelID, roomID, userID string) (*model.Post, error) {
+	if !s.isMember(channelID, userID) {
+		return nil, ErrForbidden
+	}
 	for range casAttempts {
 		am, raw, err := s.load(channelID, roomID)
 		if err != nil {
