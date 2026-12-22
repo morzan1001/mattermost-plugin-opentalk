@@ -1,24 +1,9 @@
-import React from 'react';
 import type {Store, Action} from 'redux';
 
 import type {GlobalState} from '@mattermost/types/store';
 
-import {getConnectionStatus} from './client/rest';
-import AudioRenderer from './components/audio_renderer/component';
-import {startMeetingAction} from './components/channel_header_button/action';
-import OpenTalkIcon from './components/channel_header_button/icon';
-import ConsentPrompt from './components/consent_prompt/component';
-import DeviceConnectModal from './components/device_connect/modal';
-import ExpandedView from './components/expanded_view/component';
-import IncomingCallModal from './components/incoming_call_modal/component';
+import {getActiveMeeting, getConnectionStatus} from './client/rest';
 import KeycloakClientExport from './components/keycloak_client_export/component';
-import MeetingMiniBar from './components/meeting_mini_bar/component';
-import NoticeStack from './components/notice_stack/component';
-import PostTypeMeeting from './components/post_type_meeting/component';
-import ReconnectingBanner from './components/reconnecting_banner/component';
-import ScreenPickerModal from './components/screen_picker_modal/component';
-import SwitchCallModal from './components/switch_call_modal/component';
-import WaitingRoomPanel from './components/waiting_room_panel/component';
 import {
     activeConferenceChannelID,
     setActiveStore,
@@ -31,15 +16,27 @@ import {
     debugState,
 } from './conference/controller';
 import manifest from './manifest';
+import {mountSessionRoot, registerCallHostComponents} from './root';
 import reducer from './store/reducer';
-import {activeMeetingStarted, activeMeetingEnded} from './store/slice_active_meetings';
+import {activeMeetingStarted, activeMeetingEnded, activeMeetingSnapshot} from './store/slice_active_meetings';
 import {deviceConnectEnded, deviceConnectResync, isDeviceConnectEnd} from './store/slice_device_connect';
 import {incomingCallReceived, incomingCallCleared, incomingCallsReset} from './store/slice_incoming_calls';
+import {noticeSet} from './store/slice_notice';
 import {connectionSeeded, connectMethodSet, setConnected} from './store/slice_oauth';
 import type {PluginRegistry} from './types/mattermost-webapp';
 import {registerOpenTalkUserSettings, readRingtone, writeRingtone, applyRingtoneLocal} from './user_settings';
 import {setModuleLocale, t} from './util/i18n';
-import {selectCurrentUserId, selectCurrentUserLocale, selectOAuthChanges} from './util/selectors';
+import {isPopoutWindow} from './util/popouts';
+import {
+    selectActiveMeetingChanges,
+    selectCurrentChannelId,
+    selectCurrentUserId,
+    selectCurrentUserLocale,
+    selectNotice,
+    selectOAuthChanges,
+    selectOAuthConnection,
+    selectOAuthEmail,
+} from './util/selectors';
 
 declare global {
     interface Window {
@@ -125,37 +122,30 @@ interface UserRemovedMessage {
     };
 }
 
+// A failed call offered to reconnect the account; once connected that offer is stale and becomes the result.
+function retireReauthNotice(store: Store<GlobalState, Action>): void {
+    const state = store.getState();
+    if (selectOAuthConnection(state) !== 'connected' || selectNotice(state).action !== 'connect') {
+        return;
+    }
+    const email = selectOAuthEmail(state);
+    const message = email ? t({de: `Mit OpenTalk verbunden als ${email}`, en: `Connected to OpenTalk as ${email}`}) : t({de: 'Mit OpenTalk verbunden', en: 'Connected to OpenTalk'});
+    store.dispatch(noticeSet({kind: 'info', message}));
+}
+
 export default class Plugin {
     private stopFollowingLocale?: () => void;
+    private unmountRoot?: () => void;
 
     public initialize(registry: PluginRegistry, store: Store<GlobalState, Action>): void {
         setActiveStore(store);
+        registry.registerReducer(reducer);
+        registerCallHostComponents(registry, store);
 
-        // Without the App Bar, Mattermost names the header button only after a string tooltip.
-        const startMeeting = startMeetingAction(store);
-        const registerStartMeetingButton = () => registry.registerChannelHeaderButtonAction(
-            React.createElement(OpenTalkIcon),
-            startMeeting,
-            'OpenTalk',
-            t({de: 'OpenTalk-Meeting starten', en: 'Start OpenTalk meeting'}),
-        );
-
-        // Mattermost changes the language without re-initializing plugins (and may load the
-        // profile after this call); imperative text and the string-only settings title and
-        // header tooltip follow it here.
-        let locale = selectCurrentUserLocale(store.getState());
-        setModuleLocale(locale);
-        let startMeetingButtonId = registerStartMeetingButton();
-        this.stopFollowingLocale = store.subscribe(() => {
-            const next = selectCurrentUserLocale(store.getState());
-            if (next !== locale) {
-                locale = next;
-                setModuleLocale(next);
-                registerOpenTalkUserSettings(registry);
-                registry.unregisterComponent(startMeetingButtonId);
-                startMeetingButtonId = registerStartMeetingButton();
-            }
-        });
+        // A popout has its own store and JS realm; hosting the session surfaces there would mirror the call.
+        if (!isPopoutWindow()) {
+            this.unmountRoot = mountSessionRoot(store);
+        }
 
         // Browser-devtools handle: window.opentalk.state() / toggleMic() etc.
         window.opentalk = {
@@ -182,11 +172,11 @@ export default class Plugin {
             },
         };
 
-        registry.registerReducer(reducer);
         registry.registerWebSocketEventHandler(
             `custom_${pluginId}_user_connected_state`,
             (msg: ConnectedStateMessage) => {
                 store.dispatch(setConnected(msg.data.connected === true, msg.data.email));
+                retireReauthNotice(store);
             },
         );
         registry.registerWebSocketEventHandler(
@@ -282,6 +272,7 @@ export default class Plugin {
             },
         );
         registerOpenTalkUserSettings(registry);
+        registry.registerAdminConsoleCustomSetting('KeycloakClientExport', KeycloakClientExport, {showTitle: true});
 
         // A user removed from the meeting's channel must not stay in a ghost session.
         registry.registerWebSocketEventHandler(
@@ -293,19 +284,61 @@ export default class Plugin {
             },
         );
 
-        registry.registerPostTypeComponent('custom_opentalk_meeting', PostTypeMeeting);
-        registry.registerRootComponent(MeetingMiniBar);
-        registry.registerRootComponent(AudioRenderer);
-        registry.registerRootComponent(ExpandedView);
-        registry.registerRootComponent(IncomingCallModal);
-        registry.registerRootComponent(SwitchCallModal);
-        registry.registerRootComponent(ReconnectingBanner);
-        registry.registerRootComponent(ScreenPickerModal);
-        registry.registerRootComponent(WaitingRoomPanel);
-        registry.registerRootComponent(ConsentPrompt);
-        registry.registerRootComponent(DeviceConnectModal);
-        registry.registerRootComponent(NoticeStack);
-        registry.registerAdminConsoleCustomSetting('KeycloakClientExport', KeycloakClientExport, {showTitle: true});
+        // The websocket only delivers meeting deltas, and never one for the host of a new call.
+        let observedChannel = selectCurrentChannelId(store.getState());
+        const seedRequests = new Map<string, number>();
+        let seedCount = 0;
+        const seedActiveMeeting = async (channelID: string) => {
+            const request = ++seedCount;
+            seedRequests.set(channelID, request);
+            const since = selectActiveMeetingChanges(store.getState(), channelID);
+            try {
+                const meeting = await getActiveMeeting(channelID);
+                if (seedRequests.get(channelID) !== request) {
+                    return;
+                }
+                store.dispatch(activeMeetingSnapshot({
+                    channelID,
+                    since,
+                    meeting: meeting ? {
+                        channelID,
+                        roomID: meeting.room_id,
+                        hostUserID: meeting.host_user_id,
+                        hostName: meeting.host_name,
+                        postID: meeting.post_id,
+                        receivedAt: Date.now(),
+                    } : null,
+                }));
+            } catch (err) {
+                // The slice stays as it is; live websocket events still update it.
+                // eslint-disable-next-line no-console
+                console.warn('[opentalk] loading the channel\'s active meeting failed:', err);
+            }
+        };
+        if (observedChannel) {
+            seedActiveMeeting(observedChannel);
+        }
+
+        // Mattermost changes the language without re-initializing plugins (and may load the
+        // profile after this call); imperative text and the string-only settings title follow it here.
+        let locale = selectCurrentUserLocale(store.getState());
+        setModuleLocale(locale);
+        this.stopFollowingLocale = store.subscribe(() => {
+            const state = store.getState();
+            const next = selectCurrentUserLocale(state);
+            if (next !== locale) {
+                locale = next;
+                setModuleLocale(next);
+                registerOpenTalkUserSettings(registry);
+            }
+            const channelID = selectCurrentChannelId(state);
+            if (channelID !== observedChannel) {
+                observedChannel = channelID;
+                if (channelID) {
+                    seedActiveMeeting(channelID);
+                }
+            }
+        });
 
         // Re-seed the connection snapshot after a websocket reconnect: the
         // custom WS events deliver deltas, not snapshots, so a network blip or
@@ -323,6 +356,7 @@ export default class Plugin {
                 if (me.ringtone_enabled != null) {
                     applyRingtoneLocal(me.ringtone_enabled);
                 }
+                retireReauthNotice(store);
             } catch (err) {
                 // The connection stays as it was; starting a meeting surfaces the server's answer.
                 // eslint-disable-next-line no-console
@@ -331,6 +365,10 @@ export default class Plugin {
         };
         registry.registerReconnectHandler(() => {
             seedConnectionStatus();
+            const channelID = selectCurrentChannelId(store.getState());
+            if (channelID) {
+                seedActiveMeeting(channelID);
+            }
             store.dispatch(deviceConnectResync());
         });
 
@@ -343,6 +381,9 @@ export default class Plugin {
     // Mattermost unmounts our components on disable, upgrade or failed init, but module state such as a live call survives.
     public uninitialize(): void {
         this.stopFollowingLocale?.();
+        this.stopFollowingLocale = undefined;
+        this.unmountRoot?.();
+        this.unmountRoot = undefined;
         leaveActiveConference();
         delete window.opentalk;
     }

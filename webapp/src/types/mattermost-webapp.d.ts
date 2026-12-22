@@ -26,6 +26,11 @@ export interface WebappUtils {
     components?: {
         WithTooltip?: ComponentType<WithTooltipProps>;
     };
+
+    // Present on Mattermost 12.0.0.
+    popouts?: {
+        isPopoutWindow?: () => boolean;
+    };
 }
 
 declare global {
@@ -40,13 +45,26 @@ export interface AdminConsoleCustomSettingProps {
     config: Partial<AdminConfig>;
 }
 
+// Mattermost resolves a component type into an element itself and stores the result.
+export type ReactResolvable = ReactNode | ComponentType<unknown>;
+
+export type CallButtonAction = (channel?: {id: string} | null, member?: unknown) => void;
+
 // The part of Mattermost 12's webapp/channels/src/plugins/registry.ts this plugin uses.
 export interface PluginRegistry {
-    registerChannelHeaderButtonAction: (icon: ReactNode, action: (channel?: {id: string}) => void, dropdownText: string, tooltipText: string) => string;
+
+    // The call-button slot: a single registration renders button in the channel header, several become a
+    // menu of dropdownButtons; both also feed the mobile channel header.
+    registerCallButtonAction: (
+        button: ReactResolvable,
+        dropdownButton: ReactResolvable,
+        action: CallButtonAction,
+        icon: ReactResolvable,
+        dropdownText: ReactResolvable,
+    ) => string;
     registerPostTypeComponent: <TPost>(typeName: string, component: ComponentType<{post: TPost}>) => string;
     registerWebSocketEventHandler: <TData>(event: string, handler: (msg: {data: TData; broadcast: {user_id: string; channel_id: string}}) => void) => void;
     registerReducer: (reducer: Reducer) => void;
-    registerRootComponent: (component: ComponentType) => string;
     registerReconnectHandler: (handler: () => void) => void;
     unregisterComponent: (componentId: string) => void;
     registerUserSettings: (setting: {

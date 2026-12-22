@@ -1,0 +1,210 @@
+import {act, screen} from '@testing-library/react';
+import {createStore} from 'redux';
+import type {Action, Store} from 'redux';
+
+import type {GlobalState} from '@mattermost/types/store';
+
+import {startMeetingAction} from './components/channel_header_button/action';
+import CallButton, {CallButtonDropdown, CallButtonIcon, CallButtonText} from './components/channel_header_button/component';
+import PostTypeMeeting from './components/post_type_meeting/component';
+import {mountSessionRoot, registerCallHostComponents} from './root';
+import type {PluginRegistry} from './types/mattermost-webapp';
+
+jest.mock('./components/audio_renderer/component', () => {
+    const React = require('react');
+    return function AudioRendererStub() {
+        return React.createElement('div', {'data-testid': 'audio-renderer'});
+    };
+});
+jest.mock('./components/meeting_mini_bar/component', () => {
+    const React = require('react');
+    return function MeetingMiniBarStub() {
+        return React.createElement('div', {'data-testid': 'mini-bar'});
+    };
+});
+jest.mock('./components/expanded_view/component', () => {
+    const React = require('react');
+    return function ExpandedViewStub() {
+        return React.createElement('div', {'data-testid': 'expanded-view'});
+    };
+});
+jest.mock('./components/incoming_call_modal/component', () => {
+    const React = require('react');
+    return function IncomingCallModalStub() {
+        return React.createElement('div', {'data-testid': 'incoming-call-modal'});
+    };
+});
+jest.mock('./components/switch_call_modal/component', () => {
+    const React = require('react');
+    return function SwitchCallModalStub() {
+        return React.createElement('div', {'data-testid': 'switch-call-modal'});
+    };
+});
+jest.mock('./components/reconnecting_banner/component', () => {
+    const React = require('react');
+    return function ReconnectingBannerStub() {
+        return React.createElement('div', {'data-testid': 'reconnecting-banner'});
+    };
+});
+jest.mock('./components/screen_picker_modal/component', () => {
+    const React = require('react');
+    return function ScreenPickerModalStub() {
+        return React.createElement('div', {'data-testid': 'screen-picker-modal'});
+    };
+});
+jest.mock('./components/waiting_room_panel/component', () => {
+    const React = require('react');
+    return function WaitingRoomPanelStub() {
+        return React.createElement('div', {'data-testid': 'waiting-room-panel'});
+    };
+});
+jest.mock('./components/consent_prompt/component', () => {
+    const React = require('react');
+    return function ConsentPromptStub() {
+        return React.createElement('div', {'data-testid': 'consent-prompt'});
+    };
+});
+jest.mock('./components/device_connect/modal', () => {
+    const React = require('react');
+    return function DeviceConnectModalStub() {
+        return React.createElement('div', {'data-testid': 'device-connect-modal'});
+    };
+});
+jest.mock('./components/notice_stack/component', () => {
+    const React = require('react');
+    return function NoticeStackStub() {
+        return React.createElement('div', {'data-testid': 'notice-stack'});
+    };
+});
+jest.mock('./components/ui/live_region', () => {
+    const React = require('react');
+    return {
+        LiveRegion: function LiveRegionStub() {
+            return React.createElement('div', {'data-testid': 'live-region'});
+        },
+    };
+});
+jest.mock('./components/post_type_meeting/component', () => {
+    const React = require('react');
+    return function PostTypeMeetingStub() {
+        return React.createElement('div', {'data-testid': 'post-type-meeting'});
+    };
+});
+jest.mock('./components/channel_header_button/component', () => {
+    const React = require('react');
+    const stub = (name: string, testId: string) => {
+        return function CallButtonStub() {
+            return React.createElement('button', {type: 'button', 'data-testid': testId, 'aria-label': name});
+        };
+    };
+    return {
+        __esModule: true,
+        default: stub('CallButton', 'stub-call-button'),
+        CallButtonDropdown: stub('CallButtonDropdown', 'stub-call-button-dropdown'),
+        CallButtonIcon: stub('CallButtonIcon', 'stub-call-button-icon'),
+        CallButtonText: stub('CallButtonText', 'stub-call-button-text'),
+    };
+});
+jest.mock('./components/channel_header_button/action', () => ({
+    startMeetingAction: jest.fn(() => jest.fn()),
+}));
+
+const SESSION_SURFACES = [
+    'live-region',
+    'audio-renderer',
+    'mini-bar',
+    'expanded-view',
+    'incoming-call-modal',
+    'switch-call-modal',
+    'reconnecting-banner',
+    'screen-picker-modal',
+    'waiting-room-panel',
+    'consent-prompt',
+    'device-connect-modal',
+    'notice-stack',
+];
+
+function makeStore(): Store<GlobalState, Action> {
+    return createStore(() => ({})) as unknown as Store<GlobalState, Action>;
+}
+
+describe('mountSessionRoot', () => {
+    afterEach(() => {
+        document.getElementById('opentalk')?.remove();
+    });
+
+    it('mounts every session surface once into div#opentalk', async () => {
+        let unmount!: () => void;
+        await act(async () => {
+            unmount = mountSessionRoot(makeStore());
+        });
+
+        const root = document.getElementById('opentalk');
+        expect(root).toHaveClass('ot-root');
+        for (const testId of SESSION_SURFACES) {
+            expect(screen.getAllByTestId(testId)).toHaveLength(1);
+            expect(root).toContainElement(screen.getByTestId(testId));
+        }
+
+        await act(async () => {
+            unmount();
+        });
+        expect(document.getElementById('opentalk')).toBeNull();
+        expect(screen.queryByTestId('mini-bar')).toBeNull();
+    });
+
+    it('mounts a single fresh root after a plugin is re-enabled', async () => {
+        let unmount!: () => void;
+        await act(async () => {
+            unmount = mountSessionRoot(makeStore());
+        });
+        await act(async () => {
+            unmount();
+        });
+        await act(async () => {
+            unmount = mountSessionRoot(makeStore());
+        });
+
+        expect(document.querySelectorAll('#opentalk')).toHaveLength(1);
+        expect(screen.getAllByTestId('mini-bar')).toHaveLength(1);
+        expect(screen.getAllByTestId('audio-renderer')).toHaveLength(1);
+
+        await act(async () => {
+            unmount();
+        });
+    });
+
+    it('replaces a root element left behind by an earlier mount', async () => {
+        const stale = document.createElement('div');
+        stale.id = 'opentalk';
+        document.body.appendChild(stale);
+
+        let unmount!: () => void;
+        await act(async () => {
+            unmount = mountSessionRoot(makeStore());
+        });
+
+        expect(document.querySelectorAll('#opentalk')).toHaveLength(1);
+        expect(document.getElementById('opentalk')).not.toBe(stale);
+        expect(screen.getAllByTestId('mini-bar')).toHaveLength(1);
+
+        await act(async () => {
+            unmount();
+        });
+    });
+});
+
+describe('registerCallHostComponents', () => {
+    it('registers the post type and the call button in the host slots', () => {
+        const registerPostTypeComponent = jest.fn();
+        const registerCallButtonAction = jest.fn();
+        const registry = {registerPostTypeComponent, registerCallButtonAction} as unknown as PluginRegistry;
+        const store = makeStore();
+
+        registerCallHostComponents(registry, store);
+
+        expect(registerPostTypeComponent).toHaveBeenCalledWith('custom_opentalk_meeting', PostTypeMeeting);
+        const action = jest.mocked(startMeetingAction).mock.results[0].value;
+        expect(registerCallButtonAction).toHaveBeenCalledWith(CallButton, CallButtonDropdown, action, CallButtonIcon, CallButtonText);
+    });
+});
