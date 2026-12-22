@@ -40,9 +40,9 @@ func writeJSON(w nethttp.ResponseWriter, status int, body any) {
 
 // NotConfigured answers any plugin route while no valid configuration is loaded. The OAuth routes
 // are browser navigations and get a page.
-func NotConfigured(w nethttp.ResponseWriter, r *nethttp.Request, locale string) {
+func NotConfigured(w nethttp.ResponseWriter, r *nethttp.Request, locale, oauthStartURL string) {
 	if strings.HasPrefix(r.URL.Path, "/oauth/") {
-		pageNotConfigured.render(w, locale)
+		pageNotConfigured.render(w, locale, oauthStartURL)
 		return
 	}
 	writeError(w, nethttp.StatusServiceUnavailable, codeNotConfigured)

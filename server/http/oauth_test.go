@@ -209,6 +209,8 @@ func TestOAuthCallback_ConnectsTheSessionThatStartedTheSignIn(t *testing.T) {
 
 	assertPage(t, rr, nethttp.StatusOK, "Signed in as alice@example.com")
 	assert.Contains(t, rr.Body.String(), "window.close()")
+	assert.Contains(t, rr.Body.String(), `id="close-button">Close</button>`)
+	assert.NotContains(t, rr.Body.String(), "setTimeout")
 	require.Len(t, env.connects, 1)
 	assert.Equal(t, "mm-user-1", env.connects[0].mmUserID)
 	assert.Equal(t, "refresh-jwt", env.connects[0].tok.RefreshToken)
@@ -326,4 +328,15 @@ func TestOAuthCallback_SpeaksTheUsersLanguage(t *testing.T) {
 
 	assertPage(t, rr, nethttp.StatusOK, "Mit OpenTalk verbunden")
 	assert.Contains(t, rr.Body.String(), `<html lang="de">`)
+	assert.Contains(t, rr.Body.String(), `id="close-button">Schließen</button>`)
+}
+
+func TestOAuthCallback_FailurePageLinksBackToTheStartRoute(t *testing.T) {
+	env := newCallbackEnv(t, nil)
+
+	rr := env.callback("mm-user-1", "error=access_denied&state=state-xyz&iss="+url.QueryEscape(env.idp.issuer))
+
+	assertPage(t, rr, nethttp.StatusBadRequest, "was cancelled")
+	assert.Contains(t, rr.Body.String(), `href="`+testOAuthStartURL+`"`)
+	assert.Contains(t, rr.Body.String(), ">Try again</a>")
 }

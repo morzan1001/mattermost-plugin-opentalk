@@ -97,8 +97,16 @@ func TestPlugin_ReaperWaitsForAConfiguration(t *testing.T) {
 	assert.NotNil(t, p.currentMeetings())
 }
 
-func TestPlugin_ServeHTTPWithoutAConfigurationAnswersWithACode(t *testing.T) {
+func newUnconfiguredPlugin() *Plugin {
+	api := &plugintest.API{}
+	api.On("GetConfig").Return(&model.Config{})
 	p := &Plugin{}
+	p.SetAPI(api)
+	return p
+}
+
+func TestPlugin_ServeHTTPWithoutAConfigurationAnswersWithACode(t *testing.T) {
+	p := newUnconfiguredPlugin()
 	rr := httptest.NewRecorder()
 
 	p.ServeHTTP(nil, rr, httptest.NewRequest(nethttp.MethodGet, "/api/v1/me", nil))
@@ -111,7 +119,7 @@ func TestPlugin_ServeHTTPWithoutAConfigurationAnswersWithACode(t *testing.T) {
 func TestPlugin_ServeHTTPWithoutAConfigurationShowsAPageOnTheOAuthRoutes(t *testing.T) {
 	for _, path := range []string{"/oauth/start", "/oauth/callback?state=s&code=c"} {
 		t.Run(path, func(t *testing.T) {
-			p := &Plugin{}
+			p := newUnconfiguredPlugin()
 			rr := httptest.NewRecorder()
 
 			p.ServeHTTP(nil, rr, httptest.NewRequest(nethttp.MethodGet, path, nil))
@@ -119,6 +127,7 @@ func TestPlugin_ServeHTTPWithoutAConfigurationShowsAPageOnTheOAuthRoutes(t *test
 			assert.Equal(t, nethttp.StatusServiceUnavailable, rr.Code)
 			assert.Equal(t, "text/html; charset=utf-8", rr.Header().Get("Content-Type"))
 			assert.Contains(t, rr.Body.String(), "The OpenTalk plugin is not set up yet.")
+			assert.Contains(t, rr.Body.String(), `href="/plugins/com.github.morzan1001.mattermost-plugin-opentalk/oauth/start"`)
 		})
 	}
 }

@@ -205,15 +205,17 @@ func splitScopes(s string) []string {
 // ServeHTTP routes plugin HTTP requests through the gorilla/mux-Router in
 // server/http. Returns 503 while no valid configuration has been loaded.
 func (p *Plugin) ServeHTTP(c *plugin.Context, w nethttp.ResponseWriter, r *nethttp.Request) {
+	oauthStartURL := strings.TrimRight(p.getSiteURL(), "/") + "/plugins/" + pluginID + "/oauth/start"
 	rc := p.runtime.Load()
 	if rc == nil || p.store == nil {
-		pluginhttp.NotConfigured(w, r, p.localeOf(r.Header.Get("Mattermost-User-ID")))
+		pluginhttp.NotConfigured(w, r, p.localeOf(r.Header.Get("Mattermost-User-ID")), oauthStartURL)
 		return
 	}
 
 	handlers := &pluginhttp.Handlers{
 		Store:         p.store,
 		OIDC:          rc.oidc,
+		OAuthStartURL: oauthStartURL,
 		Connections:   p.connections(rc),
 		Meetings:      p.meetings(rc),
 		ConnectMethod: rc.cfg.ConnectMethod,

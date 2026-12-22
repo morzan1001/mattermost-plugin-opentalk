@@ -30,6 +30,8 @@ type Handlers struct {
 
 	Connections Connections
 	Meetings    Meetings
+	// OAuthStartURL is the absolute URL of the plugin's OAuth start route for the retry link on result pages.
+	OAuthStartURL string
 	// ConnectMethod is the ConnectMethod setting: browser, device or both.
 	ConnectMethod string
 
@@ -47,7 +49,7 @@ func (h *Handlers) OAuthStart(w nethttp.ResponseWriter, r *nethttp.Request) {
 	mmUserID := r.Header.Get("Mattermost-User-ID")
 	locale := h.LocaleOf(mmUserID)
 	if mmUserID == "" {
-		pageSignedOut.render(w, locale)
+		pageSignedOut.render(w, locale, h.OAuthStartURL)
 		return
 	}
 	state := uuid.New().String()
@@ -55,12 +57,12 @@ func (h *Handlers) OAuthStart(w nethttp.ResponseWriter, r *nethttp.Request) {
 	authURL, err := h.OIDC.AuthCodeURL(r.Context(), state, verifier)
 	if err != nil {
 		h.logWarn("OAuthStart: AuthCodeURL", err)
-		pageUnavailable.render(w, locale)
+		pageUnavailable.render(w, locale, h.OAuthStartURL)
 		return
 	}
 	if err := h.Store.SaveOAuthState(state, mmUserID, verifier); err != nil {
 		h.logWarn("OAuthStart: SaveOAuthState", err)
-		pageNotSaved.render(w, locale)
+		pageNotSaved.render(w, locale, h.OAuthStartURL)
 		return
 	}
 	nethttp.Redirect(w, r, authURL, nethttp.StatusFound)
@@ -74,51 +76,51 @@ func (h *Handlers) OAuthCallback(w nethttp.ResponseWriter, r *nethttp.Request) {
 
 	state := q.Get("state")
 	if state == "" {
-		pageIncomplete.render(w, locale)
+		pageIncomplete.render(w, locale, h.OAuthStartURL)
 		return
 	}
 	// Consumed before any check, so a refused attempt cannot be replayed.
 	st, err := h.Store.ConsumeOAuthState(state)
 	if err != nil {
-		pageExpired.render(w, locale)
+		pageExpired.render(w, locale, h.OAuthStartURL)
 		return
 	}
 	// The state alone proves only that some user started a flow. Without this check an attacker
 	// could send their own authorization link and receive the victim's OpenTalk tokens.
 	if sessionUser == "" || sessionUser != st.MattermostUserID {
 		h.logWarn("OAuthCallback: completed by another Mattermost session", fmt.Errorf("started by %q, completed by %q", st.MattermostUserID, sessionUser))
-		pageOtherAccount.render(w, locale)
+		pageOtherAccount.render(w, locale, h.OAuthStartURL)
 		return
 	}
 	if err = h.OIDC.VerifyResponseIssuer(r.Context(), q.Get("iss")); err != nil {
 		h.logWarn("OAuthCallback: issuer check", err)
-		pageFor(err).render(w, locale)
+		pageFor(err).render(w, locale, h.OAuthStartURL)
 		return
 	}
 	if idpErr := q.Get("error"); idpErr != "" {
 		h.logWarn("OAuthCallback: the IdP refused the sign-in", fmt.Errorf("%s: %s", idpErr, q.Get("error_description")))
 		if idpErr == "access_denied" {
-			pageCancelled.render(w, locale)
+			pageCancelled.render(w, locale, h.OAuthStartURL)
 		} else {
-			pageRejected.render(w, locale)
+			pageRejected.render(w, locale, h.OAuthStartURL)
 		}
 		return
 	}
 	code := q.Get("code")
 	if code == "" {
-		pageIncomplete.render(w, locale)
+		pageIncomplete.render(w, locale, h.OAuthStartURL)
 		return
 	}
 
 	tok, info, err := h.OIDC.Exchange(r.Context(), code, st.PKCEVerifier)
 	if err != nil {
 		h.logWarn("OAuthCallback: code exchange", err)
-		pageFor(err).render(w, locale)
+		pageFor(err).render(w, locale, h.OAuthStartURL)
 		return
 	}
 	if err = h.Connections.CompleteConnect(r.Context(), st.MattermostUserID, tok, info); err != nil {
 		h.logWarn("OAuthCallback: CompleteConnect", err)
-		pageFor(err).render(w, locale)
+		pageFor(err).render(w, locale, h.OAuthStartURL)
 		return
 	}
 	renderConnected(w, locale, info.Email)

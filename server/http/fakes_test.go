@@ -26,5 +26,8 @@ func testHandlers(h *Handlers) *Handlers {
 	if h.LocaleOf == nil {
 		h.LocaleOf = func(string) string { return "" }
 	}
+	if h.OAuthStartURL == "" {
+		h.OAuthStartURL = "http://localhost:8065/plugins/com.github.morzan1001.mattermost-plugin-opentalk/oauth/start"
+	}
 	return h
 }
