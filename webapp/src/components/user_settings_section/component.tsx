@@ -145,7 +145,10 @@ export const OpenTalkSettingsSection: React.FC = () => {
     const colorScheme = colorSchemeOf(getComputedStyle(document.documentElement).getPropertyValue('--center-channel-bg'));
 
     return (
-        <div style={{padding: '12px 0', display: 'flex', flexDirection: 'column', gap: 16, colorScheme}}>
+        <div
+            className='ot-surface'
+            style={{padding: '12px 0', display: 'flex', flexDirection: 'column', gap: 16, colorScheme}}
+        >
             <label style={{display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer'}}>
                 <input
                     type='checkbox'

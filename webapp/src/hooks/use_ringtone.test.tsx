@@ -8,7 +8,9 @@ import type {GlobalState} from '@mattermost/types/store';
 
 import {useRingtone} from './use_ringtone';
 
+import type {IncomingCall} from '../store/slice_incoming_calls';
 import {setModuleLocale} from '../util/i18n';
+import {PLUGIN_STATE_KEY} from '../util/selectors';
 
 interface StateOptions {
     notifyProps?: Record<string, unknown>;
@@ -16,6 +18,7 @@ interface StateOptions {
     status?: string;
     channel?: {name: string; team_id: string; type?: string} | null;
     team?: {name: string};
+    incomingCall?: IncomingCall;
 }
 
 function makeState(options: StateOptions = {}): GlobalState {
@@ -37,6 +40,11 @@ function makeState(options: StateOptions = {}): GlobalState {
             teams: {
                 currentTeamId: 'team-1',
                 teams: {'team-1': team},
+            },
+        },
+        [PLUGIN_STATE_KEY]: {
+            incomingCalls: {
+                byChannelID: options.incomingCall ? {[options.incomingCall.channelID]: options.incomingCall} : {},
             },
         },
     } as unknown as GlobalState;
@@ -65,7 +73,11 @@ function renderRingtone(options: StateOptions = {}) {
         <Provider store={store}>{children}</Provider>
     );
     const rendered = renderHook(() => useRingtone(), {wrapper});
-    return {...rendered, dispatch};
+    const setIncomingCall = (call?: IncomingCall) => {
+        const state = store.getState() as unknown as {[key: string]: {incomingCalls: {byChannelID: Record<string, IncomingCall>}}};
+        state[PLUGIN_STATE_KEY].incomingCalls.byChannelID = call ? {[call.channelID]: call} : {};
+    };
+    return {...rendered, dispatch, setIncomingCall};
 }
 
 const CALL = {channelID: 'ch-1', hostName: 'Alice Tester'};
@@ -190,7 +202,7 @@ describe('useRingtone ringing', () => {
         expect(stopRing).toHaveBeenCalledTimes(1);
     });
 
-    it('start() replaces an active ring', () => {
+    it('does not start a second ring while already ringing for another call', () => {
         const {result} = renderRingtone({status: 'online'});
 
         act(() => {
@@ -198,6 +210,65 @@ describe('useRingtone ringing', () => {
         });
         act(() => {
             result.current.start({channelID: 'ch-1', hostName: 'Bob'});
+        });
+
+        expect(ring).toHaveBeenCalledTimes(1);
+        expect(ring).toHaveBeenCalledWith('Calm');
+        expect(stopRing).not.toHaveBeenCalled();
+
+        act(() => {
+            result.current.stop();
+        });
+        act(() => {
+            result.current.start({channelID: 'ch-1', hostName: 'Bob'});
+        });
+        expect(ring).toHaveBeenCalledTimes(1);
+        expect(stopRing).toHaveBeenCalledTimes(1);
+    });
+
+    it('rings once per call', () => {
+        const call: IncomingCall = {
+            channelID: 'ch-1',
+            roomID: 'room-1',
+            hostUserID: 'host-1',
+            hostName: 'Alice Tester',
+            receivedAt: 1000,
+        };
+        const {result} = renderRingtone({status: 'online', incomingCall: call});
+
+        act(() => {
+            result.current.start(CALL);
+        });
+        act(() => {
+            result.current.stop();
+        });
+        act(() => {
+            result.current.start(CALL);
+        });
+
+        expect(ring).toHaveBeenCalledTimes(1);
+        expect(stopRing).toHaveBeenCalledTimes(1);
+    });
+
+    it('rings for a new call that replaces the previous one in the same channel', () => {
+        const first: IncomingCall = {
+            channelID: 'ch-1',
+            roomID: 'room-1',
+            hostUserID: 'host-1',
+            hostName: 'Alice Tester',
+            receivedAt: 1000,
+        };
+        const {result, setIncomingCall} = renderRingtone({status: 'online', incomingCall: first});
+
+        act(() => {
+            result.current.start(CALL);
+        });
+        act(() => {
+            result.current.stop();
+        });
+        setIncomingCall({...first, roomID: 'room-2', receivedAt: 2000});
+        act(() => {
+            result.current.start(CALL);
         });
 
         expect(ring).toHaveBeenCalledTimes(2);
@@ -243,6 +314,22 @@ describe('useRingtone desktop notification', () => {
         expect(dispatch).toHaveBeenCalledWith(notifyThunk);
         expect(notifyThunk).toHaveBeenCalledTimes(1);
         expect(ring).toHaveBeenCalledWith('Cheerful');
+    });
+
+    it('skips the desktop notification when the channel is not in the store', () => {
+        setVisibility('hidden');
+        const {result} = renderRingtone({
+            channel: null,
+            notifyProps: {desktop: 'all', calls_desktop_sound: 'true', desktop_sound: 'true'},
+            status: 'online',
+        });
+
+        act(() => {
+            result.current.start(CALL);
+        });
+
+        expect(sendDesktopNotificationToMe).not.toHaveBeenCalled();
+        expect(ring).toHaveBeenCalledTimes(1);
     });
 
     it('does not notify while the tab is visible', () => {

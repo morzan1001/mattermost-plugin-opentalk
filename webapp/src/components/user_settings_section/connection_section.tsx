@@ -35,7 +35,10 @@ export const ConnectionSettingsSection: React.FC = () => {
 
     // Mattermost renders a custom section without its registered title.
     return (
-        <div style={{padding: '12px 0', display: 'flex', flexDirection: 'column', gap: 12}}>
+        <div
+            className='ot-surface'
+            style={{padding: '12px 0', display: 'flex', flexDirection: 'column', gap: 12}}
+        >
             <div style={{display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap'}}>
                 <div style={{display: 'flex', flexDirection: 'column', gap: 2}}>
                     <span style={{fontWeight: 600}}>{t({de: 'OpenTalk-Konto', en: 'OpenTalk account'})}</span>

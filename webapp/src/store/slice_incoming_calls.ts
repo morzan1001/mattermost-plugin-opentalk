@@ -53,9 +53,6 @@ export function incomingCallCleared(payload: {channelID: string; roomID: string}
 export function incomingCallsExpired(payload: {now: number}) {
     return {type: ACTION_TYPES.EXPIRED, payload};
 }
-export function incomingCallsReset() {
-    return {type: ACTION_TYPES.RESET};
-}
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type AnyAction = {type: string; payload?: any};
