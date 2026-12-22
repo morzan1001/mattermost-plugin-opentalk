@@ -4,7 +4,7 @@ import ReactDOM from 'react-dom';
 
 import './tooltip.css';
 
-import {useOverlayRoot} from '../../hooks/use_overlay_root';
+import {useFullscreenElement, useOverlayRoot} from '../../hooks/use_overlay_root';
 
 const HOVER_DELAY = 400;
 const GAP = 8;
@@ -25,6 +25,8 @@ export interface TooltipProps {
     shortcut?: TooltipShortcut;
     placement?: TooltipPlacement;
     disabled?: boolean;
+
+    // Must be a DOM element or forward ref and props: the host WithTooltip clones it with a ref.
     children: ReactElement;
 }
 
@@ -182,13 +184,17 @@ function FallbackTooltip({title, hint, shortcut, placement = 'top', disabled, ch
 }
 
 export function Tooltip(props: TooltipProps): ReactElement {
+    const fullscreenElement = useFullscreenElement();
     const Host = window.WebappUtils?.components?.WithTooltip;
-    if (Host) {
+
+    // The host tooltip portals into #root-portal on the body, which the fullscreen top layer hides.
+    if (Host && !fullscreenElement) {
         return (
             <Host
                 title={props.title}
                 hint={props.hint}
                 shortcut={props.shortcut}
+                isVertical={props.placement !== 'left' && props.placement !== 'right'}
                 forcedPlacement={props.placement}
                 disabled={props.disabled}
             >

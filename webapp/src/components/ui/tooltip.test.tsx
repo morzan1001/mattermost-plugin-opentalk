@@ -11,6 +11,7 @@ function clearHost(): void {
 describe('Tooltip', () => {
     afterEach(() => {
         clearHost();
+        Object.defineProperty(document, 'fullscreenElement', {configurable: true, get: () => null});
         jest.useRealTimers();
     });
 
@@ -40,8 +41,54 @@ describe('Tooltip', () => {
         expect(received[0].title).toBe('Mute');
         expect(received[0].hint).toBe('Mutes your microphone');
         expect(received[0].shortcut).toEqual({default: ['Ctrl', 'Shift', 'Space']});
+        expect(received[0].isVertical).toBe(true);
         expect(received[0].forcedPlacement).toBe('bottom');
         expect(received[0].disabled).toBe(false);
+    });
+
+    it('uses the fullscreen-aware fallback inside the fullscreen element, even when the host tooltip exists', () => {
+        const received: WithTooltipProps[] = [];
+        function HostWithTooltip(props: WithTooltipProps) {
+            received.push(props);
+            return <div data-testid='host-tooltip'>{props.children}</div>;
+        }
+        window.WebappUtils = {components: {WithTooltip: HostWithTooltip}};
+
+        const fullscreenElement = document.createElement('div');
+        document.body.appendChild(fullscreenElement);
+        Object.defineProperty(document, 'fullscreenElement', {configurable: true, get: () => fullscreenElement});
+
+        render(
+            <Tooltip
+                title='Mute'
+                hint='Mutes your microphone'
+                shortcut={{default: ['Ctrl', 'Shift', 'Space']}}
+                placement='left'
+            >
+                <button type='button'>{'Mic'}</button>
+            </Tooltip>,
+        );
+
+        expect(received).toHaveLength(0);
+        expect(screen.queryByTestId('host-tooltip')).not.toBeInTheDocument();
+
+        fireEvent.focus(screen.getByRole('button', {name: 'Mic'}));
+        const tooltip = screen.getByRole('tooltip');
+        expect(fullscreenElement).toContainElement(tooltip);
+        expect(tooltip).toHaveTextContent('Ctrl');
+
+        Object.defineProperty(document, 'fullscreenElement', {configurable: true, get: () => null});
+        act(() => {
+            document.dispatchEvent(new Event('fullscreenchange'));
+        });
+
+        expect(received).toHaveLength(1);
+        expect(received[0].isVertical).toBe(false);
+        expect(received[0].forcedPlacement).toBe('left');
+        expect(screen.getByTestId('host-tooltip')).toBeInTheDocument();
+        expect(screen.queryByRole('tooltip')).not.toBeInTheDocument();
+
+        fullscreenElement.remove();
     });
 
     it('opens the fallback tooltip on focus and closes it on blur and Escape', () => {

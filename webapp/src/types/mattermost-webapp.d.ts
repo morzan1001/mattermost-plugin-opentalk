@@ -4,13 +4,22 @@ import type {Reducer} from 'redux';
 import type {AdminConfig} from '@mattermost/types/config';
 
 // Published from Mattermost 12.2.0 (webapp/channels/src/plugins/published_components.ts); absent on 12.0/12.1.
-export interface WithTooltipProps {
-    title: string | ReactNode;
-    hint?: string | ReactNode;
-    shortcut?: {default: Array<string | {id: string; defaultMessage?: string}>; mac?: Array<string | {id: string; defaultMessage?: string}>};
-    forcedPlacement?: 'top' | 'bottom' | 'left' | 'right';
+// children is cloned with a ref and interaction props, so it must be a DOM element or forward both.
+export interface PublishedWithTooltipProps {
+    title: ReactNode;
+    hint?: ReactNode;
+    id?: string;
+    isVertical?: boolean;
+    className?: string;
     disabled?: boolean;
     children: ReactElement;
+}
+
+// shortcut and forcedPlacement are not in PublishedWithTooltipProps, but 12.2 publishes the real
+// WithTooltip component, which reads them.
+export interface WithTooltipProps extends PublishedWithTooltipProps {
+    shortcut?: {default: Array<string | {id: string; defaultMessage?: string}>; mac?: Array<string | {id: string; defaultMessage?: string}>};
+    forcedPlacement?: 'top' | 'bottom' | 'left' | 'right';
 }
 
 export interface WebappUtils {

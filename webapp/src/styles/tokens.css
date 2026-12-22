@@ -84,7 +84,8 @@
     --ot-z-switch-dialog: 10000;
 }
 
-/* Raw button and link-BG values fall below 4.5:1 on Onyx/Indigo or tinted danger surfaces. */
+/* Raw theme accents miss 4.5:1; color-mix is baseline in Mattermost 12 browsers
+   (Chrome 111+, Firefox 113+, Safari 16.2+), so the raw values are best-effort only. */
 @supports (color: color-mix(in srgb, red 50%, blue)) {
     :root {
         --ot-accent-primary-bg: color-mix(in srgb, var(--button-bg) 90%, #000);
@@ -100,7 +101,11 @@
 }
 
 /* Always-dark surfaces such as the expanded view on light themes cannot use center-channel text/accents. */
+/* Theme-coloured panels nested inside this scope must re-declare the text and tint tokens; the dark values assume a dark background. */
 .ot-dark-surface {
+    /* Override --ot-dark-bg when painting another dark background so --ot-surface matches. */
+    --ot-dark-bg: #0c1018;
+    --ot-surface: var(--ot-dark-bg);
     --ot-text: var(--button-color);
     --ot-text-secondary: rgba(var(--button-color-rgb), 0.72);
     --ot-text-disabled: rgba(var(--button-color-rgb), 0.32);
