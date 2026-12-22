@@ -95,7 +95,7 @@
         --ot-accent-danger-bg: color-mix(in srgb, var(--dnd-indicator) 80%, #000);
         --ot-accent-danger-bg-hover: color-mix(in srgb, var(--dnd-indicator) 72%, #000);
         --ot-accent-danger-bg-active: color-mix(in srgb, var(--dnd-indicator) 65%, #000);
-        --ot-accent-danger-text: color-mix(in srgb, var(--error-text) 75%, var(--center-channel-color));
+        --ot-accent-danger-text: color-mix(in srgb, var(--error-text) 70%, var(--center-channel-color));
     }
 }
 
@@ -111,12 +111,13 @@
     --ot-tint-4: rgba(var(--button-color-rgb), 0.04);
     --ot-hover-bg: rgba(var(--button-color-rgb), 0.08);
     --ot-active-bg: rgba(var(--button-color-rgb), 0.16);
+    --ot-focus-color: var(--button-color);
     --ot-accent-text: var(--button-color);
     --ot-accent-danger-text: var(--button-color);
 }
 
 @supports (color: color-mix(in srgb, red 50%, blue)) {
     .ot-dark-surface {
-        --ot-accent-danger-text: color-mix(in srgb, var(--error-text) 75%, var(--button-color));
+        --ot-accent-danger-text: color-mix(in srgb, var(--error-text) 70%, var(--button-color));
     }
 }

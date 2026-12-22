@@ -16,6 +16,18 @@ function focusableIn(container: HTMLElement): HTMLElement[] {
     );
 }
 
+type Trap = (e: KeyboardEvent) => void;
+
+// Dialogs stack over the expanded view; only the topmost trap handles Tab.
+const traps: Trap[] = [];
+
+function onKeyDown(e: KeyboardEvent): void {
+    if (traps.length === 0) {
+        return;
+    }
+    traps[traps.length - 1](e);
+}
+
 export function useFocusTrap(active: boolean, containerRef: RefObject<HTMLElement | null>, initialFocusRef?: RefObject<HTMLElement | null>): void {
     useEffect(() => {
         if (!active) {
@@ -33,7 +45,7 @@ export function useFocusTrap(active: boolean, containerRef: RefObject<HTMLElemen
             container.focus();
         }
 
-        const onKeyDown = (e: KeyboardEvent) => {
+        const handleKeyDown: Trap = (e) => {
             if (e.key !== 'Tab' || e.altKey || e.ctrlKey || e.metaKey || e.isComposing) {
                 return;
             }
@@ -59,10 +71,20 @@ export function useFocusTrap(active: boolean, containerRef: RefObject<HTMLElemen
             }
         };
 
-        document.addEventListener('keydown', onKeyDown);
+        traps.push(handleKeyDown);
+        if (traps.length === 1) {
+            window.addEventListener('keydown', onKeyDown);
+        }
         return () => {
-            document.removeEventListener('keydown', onKeyDown);
-            if (previous?.isConnected) {
+            const index = traps.indexOf(handleKeyDown);
+            const wasTopmost = index === traps.length - 1;
+            if (index !== -1) {
+                traps.splice(index, 1);
+            }
+            if (traps.length === 0) {
+                window.removeEventListener('keydown', onKeyDown);
+            }
+            if (wasTopmost && previous?.isConnected) {
                 previous.focus();
             }
         };

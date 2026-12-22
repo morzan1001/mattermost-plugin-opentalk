@@ -82,10 +82,55 @@
     background-color: var(--ot-accent-primary-bg-active);
 }
 
-:is(.ot-root, .ot-surface, .ot-dialog) .btn.btn-secondary:not(.btn-danger),
-:is(.ot-root, .ot-surface, .ot-dialog) .btn.btn-tertiary:not(.btn-danger),
-:is(.ot-root, .ot-surface, .ot-dialog) .btn.btn-quaternary:not(.btn-danger) {
+:is(.ot-root, .ot-surface, .ot-dialog) .btn.btn-primary:disabled {
+    background-color: var(--ot-hover-bg);
+    color: var(--ot-text-disabled) !important;
+    opacity: 1;
+}
+
+:is(.ot-root, .ot-surface, .ot-dialog) .btn.btn-icon:not(:is(.btn-primary, .btn-secondary, .btn-tertiary, .btn-quaternary, .btn-danger)) {
+    color: var(--ot-icon-color);
+}
+
+:is(.ot-root, .ot-surface, .ot-dialog) .btn.btn-icon:not(:is(.btn-primary, .btn-secondary, .btn-tertiary, .btn-quaternary, .btn-danger)):hover {
+    background-color: var(--ot-hover-bg);
+    color: var(--ot-icon-color-hover);
+}
+
+:is(.ot-root, .ot-surface, .ot-dialog) .btn.btn-icon:not(:is(.btn-primary, .btn-secondary, .btn-tertiary, .btn-quaternary, .btn-danger)):active {
+    background-color: var(--ot-active-bg);
     color: var(--ot-accent-text);
+}
+
+:is(.ot-root, .ot-surface, .ot-dialog) .btn.btn-icon:not(:is(.btn-primary, .btn-secondary, .btn-tertiary, .btn-quaternary, .btn-danger)):disabled {
+    background-color: transparent;
+    color: var(--ot-text-disabled);
+    opacity: 1;
+}
+
+:is(.ot-root, .ot-surface, .ot-dialog) .btn.btn-secondary:not(.btn-danger):not(:disabled),
+:is(.ot-root, .ot-surface, .ot-dialog) .btn.btn-tertiary:not(.btn-danger):not(:disabled),
+:is(.ot-root, .ot-surface, .ot-dialog) .btn.btn-quaternary:not(.btn-danger):not(:disabled) {
+    color: var(--ot-accent-text);
+}
+
+:is(.ot-root, .ot-surface, .ot-dialog) .btn.btn-secondary:disabled {
+    border-color: var(--ot-text-disabled);
+    background-color: transparent;
+    color: var(--ot-text-disabled) !important;
+    opacity: 1;
+}
+
+:is(.ot-root, .ot-surface, .ot-dialog) .btn.btn-tertiary:disabled {
+    background-color: var(--ot-hover-bg);
+    color: var(--ot-text-disabled);
+    opacity: 1;
+}
+
+:is(.ot-root, .ot-surface, .ot-dialog) .btn.btn-quaternary:disabled {
+    background-color: transparent;
+    color: var(--ot-text-disabled);
+    opacity: 1;
 }
 
 :is(.ot-root, .ot-surface, .ot-dialog) .btn.btn-danger:not(.btn-tertiary):not(.btn-secondary):not(:disabled) {
@@ -101,10 +146,16 @@
     background: var(--ot-accent-danger-bg-active);
 }
 
-:is(.ot-root, .ot-surface, .ot-dialog) .btn.btn-tertiary.btn-danger,
-:is(.ot-root, .ot-surface, .ot-dialog) .btn.btn-tertiary.btn-danger:hover,
-:is(.ot-root, .ot-surface, .ot-dialog) .btn.btn-tertiary.btn-danger:active,
-:is(.ot-root, .ot-surface, .ot-dialog) .btn.btn-tertiary.btn-danger:focus {
+:is(.ot-root, .ot-surface, .ot-dialog) .btn.btn-danger:not(.btn-tertiary):not(.btn-secondary):disabled {
+    background: var(--ot-hover-bg);
+    color: var(--ot-text-disabled);
+    opacity: 1;
+}
+
+:is(.ot-root, .ot-surface, .ot-dialog) .btn.btn-tertiary.btn-danger:not(:disabled),
+:is(.ot-root, .ot-surface, .ot-dialog) .btn.btn-tertiary.btn-danger:not(:disabled):hover,
+:is(.ot-root, .ot-surface, .ot-dialog) .btn.btn-tertiary.btn-danger:not(:disabled):active,
+:is(.ot-root, .ot-surface, .ot-dialog) .btn.btn-tertiary.btn-danger:not(:disabled):focus {
     color: var(--ot-accent-danger-text);
 }
 
