@@ -83,7 +83,6 @@ describe('KeycloakClientExport', () => {
     it('downloads the client for the saved Site URL, OIDC client and connect method', async () => {
         renderExport(adminConfig('https://example.com/chat', {oidcclientid: 'mm-opentalk', connectmethod: 'both'}));
 
-        expect((screen.getByRole('checkbox') as HTMLInputElement).checked).toBe(true);
         expect(await downloadedClient()).toEqual(keycloakClient({
             siteURL: 'https://example.com/chat',
             clientID: 'mm-opentalk',
@@ -108,7 +107,6 @@ describe('KeycloakClientExport', () => {
     it('uses the manifest defaults while the plugin settings were never saved', async () => {
         renderExport(adminConfig('https://chat.example.com'));
 
-        expect((screen.getByRole('checkbox') as HTMLInputElement).checked).toBe(false);
         expect(await downloadedClient()).toEqual(keycloakClient({
             siteURL: 'https://chat.example.com',
             clientID: 'mattermost-plugin-opentalk',
@@ -117,17 +115,32 @@ describe('KeycloakClientExport', () => {
         }));
     });
 
-    it('takes the controller client ID and the device grant from the form', async () => {
+    it('takes the controller client ID from the form', async () => {
         renderExport(adminConfig('https://chat.example.com', {oidcclientid: 'mattermost-plugin-opentalk', connectmethod: 'browser'}));
 
         fireEvent.change(screen.getByRole('textbox', {name: 'OpenTalk controller client ID'}), {target: {value: ' Controller '}});
-        fireEvent.click(screen.getByRole('checkbox'));
 
         expect(await downloadedClient()).toEqual(keycloakClient({
             siteURL: 'https://chat.example.com',
             clientID: 'mattermost-plugin-opentalk',
             controllerClientID: 'Controller',
-            deviceGrant: true,
+            deviceGrant: false,
+        }));
+    });
+
+    it.each([
+        ['browser', false],
+        ['device', true],
+        ['both', true],
+    ])('puts the device grant into the client when the saved connect method is %s', async (connectMethod, expected) => {
+        renderExport(adminConfig('https://chat.example.com', {oidcclientid: 'mattermost-plugin-opentalk', connectmethod: connectMethod}));
+
+        expect(screen.queryByRole('checkbox')).not.toBeInTheDocument();
+        expect(await downloadedClient()).toEqual(keycloakClient({
+            siteURL: 'https://chat.example.com',
+            clientID: 'mattermost-plugin-opentalk',
+            controllerClientID: 'OtBackend',
+            deviceGrant: expected,
         }));
     });
 
@@ -156,8 +169,6 @@ describe('KeycloakClientExport', () => {
 
         expect(downloadButton()).toBeInTheDocument();
         expect(screen.getByText(/ot-setup uses OtBackend, opentalk-compose uses Controller\./)).toBeInTheDocument();
-        const checkbox = screen.getByRole('checkbox', {name: 'Include device code login in the client'});
-        expect(checkbox).toHaveAccessibleDescription('Needed when Connect method is Device code or Both. Preset from the saved Connect method.');
     });
 
     it('renders inside the plugin surface scope so contrast-safe button and form rules apply', () => {
@@ -166,12 +177,5 @@ describe('KeycloakClientExport', () => {
         expect(root).toBeInTheDocument();
         expect(root).toContainElement(downloadButton());
         expect(screen.getByRole('textbox', {name: 'OpenTalk controller client ID'})).toHaveClass('form-control', 'ot-form-control');
-    });
-
-    it('explains below the checkbox when device code login is needed', () => {
-        renderExport(adminConfig('https://chat.example.com'));
-
-        const checkbox = screen.getByRole('checkbox', {name: 'Include device code login in the client'});
-        expect(checkbox).toHaveAccessibleDescription('Needed when Connect method is Device code or Both. Preset from the saved Connect method.');
     });
 });

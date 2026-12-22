@@ -31,12 +31,11 @@ function isAbsoluteHTTPURL(raw: string): boolean {
 // The manifest settings are English only; this block stays English for the same page.
 const KeycloakClientExport: React.FC<AdminConsoleCustomSettingProps> = ({id, config}) => {
     const [controllerInput, setControllerInput] = useState(DEFAULT_CONTROLLER_CLIENT_ID);
-    const [deviceGrantChoice, setDeviceGrantChoice] = useState<boolean>();
 
     const siteURL = config.ServiceSettings?.SiteURL ?? '';
     const clientID = String(savedSetting(config, 'OIDCClientID') ?? '');
     const controllerClientID = controllerInput.trim();
-    const deviceGrant = deviceGrantChoice ?? savedSetting(config, 'ConnectMethod') !== 'browser';
+    const deviceGrant = savedSetting(config, 'ConnectMethod') !== 'browser';
 
     let blocker: string | undefined;
     if (!isAbsoluteHTTPURL(siteURL)) {
@@ -87,23 +86,6 @@ const KeycloakClientExport: React.FC<AdminConsoleCustomSettingProps> = ({id, con
                     className='help-text'
                 >
                     {'The client the controller checks tokens with: client_id under [oidc.controller] in controller.toml. ot-setup uses OtBackend, opentalk-compose uses Controller.'}
-                </div>
-            </div>
-            <div style={{display: 'flex', flexDirection: 'column', gap: 4}}>
-                <label style={{display: 'flex', alignItems: 'center', gap: 8, fontWeight: 'normal', cursor: 'pointer'}}>
-                    <input
-                        type='checkbox'
-                        checked={deviceGrant}
-                        onChange={(e) => setDeviceGrantChoice(e.target.checked)}
-                        aria-describedby={`${id}-device-grant-hint`}
-                    />
-                    <span>{'Include device code login in the client'}</span>
-                </label>
-                <div
-                    id={`${id}-device-grant-hint`}
-                    className='help-text'
-                >
-                    {'Needed when Connect method is Device code or Both. Preset from the saved Connect method.'}
                 </div>
             </div>
             <button

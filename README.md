@@ -67,10 +67,9 @@ The plugin signs users in with its own OIDC client in the Keycloak realm that Op
 The System Console generates an importable client. Under **System Console > Plugins > OpenTalk > Keycloak client**:
 
 1. Enter the **OpenTalk controller client ID**: the `client_id` under `[oidc.controller]` in the controller's `controller.toml`. ot-setup deployments use `OtBackend`, opentalk-compose deployments use `Controller`.
-2. Tick **Include device code login in the client** if Connect method is Device code or Both; it is preselected to match the saved Connect method.
-3. Click **Download Keycloak client**. The file is built from the saved Site URL and OIDC Client ID, and named after the client ID.
-4. In the Keycloak Admin Console, open the OpenTalk realm, go to **Clients > Import client**, select the file and save.
-5. On the new client's **Credentials** tab, copy the client secret into the plugin's **OIDC Client Secret** and save.
+2. Click **Download Keycloak client**. The file is built from the saved Site URL, OIDC Client ID and Connect method and is named after the client ID. It includes the device code grant when Connect method is Device code or Both; with Browser sign-in it stays off. If you switch Connect method later, download and import the client again or switch on **OAuth 2.0 Device Authorization Grant** on the client.
+3. In the Keycloak Admin Console, open the OpenTalk realm, go to **Clients > Import client**, select the file and save.
+4. On the new client's **Credentials** tab, copy the client secret into the plugin's **OIDC Client Secret** and save.
 
 The file contains no secret; Keycloak generates one on import.
 

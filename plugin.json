@@ -81,7 +81,7 @@
                      "default": true},
                     {"key": "KeycloakClientExport", "type": "custom",
                      "display_name": "Keycloak client",
-                     "help_text": "Downloads this plugin's Keycloak client for Clients > Import client in the realm of the OpenTalk deployment. It is built from the saved Site URL and OIDC Client ID, the OpenTalk controller client ID entered here (client_id under [oidc.controller] in controller.toml, e.g. OtBackend) and the Include device code login option, which is preset from the saved Connect method. It contains the Audience mapper the controller requires and no secret: after the import, copy the secret from the client's Credentials tab into OIDC Client Secret."}
+                     "help_text": "Downloads this plugin's Keycloak client for Clients > Import client in the realm of the OpenTalk deployment. It is built from the saved Site URL and OIDC Client ID, the OpenTalk controller client ID entered here (client_id under [oidc.controller] in controller.toml, e.g. OtBackend) and the saved Connect method: the device code grant is on for Device code or Both and off for Browser sign-in. It contains the Audience mapper the controller requires and no secret: after the import, copy the secret from the client's Credentials tab into OIDC Client Secret."}
                 ]
             },
             {
