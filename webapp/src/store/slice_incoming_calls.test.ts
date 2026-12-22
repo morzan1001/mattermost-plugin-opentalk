@@ -5,7 +5,6 @@ import {
     incomingCallDismissed,
     incomingCallCleared,
     incomingCallsExpired,
-    incomingCallsReset,
     incomingCallDeadline,
     INCOMING_CALL_FRESHNESS_MS,
 } from './slice_incoming_calls';
@@ -124,7 +123,7 @@ describe('incomingCallsReducer', () => {
         state = incomingCallsReducer(state, incomingCallReceived(call2));
         expect(Object.keys(state.byChannelID)).toHaveLength(2);
 
-        state = incomingCallsReducer(state, incomingCallsReset());
+        state = incomingCallsReducer(state, {type: 'opentalk/incoming_calls/reset'});
         expect(state).toEqual({byChannelID: {}});
     });
 
