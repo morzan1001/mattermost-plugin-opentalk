@@ -7,6 +7,7 @@ import './component.css';
 import type {GlobalState} from '@mattermost/types/store';
 
 import {startConferenceConnection, switchConference} from '../../conference/controller';
+import {useChannelColumn} from '../../hooks/use_channel_column';
 import {activeMeetingDismissed, type ActiveMeeting} from '../../store/slice_active_meetings';
 import {KICKED_TOAST_SUPPRESS_MS} from '../../store/slice_session';
 import {useT, type Translatable} from '../../util/i18n';
@@ -25,16 +26,14 @@ import {
 } from '../../util/selectors';
 import {callEntryBlockText} from '../channel_header_button/action';
 import {Icon} from '../ui/icon';
+import {announce} from '../ui/live_region';
 import {Tooltip} from '../ui/tooltip';
 
-export interface ChannelToastProps {
-    inline?: boolean;
-}
-
-function ChannelCallToast({inline = false}: ChannelToastProps): ReactElement | null {
+function ChannelCallToast({inline = false}: {inline?: boolean}): ReactElement | null {
     const dispatch = useDispatch();
     const store = useStore();
     const t = useT();
+    const column = useChannelColumn();
 
     const currentChannelID = useSelector(selectCurrentChannelId);
     const channelType = useSelector(selectCurrentChannelType);
@@ -71,19 +70,38 @@ function ChannelCallToast({inline = false}: ChannelToastProps): ReactElement | n
     }, [kickedUntil, now]);
 
     // Don't show the toast for DMs/GMs — incoming_call modal handles those.
-    if (!meeting || meeting.dismissed || (expanded && sessionStatus === 'connected') || reconnecting || ringPromptShown || channelType === 'D' || channelType === 'G') {
-        return null;
+    const hidden = !meeting ||
+        meeting.dismissed ||
+        (expanded && sessionStatus === 'connected') ||
+        reconnecting ||
+        ringPromptShown ||
+        channelType === 'D' ||
+        channelType === 'G' ||
+        (sessionStatus !== 'idle' && sessionChannelID === currentChannelID) ||
+        kickedHidden;
+
+    const prefixText = t({de: 'OpenTalk-Anruf läuft · gestartet von', en: 'OpenTalk call running · started by'});
+    const waitingRoomText = t({de: 'Warteraum', en: 'Waiting room'});
+    const inWaitingRoom = kickedUntil > 0;
+    let announcement: string | null = null;
+    if (!hidden && meeting) {
+        announcement = `${prefixText} ${meeting.hostName}${inWaitingRoom ? ` · ${waitingRoomText}` : ''}`;
     }
 
-    const userIsInMeeting = sessionStatus !== 'idle' && sessionChannelID === currentChannelID;
-    if (userIsInMeeting || kickedHidden) {
+    useEffect(() => {
+        if (announcement) {
+            announce(announcement);
+        }
+    }, [announcement]);
+
+    if (hidden || !meeting) {
         return null;
     }
 
     // In a call in another channel, joining here means leaving that one; the button says so.
     const switching = sessionStatus !== 'idle';
-    const inWaitingRoom = kickedUntil > 0;
     const popout = isPopoutWindow();
+    const hostedStyle = !inline && column ? {maxWidth: Math.max(0, column.width - 30)} : undefined;
 
     const onJoin = () => {
         if (joining || popout) {
@@ -123,8 +141,8 @@ function ChannelCallToast({inline = false}: ChannelToastProps): ReactElement | n
     return (
         <div
             data-testid='channel-call-toast'
-            role='status'
             className={inline ? 'ot-channel-toast ot-channel-toast--inline ot-surface' : 'ot-channel-toast ot-surface'}
+            style={hostedStyle}
         >
             <Icon
                 name='phone-in-talk'
@@ -132,11 +150,11 @@ function ChannelCallToast({inline = false}: ChannelToastProps): ReactElement | n
                 className='ot-channel-toast__icon'
             />
             <span className='ot-channel-toast__message'>
-                <span className='ot-channel-toast__prefix'>{t({de: 'OpenTalk-Anruf läuft · gestartet von', en: 'OpenTalk call running · started by'})}</span>
+                <span className='ot-channel-toast__prefix'>{prefixText}</span>
                 {' '}
                 <span className='ot-channel-toast__host'>{meeting.hostName}</span>
                 {inWaitingRoom && (
-                    <span className='ot-channel-toast__note'>{` · ${t({de: 'Warteraum', en: 'Waiting room'})}`}</span>
+                    <span className='ot-channel-toast__note'>{` · ${waitingRoomText}`}</span>
                 )}
             </span>
             {joinTooltip ? <Tooltip title={t(joinTooltip)}>{joinButton}</Tooltip> : joinButton}

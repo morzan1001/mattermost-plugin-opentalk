@@ -2,17 +2,56 @@
     position: fixed;
     /* Global header 44px plus the 56px channel header, then an 8px gap. */
     top: calc(44px + 56px + 8px);
+    bottom: var(--ot-space-2);
     display: flex;
     flex-direction: column;
     align-items: center;
     gap: var(--ot-space-2);
     box-sizing: border-box;
-    padding: 0 var(--ot-space-4);
+    padding: 0 var(--ot-space-2);
+    overflow-x: hidden;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    container-type: inline-size;
     pointer-events: none;
 }
 
+/* The widget publishes its live box; keep the column clear of its drag handle. */
+.ot-notice-stack.ot-notice-stack--with-widget {
+    bottom: calc(var(--ot-widget-bottom, 0px) + var(--ot-widget-height, 0px) + var(--ot-space-2));
+}
+
 .ot-notice-stack > * {
+    flex: 0 0 auto;
     max-width: min(560px, 100%);
+}
+
+/* Narrower than the widget corner: give the message the full row and move the actions underneath. */
+@container (max-width: 380px) {
+    .ot-notice-banner,
+    .ot-reconnecting-banner,
+    .ot-enable-audio,
+    .ot-channel-toast--inline {
+        flex-wrap: wrap;
+        justify-content: flex-end;
+    }
+
+    .ot-notice-banner__message,
+    .ot-reconnecting-banner__body,
+    .ot-enable-audio__text {
+        flex: 1 1 100%;
+    }
+
+    .ot-channel-toast--inline {
+        height: auto;
+        min-height: 32px;
+        padding-top: var(--ot-space-1);
+        padding-bottom: var(--ot-space-1);
+    }
+
+    .ot-channel-toast--inline .ot-channel-toast__message {
+        flex: 1 1 calc(100% - 24px);
+    }
 }
 
 /* The hosted channel toast occupies the top of the post list: 10px margin and a 32px bar. */
