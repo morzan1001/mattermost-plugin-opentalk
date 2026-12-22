@@ -39,7 +39,7 @@ const DROP_WINDOW_MS = 5 * 60 * 1000;
 
 const TERMINAL_STATUSES = new Set([400, 401, 403, 404]);
 const TERMINAL_CODES = new Set(['opentalk_token_rejected', 'guests_not_allowed', 'banned']);
-const RESTORE_FAILED = {de: 'Verbindung konnte nicht wiederhergestellt werden', en: 'Could not restore the meeting connection'};
+const RESTORE_FAILED = {de: 'Verbindung zum Anruf konnte nicht wiederhergestellt werden', en: 'Could not restore the call connection'};
 
 interface Pending extends RejoinTarget {
     attempt: number;
@@ -142,7 +142,7 @@ export function reportDropsExhausted(store: AnyStore, channelID: string, roomID:
     store.dispatch(reconnectFailed({channelID, roomID, reason: 'too_many_drops'}));
     store.dispatch(noticeSet({
         kind: 'error',
-        message: t({de: 'Die Verbindung zum Meeting bricht immer wieder ab. Tritt erneut bei, sobald sie stabil ist.', en: 'The meeting connection keeps dropping. Join again once it is stable.'}),
+        message: t({de: 'Die Verbindung zum Anruf bricht immer wieder ab. Tritt dem Anruf erneut bei, sobald die Verbindung stabil ist.', en: 'The call connection keeps dropping. Join the call again once the connection is stable.'}),
         action: 'rejoin',
     }));
 }

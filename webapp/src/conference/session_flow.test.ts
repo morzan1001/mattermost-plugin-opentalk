@@ -135,7 +135,7 @@ describe('terminal close actions', () => {
         const actions = terminalCloseActions(store, {reason: 'room_deleted', channelID: 'dm-1', roomID: 'room-1', initiatedEnd: false});
 
         expect(actions).toHaveLength(1);
-        expect(actions[0]).toMatchObject({type: 'opentalk/notice/set', payload: {kind: 'info', message: 'The meeting has ended'}});
+        expect(actions[0]).toMatchObject({type: 'opentalk/notice/set', payload: {kind: 'info', message: 'The call has ended'}});
     });
 
     it('shows nothing for the end the local user initiated', () => {

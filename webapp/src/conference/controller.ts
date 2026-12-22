@@ -182,7 +182,7 @@ function cancelPendingRejoin(): void {
     pendingViewRestore = null;
 }
 
-const JOIN_FAILED = {de: 'Meeting-Beitritt fehlgeschlagen', en: 'Could not join the meeting'};
+const JOIN_FAILED = {de: 'Beitritt zum Anruf fehlgeschlagen', en: 'Could not join the call'};
 
 export function setActiveStore(store: AnyStore): void {
     activeStore = store;
@@ -222,7 +222,7 @@ export async function switchConference(roomID: string, channelID: string, displa
     try {
         signalingURL = (await joinMeeting(roomID, channelID, getOrCreateDeviceSecret(selectCurrentUserId(store.getState())!))).websocket_url;
     } catch (e: unknown) {
-        reportJoinFailure(store.dispatch, {de: 'Wechsel fehlgeschlagen, du bleibst im aktuellen Meeting', en: 'Could not switch, you stay in the current meeting'}, e, {channelID, roomID});
+        reportJoinFailure(store.dispatch, {de: 'Wechsel fehlgeschlagen, du bleibst im aktuellen Anruf', en: 'Could not switch, you stay in the current call'}, e, {channelID, roomID});
         return;
     }
 
@@ -329,8 +329,8 @@ async function establishConference(
                         store.dispatch(noticeSet({
                             kind: 'error',
                             message: t({
-                                de: 'Keine Medienverbindung zum Meeting. Audio und Video funktionieren nicht — bitte verlassen und erneut beitreten.',
-                                en: 'No media connection to the meeting. Audio and video will not work — please leave and rejoin.',
+                                de: 'Keine Medienverbindung zum Anruf. Audio und Video funktionieren nicht. Verlasse den Anruf und tritt erneut bei.',
+                                en: 'No media connection to the call. Audio and video will not work. Leave the call and join again.',
                             }),
                         }));
                     }
@@ -338,7 +338,7 @@ async function establishConference(
             });
         }
 
-        startHeartbeat(channelID, roomID, (err) => reportFailure(store.dispatch, {de: 'Mattermost kann das Meeting nicht mehr aktiv halten', en: 'Mattermost can no longer keep the meeting alive'}, err));
+        startHeartbeat(channelID, roomID, (err) => reportFailure(store.dispatch, {de: 'Mattermost kann den Anruf nicht mehr aktiv halten', en: 'Mattermost can no longer keep the call alive'}, err));
         setOpenTalkStatus();
     });
     client.on('waiting', () => {
@@ -607,8 +607,8 @@ export async function endActiveMeeting(): Promise<void> {
                     store.dispatch(noticeSet({
                         kind: 'error',
                         message: t({
-                            de: 'Das Meeting ist in Mattermost beendet, in OpenTalk ist das Beenden aber fehlgeschlagen: Wer noch im OpenTalk-Raum ist, bleibt verbunden.',
-                            en: 'The meeting has ended in Mattermost, but ending it in OpenTalk failed: anyone still in the OpenTalk room stays connected.',
+                            de: 'Der Anruf ist in Mattermost beendet, in OpenTalk ist das Beenden aber fehlgeschlagen: Wer noch im OpenTalk-Raum ist, bleibt verbunden.',
+                            en: 'The call has ended in Mattermost, but ending it in OpenTalk failed: anyone still in the OpenTalk room stays connected.',
                         }),
                     }));
                 }
@@ -617,7 +617,7 @@ export async function endActiveMeeting(): Promise<void> {
             activeClient?.debrief();
 
             // The meeting may still run in Mattermost until the reaper, blocking a restart in the channel.
-            reportFailure(store.dispatch, {de: 'Meeting konnte nicht beendet werden', en: 'Failed to end the meeting'}, err);
+            reportFailure(store.dispatch, {de: 'Der Anruf konnte nicht beendet werden', en: 'Failed to end the call'}, err);
         } finally {
             endingRoomID = undefined;
         }

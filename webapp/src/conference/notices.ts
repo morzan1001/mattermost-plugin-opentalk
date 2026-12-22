@@ -10,23 +10,23 @@ import {setConnected} from '../store/slice_oauth';
 import type {DirectCallOutcome} from '../store/slice_session';
 import {t, type Translatable} from '../util/i18n';
 
-const MEETING_ENDED: Translatable = {de: 'Das Meeting wurde beendet', en: 'The meeting has ended'};
-const BANNED: Translatable = {de: 'Ein Moderator hat dich aus dem Meeting ausgeschlossen', en: 'A moderator banned you from the meeting'};
+const MEETING_ENDED: Translatable = {de: 'Der Anruf wurde beendet', en: 'The call has ended'};
+const BANNED: Translatable = {de: 'Ein Moderator hat dich aus dem Anruf ausgeschlossen', en: 'A moderator banned you from the call'};
 
 const ENDED_NOTICES: Record<EndReason, {kind: NoticeKind; text: Translatable}> = {
     encrypted: {
         kind: 'error',
         text: {
-            de: 'Dieses Meeting ist Ende-zu-Ende-verschlüsselt. Das unterstützt Mattermost nicht; bitte tritt über die OpenTalk-Web-App bei.',
-            en: 'This meeting is end-to-end encrypted, which Mattermost does not support. Please join through the OpenTalk web app.',
+            de: 'Dieser Anruf ist Ende-zu-Ende-verschlüsselt. Das unterstützt Mattermost nicht; bitte tritt über die OpenTalk-Web-App bei.',
+            en: 'This call is end-to-end encrypted, which Mattermost does not support. Please join through the OpenTalk web app.',
         },
     },
-    kicked: {kind: 'error', text: {de: 'Ein Moderator hat dich aus dem Meeting entfernt', en: 'A moderator removed you from the meeting'}},
+    kicked: {kind: 'error', text: {de: 'Ein Moderator hat dich aus dem Anruf entfernt', en: 'A moderator removed you from the call'}},
     banned: {kind: 'error', text: BANNED},
-    guest_access_disabled: {kind: 'error', text: {de: 'Der Gastzugang zum Meeting wurde abgeschaltet', en: 'Guest access to the meeting was turned off'}},
-    room_full: {kind: 'error', text: {de: 'Das Meeting ist voll', en: 'The meeting is full'}},
-    debriefed: {kind: 'info', text: {de: 'Ein Moderator hat das Meeting beendet', en: 'A moderator ended the meeting'}},
-    time_limit_reached: {kind: 'info', text: {de: 'Das Meeting hat sein Zeitlimit erreicht', en: 'The meeting reached its time limit'}},
+    guest_access_disabled: {kind: 'error', text: {de: 'Der Gastzugang zum Anruf wurde abgeschaltet', en: 'Guest access to the call was turned off'}},
+    room_full: {kind: 'error', text: {de: 'Der Anruf ist voll. Versuche es später erneut', en: 'The call is full. Try again later'}},
+    debriefed: {kind: 'info', text: {de: 'Ein Moderator hat den Anruf beendet', en: 'A moderator ended the call'}},
+    time_limit_reached: {kind: 'info', text: {de: 'Der Anruf hat sein Zeitlimit erreicht', en: 'The call reached its time limit'}},
     room_deleted: {kind: 'info', text: MEETING_ENDED},
     idle_timeout_reached: {kind: 'info', text: MEETING_ENDED},
 };
@@ -54,12 +54,12 @@ export function directCallOutcomeNotice(outcome: DirectCallOutcome, declinedName
     };
 }
 
-const OWNER_PROTECTED: Translatable = {de: 'Das ist beim Ersteller des Meetings nicht möglich', en: 'This is not possible for the meeting owner'};
+const OWNER_PROTECTED: Translatable = {de: 'Der Ersteller des Anrufs kann nicht entfernt oder herabgestuft werden', en: 'The call owner cannot be removed or demoted'};
 
 // Error codes of the raise_hands, moderation, livekit and consent modules, all snake_case.
 const COMMAND_ERRORS: Record<string, Translatable> = {
-    insufficient_permissions: {de: 'Dafür fehlen dir die Moderationsrechte', en: 'You lack the moderator rights for this'},
-    raise_hands_disabled: {de: 'Handheben ist in diesem Meeting ausgeschaltet', en: 'Raising hands is turned off in this meeting'},
+    insufficient_permissions: {de: 'Nur Moderatoren können das. Wende dich an die Moderation.', en: 'Only moderators can do that. Ask a moderator.'},
+    raise_hands_disabled: {de: 'Handheben ist in diesem Anruf ausgeschaltet', en: 'Raising hands is turned off in this call'},
     user_cannot_be_moderator: {de: 'Nur angemeldete, eingeladene Teilnehmer können Moderator werden', en: 'Only signed-in, invited participants can become moderators'},
     cannot_ban_guests: {de: 'Gäste können nicht verbannt werden', en: 'Guests cannot be banned'},
     cannot_kick_room_owner: OWNER_PROTECTED,
@@ -69,7 +69,7 @@ const COMMAND_ERRORS: Record<string, Translatable> = {
 };
 
 export function commandErrorMessage(error: string): string {
-    return t(COMMAND_ERRORS[error] ?? {de: 'Der Server hat die Aktion abgelehnt', en: 'The server rejected the action'});
+    return t(COMMAND_ERRORS[error] ?? {de: 'Die Aktion hat nicht geklappt. Versuche es erneut', en: 'The action did not work. Try again'});
 }
 
 // Error codes of the plugin REST contract.
@@ -84,7 +84,7 @@ const REST_ERRORS: Record<string, Translatable> = {
         en: 'The OpenTalk plugin is not set up yet. Please contact your system administrator.',
     },
     internal_error: {de: 'Mattermost konnte die Anfrage nicht bearbeiten. Details stehen im Mattermost-Serverlog.', en: 'Mattermost could not process the request. The Mattermost server log has the details.'},
-    meeting_active: {de: 'In diesem Kanal läuft bereits ein Meeting', en: 'A meeting is already running in this channel'},
+    meeting_active: {de: 'In diesem Kanal läuft bereits ein Anruf', en: 'A call is already running in this channel'},
 
     // Also what a never-connected user gets while /api/v1/me has not answered yet.
     reauth_required: {de: 'Dein OpenTalk-Konto ist nicht verbunden, oder die Verbindung ist abgelaufen', en: 'Your OpenTalk account is not connected, or its connection has expired'},
@@ -94,9 +94,9 @@ const REST_ERRORS: Record<string, Translatable> = {
     },
     opentalk_unavailable: {de: 'OpenTalk ist gerade nicht erreichbar. Versuche es gleich noch einmal.', en: 'OpenTalk cannot be reached right now. Try again in a moment.'},
     opentalk_error: {de: 'OpenTalk hat die Anfrage abgelehnt. Details stehen im Mattermost-Serverlog.', en: 'OpenTalk rejected the request. The Mattermost server log has the details.'},
-    forbidden: {de: 'Dafür fehlt dir in diesem Kanal die Berechtigung', en: 'You are not allowed to do this in this channel'},
-    not_found: {de: 'Dieses Meeting läuft nicht mehr', en: 'This meeting is no longer running'},
-    guests_not_allowed: {de: 'Der OpenTalk-Tarif des Gastgebers lässt keine Gäste zu', en: 'The host\'s OpenTalk plan does not allow guests'},
+    forbidden: {de: 'Das kannst du in diesem Kanal nicht. Wende dich an einen Administrator des Kanals.', en: 'You cannot do that in this channel. Please contact a channel administrator.'},
+    not_found: {de: 'Dieser Anruf läuft nicht mehr', en: 'This call is no longer running'},
+    guests_not_allowed: {de: 'Der OpenTalk-Tarif des Gastgebers lässt keine Gäste zu. Bitte wende dich an deine Systemadministration.', en: 'The host\'s OpenTalk plan does not allow guests. Please contact your system administrator.'},
     banned: BANNED,
     too_many_requests: {de: 'Du hast gerade erst einen Code angefordert. Versuche es in ein paar Sekunden erneut.', en: 'You requested a code moments ago. Try again in a few seconds.'},
     device_connect_unavailable: {
@@ -112,10 +112,17 @@ export function failureReason(err: unknown): string {
 
     // Mattermost unreachable, or an answer of unexpected shape.
     if (!(err instanceof RestError)) {
-        return t({de: 'Die Anfrage ist fehlgeschlagen', en: 'The request failed'});
+        return t({de: 'Die Anfrage ist fehlgeschlagen. Prüfe deine Verbindung und versuche es erneut', en: 'The request failed. Check your connection and try again'});
     }
     const known = err.code === undefined ? undefined : REST_ERRORS[err.code];
-    return t(known ?? {de: `Unerwartete Antwort des Servers (HTTP ${err.status})`, en: `Unexpected response from the server (HTTP ${err.status})`});
+    if (err.code !== undefined && known === undefined) {
+        // eslint-disable-next-line no-console
+        console.warn(`[opentalk] unknown error code "${err.code}" (HTTP ${err.status})`);
+    }
+    return t(known ?? {
+        de: `Der Server hat mit einem Fehler geantwortet (HTTP ${err.status}). Versuche es erneut; wenn es weiter passiert, wende dich an deine Systemadministration.`,
+        en: `The server answered with an error (HTTP ${err.status}). Try again; if it persists, contact your system administrator.`,
+    });
 }
 
 // A dead OpenTalk connection also flips the account to disconnected and offers to reconnect.
@@ -162,15 +169,15 @@ function mediaFailureOf(err: unknown): MediaFailure {
 const MEDIA_FAILURES: Record<'mic' | 'cam', Record<MediaFailure, Translatable>> = {
     mic: {
         denied: {de: 'Der Browser verweigert den Zugriff auf das Mikrofon. Erlaube ihn in den Website-Einstellungen.', en: 'The browser denies access to the microphone. Allow it in the site settings.'},
-        missing: {de: 'Kein Mikrofon gefunden', en: 'No microphone found'},
-        busy: {de: 'Das Mikrofon wird gerade von einer anderen Anwendung verwendet', en: 'The microphone is in use by another application'},
-        failed: {de: 'Das Mikrofon konnte nicht eingeschaltet werden', en: 'The microphone could not be turned on'},
+        missing: {de: 'Kein Mikrofon gefunden. Schließe ein Mikrofon an und versuche es erneut.', en: 'No microphone found. Connect one and try again.'},
+        busy: {de: 'Das Mikrofon wird gerade von einer anderen Anwendung verwendet. Schließe die Anwendung und versuche es erneut.', en: 'The microphone is in use by another application. Close it and try again.'},
+        failed: {de: 'Das Mikrofon konnte nicht eingeschaltet werden. Versuche es erneut.', en: 'The microphone could not be turned on. Try again.'},
     },
     cam: {
         denied: {de: 'Der Browser verweigert den Zugriff auf die Kamera. Erlaube ihn in den Website-Einstellungen.', en: 'The browser denies access to the camera. Allow it in the site settings.'},
-        missing: {de: 'Keine Kamera gefunden', en: 'No camera found'},
-        busy: {de: 'Die Kamera wird gerade von einer anderen Anwendung verwendet', en: 'The camera is in use by another application'},
-        failed: {de: 'Die Kamera konnte nicht eingeschaltet werden', en: 'The camera could not be turned on'},
+        missing: {de: 'Keine Kamera gefunden. Schließe eine Kamera an und versuche es erneut.', en: 'No camera found. Connect one and try again.'},
+        busy: {de: 'Die Kamera wird gerade von einer anderen Anwendung verwendet. Schließe die Anwendung und versuche es erneut.', en: 'The camera is in use by another application. Close it and try again.'},
+        failed: {de: 'Die Kamera konnte nicht eingeschaltet werden. Versuche es erneut.', en: 'The camera could not be turned on. Try again.'},
     },
 };
 
