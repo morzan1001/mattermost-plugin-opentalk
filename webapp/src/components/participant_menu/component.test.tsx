@@ -436,3 +436,93 @@ describe('ParticipantMenu', () => {
         expect(screen.getByTestId('participant-menu-kick-p1')).toBeInTheDocument();
     });
 });
+
+describe('ParticipantMenu placement', () => {
+    const originalWidth = window.innerWidth;
+    const originalHeight = window.innerHeight;
+
+    function rect(partial: Partial<DOMRect>): DOMRect {
+        return {
+            x: 0,
+            y: 0,
+            top: 0,
+            left: 0,
+            right: 0,
+            bottom: 0,
+            width: 0,
+            height: 0,
+            toJSON: () => ({}),
+            ...partial,
+        } as DOMRect;
+    }
+
+    function setViewport(width: number, height: number): void {
+        Object.defineProperty(window, 'innerWidth', {configurable: true, writable: true, value: width});
+        Object.defineProperty(window, 'innerHeight', {configurable: true, writable: true, value: height});
+    }
+
+    function renderInExpandedView() {
+        render(
+            <Provider store={makeStore({isHost: true}, {p1: {id: 'p1', displayName: 'Alice'}})}>
+                <div className='ot-expanded-view'>
+                    <div
+                        data-testid='expanded-header'
+                        className='ot-expanded-header'
+                    />
+                    <ParticipantMenu participantId='p1'/>
+                </div>
+            </Provider>,
+        );
+        const header = screen.getByTestId('expanded-header');
+        jest.spyOn(header, 'getBoundingClientRect').mockReturnValue(rect({top: 0, bottom: 56, height: 56}));
+    }
+
+    afterEach(() => {
+        setViewport(originalWidth, originalHeight);
+        jest.restoreAllMocks();
+    });
+
+    it('opens upward below the expanded header and caps the height to the available space', () => {
+        setViewport(600, 460);
+        jest.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockReturnValue(240);
+        renderInExpandedView();
+
+        const trigger = screen.getByTestId('participant-menu-trigger-p1');
+        jest.spyOn(trigger, 'getBoundingClientRect').mockReturnValue(rect({top: 258, bottom: 282, left: 270, right: 294, width: 24, height: 24}));
+        openMenu();
+
+        const menu = screen.getByRole('menu');
+        expect(menu.style.top).toBe('64px');
+        expect(menu.style.maxHeight).toBe('190px');
+        expect(parseFloat(menu.style.top)).toBeGreaterThanOrEqual(56);
+        expect(parseFloat(menu.style.top) + parseFloat(menu.style.maxHeight)).toBeLessThanOrEqual(452);
+    });
+
+    it('opens downward when the menu fits below the trigger', () => {
+        setViewport(600, 460);
+        jest.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockReturnValue(240);
+        renderInExpandedView();
+
+        const trigger = screen.getByTestId('participant-menu-trigger-p1');
+        jest.spyOn(trigger, 'getBoundingClientRect').mockReturnValue(rect({top: 70, bottom: 94, left: 270, right: 294, width: 24, height: 24}));
+        openMenu();
+
+        const menu = screen.getByRole('menu');
+        expect(menu.style.top).toBe('98px');
+        expect(menu.style.maxHeight).toBe('240px');
+    });
+
+    it('clamps the menu within the viewport without an expanded header', () => {
+        setViewport(600, 460);
+        jest.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockReturnValue(240);
+        renderMenu();
+
+        const trigger = screen.getByTestId('participant-menu-trigger-p1');
+        jest.spyOn(trigger, 'getBoundingClientRect').mockReturnValue(rect({top: 430, bottom: 454, left: 270, right: 294, width: 24, height: 24}));
+        openMenu();
+
+        const menu = screen.getByRole('menu');
+        expect(parseFloat(menu.style.top)).toBeGreaterThanOrEqual(8);
+        expect(parseFloat(menu.style.top) + parseFloat(menu.style.maxHeight)).toBeLessThanOrEqual(452);
+    });
+});

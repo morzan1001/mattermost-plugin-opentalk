@@ -412,6 +412,7 @@
     display: flex;
     align-items: center;
     gap: var(--ot-space-2);
+    min-height: 24px;
     padding: var(--ot-space-2) var(--ot-space-3);
     border-bottom: 1px solid var(--ot-border-color);
     font-size: var(--ot-font-size-12);
@@ -420,7 +421,12 @@
 }
 
 .ot-participant-panel__raise-hands input {
+    flex-shrink: 0;
+    width: 24px;
+    height: 24px;
+    margin: 0;
     accent-color: var(--button-bg);
+    cursor: pointer;
 }
 
 .ot-participant-panel__row {
