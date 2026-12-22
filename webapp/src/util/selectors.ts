@@ -194,22 +194,24 @@ export interface RingingCallStackEntry {
 }
 
 const NO_RING_STACK: RingingCallStackEntry[] = [];
-let ringStack: RingingCallStackEntry[] = NO_RING_STACK;
+const ringStacks = new WeakMap<Record<string, IncomingCall>, RingingCallStackEntry[]>();
 
 // The ring stack: the newest call shows full, older ringing calls condense behind it.
-// Keeps its reference while the ringing calls are the same, so mounted root components do not rerender on every action.
+// Keyed by the slice reference: stable across unrelated actions, independent per store.
 export function selectRingingCallStack(state: AnyState): RingingCallStackEntry[] {
-    const calls = selectRingingCalls(state);
-    if (calls.length === 0) {
-        ringStack = NO_RING_STACK;
-    } else if (calls.length !== ringStack.length || calls.some((call, index) => ringStack[index].call !== call)) {
-        ringStack = calls.map((call, index) => ({
-            call,
-            deadlineAt: incomingCallDeadline(call),
-            condensed: index > 0,
-        }));
+    const byChannelID = selectIncomingCallsByChannelID(state);
+    const cached = ringStacks.get(byChannelID);
+    if (cached) {
+        return cached;
     }
-    return ringStack;
+    const stack = selectRingingCalls(state).map((call, index) => ({
+        call,
+        deadlineAt: incomingCallDeadline(call),
+        condensed: index > 0,
+    }));
+    const result = stack.length === 0 ? NO_RING_STACK : stack;
+    ringStacks.set(byChannelID, result);
+    return result;
 }
 
 export function selectRingingCall(state: AnyState): IncomingCall | null {

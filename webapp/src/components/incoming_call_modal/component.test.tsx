@@ -191,6 +191,37 @@ describe('IncomingCallModal', () => {
         expect(screen.getByTestId('incoming-call-modal')).toHaveStyle({left: '321px', bottom: '120px'});
     });
 
+    it('keeps a tall ring stack inside a short viewport', () => {
+        const viewportHeight = 460;
+        Object.defineProperty(window, 'innerHeight', {value: viewportHeight, configurable: true});
+        try {
+            const store = makeStore({status: 'idle'}, {byChannelID: {'ch-1': makeCall()}});
+            renderStack(store);
+            const stack = screen.getByTestId('incoming-call-modal');
+
+            stack.getBoundingClientRect = () => ({
+                width: 306,
+                height: 400,
+                top: 0,
+                left: 0,
+                right: 306,
+                bottom: 400,
+                x: 0,
+                y: 0,
+                toJSON: () => ({}),
+            } as DOMRect);
+            act(() => {
+                window.dispatchEvent(new Event('resize'));
+            });
+
+            const bottom = parseFloat(stack.style.bottom);
+            expect(bottom).toBe(52);
+            expect(viewportHeight - bottom - 400).toBe(8);
+        } finally {
+            Object.defineProperty(window, 'innerHeight', {value: 768, configurable: true});
+        }
+    });
+
     it('aligns with the channel column when the channel view is on screen', () => {
         const column = document.createElement('div');
         column.id = 'channel_view';
@@ -547,6 +578,47 @@ describe('IncomingCallModal', () => {
         expect(screen.getByTestId('ring-card-ring')).toHaveTextContent('Bob Fields is calling…');
         expect(screen.getByRole('button', {name: 'Accept: Bob Fields'})).toBeEnabled();
         expect(screen.getByRole('button', {name: 'Decline: Bob Fields'})).toBeEnabled();
+    });
+
+    it('keeps the busy state of a new ring when an earlier decline fails late', async () => {
+        const warnSpy = jest.spyOn(console, 'warn').mockImplementation(() => {});
+        let rejectFirst: (err: Error) => void = () => {};
+        (dismissIncomingCall as jest.Mock).mockImplementationOnce(() => new Promise((_resolve, reject) => {
+            rejectFirst = reject;
+        }));
+        (startConferenceConnection as jest.Mock).mockReturnValue(new Promise(() => {}));
+        const now = Date.now();
+        const store = makeStore(
+            {status: 'idle'},
+            {byChannelID: {'ch-1': makeCall({channelID: 'ch-1', roomID: 'room-1', hostName: 'Alice Tester', receivedAt: now - 5000})}},
+        );
+        renderStack(store);
+
+        await act(async () => {
+            fireEvent.click(screen.getByRole('button', {name: 'Decline: Alice Tester'}));
+        });
+        act(() => {
+            store.dispatch(incomingCallReceived(makeCall({
+                channelID: 'ch-2',
+                roomID: 'room-2',
+                hostUserID: 'host-user-2',
+                hostName: 'Bob Later',
+                receivedAt: now,
+            })));
+        });
+        await act(async () => {
+            fireEvent.click(screen.getByRole('button', {name: 'Accept: Bob Later'}));
+        });
+        expect(screen.getByRole('button', {name: 'Decline: Bob Later'})).toBeDisabled();
+
+        await act(async () => {
+            rejectFirst(new Error('network down'));
+            await Promise.resolve();
+        });
+
+        expect(screen.getByRole('button', {name: 'Accept: Bob Later'})).toBeDisabled();
+        expect(screen.getByRole('button', {name: 'Decline: Bob Later'})).toBeDisabled();
+        warnSpy.mockRestore();
     });
 
     it('Decline calls dismissIncomingCall with (channelID, roomID), dispatches dismissed then cleared', async () => {

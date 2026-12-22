@@ -11,6 +11,9 @@ const FLOATING_HEADER_CLEARANCE = 88;
 const WAITING_PANEL_WIDTH = 320;
 const WAITING_PANEL_MIN_SIDE_WIDTH = 180;
 
+// Fits the count, one waiting row with its admit button and the wrapped admit-all footer.
+const WAITING_PANEL_MIN_HEIGHT = 180;
+
 const MOBILE_BREAKPOINT = 768;
 const APP_BAR_WIDTH = 44;
 const TEAM_SIDEBAR_WIDTH = 65;
@@ -152,7 +155,7 @@ export function useWidgetAnchor(usePublished: boolean): WidgetAnchor {
     return useFloatingLayout(usePublished).anchor;
 }
 
-export interface WaitingRoomPlacement {
+interface WaitingRoomPlacement {
     left: number;
     bottom: number;
     width: number;
@@ -161,6 +164,7 @@ export interface WaitingRoomPlacement {
 
 export function waitingRoomPlacement(viewportWidth: number, viewportHeight: number, columnRight: number, anchor: WidgetAnchor): WaitingRoomPlacement {
     const rightEdge = Math.min(columnRight, viewportWidth) - FLOATING_VIEWPORT_MARGIN;
+    const width = Math.max(0, Math.min(WAITING_PANEL_WIDTH, rightEdge - anchor.left));
     const sideLeft = anchor.left + anchor.width + anchor.gap;
     const sideWidth = Math.min(WAITING_PANEL_WIDTH, rightEdge - sideLeft);
     if (sideWidth >= WAITING_PANEL_MIN_SIDE_WIDTH) {
@@ -172,11 +176,22 @@ export function waitingRoomPlacement(viewportWidth: number, viewportHeight: numb
         };
     }
     const bottom = anchor.bottom + anchor.height + anchor.gap;
+    const maxHeight = viewportHeight - bottom - FLOATING_HEADER_CLEARANCE;
+    if (maxHeight >= WAITING_PANEL_MIN_HEIGHT) {
+        return {
+            left: anchor.left,
+            bottom,
+            width,
+            maxHeight,
+        };
+    }
+
+    // Too little room above the widget: cover it from below the header rather than collapse the panel.
     return {
         left: anchor.left,
-        bottom,
-        width: Math.max(0, Math.min(WAITING_PANEL_WIDTH, rightEdge - anchor.left)),
-        maxHeight: Math.max(0, viewportHeight - bottom - FLOATING_HEADER_CLEARANCE),
+        bottom: FLOATING_VIEWPORT_MARGIN,
+        width,
+        maxHeight: Math.max(0, viewportHeight - FLOATING_HEADER_CLEARANCE - FLOATING_VIEWPORT_MARGIN),
     };
 }
 

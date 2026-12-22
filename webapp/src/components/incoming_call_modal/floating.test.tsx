@@ -67,11 +67,17 @@ describe('waitingRoomPlacement', () => {
         expect(460 - placement.bottom - placement.maxHeight).toBe(88);
     });
 
-    it('stacks above the widget by its actual height when the column is too narrow', () => {
+    it('stacks above the widget by its actual height when the column is too narrow and there is room', () => {
+        expect(waitingRoomPlacement(500, 700, 500, DEFAULT_ANCHOR)).
+            toEqual({left: 16, bottom: 288, width: 320, maxHeight: 324});
+    });
+
+    it('covers the widget from below the header when the space above it is too short', () => {
+        const widenedTallWidget = {left: 16, bottom: 112, width: 420, height: 240, gap: 8};
+        expect(waitingRoomPlacement(600, 460, 600, widenedTallWidget)).
+            toEqual({left: 16, bottom: 16, width: 320, maxHeight: 356});
         expect(waitingRoomPlacement(500, 460, 500, DEFAULT_ANCHOR)).
-            toEqual({left: 16, bottom: 288, width: 320, maxHeight: 84});
-        expect(waitingRoomPlacement(600, 460, 600, {left: 16, bottom: 112, width: 420, height: 240, gap: 8})).
-            toEqual({left: 16, bottom: 360, width: 320, maxHeight: 12});
+            toEqual({left: 16, bottom: 16, width: 320, maxHeight: 356});
     });
 
     it('stays inside an open right sidebar', () => {

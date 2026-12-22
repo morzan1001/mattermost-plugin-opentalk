@@ -138,6 +138,19 @@ describe('WaitingRoomPanel', () => {
         expect(screen.getByTestId('waiting-room-panel')).toHaveStyle({left: '550px', bottom: '300px', width: '320px', maxHeight: '380px'});
     });
 
+    it('keeps a usable height above a tall widened widget at 600x460', () => {
+        Object.defineProperty(window, 'innerWidth', {value: 600, configurable: true});
+        Object.defineProperty(window, 'innerHeight', {value: 460, configurable: true});
+        setWidgetVars({left: 16, bottom: 112, width: 420, height: 240, gap: 8});
+        try {
+            renderPanel({});
+            expect(screen.getByTestId('waiting-room-panel')).toHaveStyle({left: '16px', bottom: '16px', width: '320px', maxHeight: '356px'});
+        } finally {
+            Object.defineProperty(window, 'innerWidth', {value: 1024, configurable: true});
+            Object.defineProperty(window, 'innerHeight', {value: 768, configurable: true});
+        }
+    });
+
     it('moves into the fullscreen element so it stays visible there', () => {
         const fullscreenTarget = document.createElement('div');
         document.body.appendChild(fullscreenTarget);

@@ -158,6 +158,42 @@ describe('SwitchCallModal', () => {
         expect(screen.getByTestId('switch-call-modal')).toHaveStyle({left: '100px', bottom: '468px'});
     });
 
+    it('keeps the switch prompt on screen above a tall widget in a short viewport', () => {
+        const viewportHeight = 460;
+        Object.defineProperty(window, 'innerHeight', {value: viewportHeight, configurable: true});
+        setWidgetVars({left: 16, bottom: 130, width: 360, height: 212, gap: 8});
+        try {
+            const store = makeStore(
+                {status: 'connected', channelID: 'ch-live'},
+                {byChannelID: {'ch-1': mockCall()}},
+            );
+            renderModal(store);
+            const stack = screen.getByTestId('switch-call-modal');
+            expect(stack).toHaveStyle({left: '16px', bottom: '350px'});
+
+            stack.getBoundingClientRect = () => ({
+                width: 306,
+                height: 170,
+                top: 0,
+                left: 0,
+                right: 306,
+                bottom: 170,
+                x: 0,
+                y: 0,
+                toJSON: () => ({}),
+            } as DOMRect);
+            act(() => {
+                window.dispatchEvent(new Event('resize'));
+            });
+
+            const bottom = parseFloat(stack.style.bottom);
+            expect(bottom).toBe(282);
+            expect(viewportHeight - bottom - 170).toBe(8);
+        } finally {
+            Object.defineProperty(window, 'innerHeight', {value: 768, configurable: true});
+        }
+    });
+
     it('returns null when every ringing entry is dismissed', () => {
         const store = makeStore(
             {status: 'connected', channelID: 'ch-live'},

@@ -55,7 +55,7 @@
     justify-content: center;
     box-sizing: border-box;
     border-radius: 50%;
-    background: rgba(255, 255, 255, 0.24);
+    background: rgba(0, 0, 0, 0.24);
     color: #ffffff;
     font-weight: 600;
     line-height: 1;
@@ -148,12 +148,13 @@
     font-weight: 700;
 }
 
+/* Near-white hover/active keeps the darkened live-green label at or above 4.5:1. */
 .ot-ring-card__btn--accept:hover:not(:disabled) {
-    background: rgba(255, 255, 255, 0.88);
+    background: rgba(255, 255, 255, 0.96);
 }
 
 .ot-ring-card__btn--accept:active:not(:disabled) {
-    background: rgba(255, 255, 255, 0.78);
+    background: rgba(255, 255, 255, 0.94);
 }
 
 .ot-ring-card__btn--decline {
@@ -239,7 +240,7 @@
 }
 
 .ot-ring-card__icon-btn--accept:hover:not(:disabled) {
-    background: rgba(255, 255, 255, 0.88);
+    background: rgba(255, 255, 255, 0.96);
 }
 
 .ot-ring-card__icon-btn:disabled {

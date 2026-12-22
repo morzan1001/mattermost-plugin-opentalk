@@ -94,6 +94,26 @@ describe('DeviceConnectPanel', () => {
         expect(screen.getByRole('button', {name: 'Copied'})).toBeInTheDocument();
     });
 
+    it('moves focus with the phase instead of dropping it to the body', async () => {
+        const store = makeStore();
+        renderPanel(store, true);
+
+        const useCode = screen.getByTestId('opentalk-device-connect-use-code');
+        useCode.focus();
+        fireEvent.click(useCode);
+        expect(document.activeElement).toHaveClass('ot-device-connect');
+
+        await screen.findByTestId('opentalk-device-code');
+        expect(document.activeElement).toHaveClass('ot-device-connect');
+
+        screen.getByRole('button', {name: 'Copy code'}).focus();
+        act(() => {
+            store.dispatch(deviceConnectEnded('identity_mismatch'));
+        });
+
+        expect(document.activeElement).toBe(screen.getByRole('button', {name: 'Get a new code'}));
+    });
+
     it('reports how the server ended the code and asks for a new one on request', async () => {
         const store = makeStore();
         renderPanel(store);

@@ -1,6 +1,6 @@
 import type {ReactElement} from 'react';
-import {useEffect, useLayoutEffect, useRef, useState} from 'react';
-import ReactDOM from 'react-dom';
+import {useCallback, useEffect, useLayoutEffect, useRef, useState} from 'react';
+import ReactDOM, {flushSync} from 'react-dom';
 import {useDispatch, useStore} from 'react-redux';
 
 import './ring_stack.css';
@@ -29,6 +29,8 @@ import {announce} from '../ui/live_region';
 import {Tooltip} from '../ui/tooltip';
 
 type RingStackVariant = 'ring' | 'switch';
+
+const RING_VIEWPORT_MARGIN = 8;
 
 function callKey(call: IncomingCall): string {
     return `${call.channelID}:${call.roomID}:${call.receivedAt}`;
@@ -267,6 +269,27 @@ export function RingStack({variant, calls, busyKey, onAccept, onDecline}: RingSt
     const t = useT();
     const root = useOverlayRoot();
     const anchor = useWidgetAnchor(variant === 'switch');
+    const [fit, setFit] = useState({height: 0, viewportHeight: window.innerHeight});
+
+    // The stack height decides how far up the cards can sit; an observer update would land a frame late otherwise.
+    const stackRef = useCallback((stack: HTMLDivElement | null) => {
+        if (!stack) {
+            return undefined;
+        }
+        const measure = () => {
+            const height = stack.getBoundingClientRect().height;
+            const viewportHeight = window.innerHeight;
+            setFit((prev) => (prev.height === height && prev.viewportHeight === viewportHeight ? prev : {height, viewportHeight}));
+        };
+        measure();
+        const observer = new ResizeObserver(() => flushSync(measure));
+        observer.observe(stack);
+        window.addEventListener('resize', measure);
+        return () => {
+            observer.disconnect();
+            window.removeEventListener('resize', measure);
+        };
+    }, []);
 
     if (calls.length === 0) {
         return null;
@@ -274,13 +297,17 @@ export function RingStack({variant, calls, busyKey, onAccept, onDecline}: RingSt
     const [full, ...older] = calls;
 
     // The switch prompt appears in a call, where the widget owns the corner and can be dragged or resized.
-    const bottom = variant === 'switch' ? anchor.bottom + anchor.height + anchor.gap : anchor.bottom;
+    const preferredBottom = variant === 'switch' ? anchor.bottom + anchor.height + anchor.gap : anchor.bottom;
+
+    // Overlap the widget rather than push the cards off the top of the viewport when the space above it is short.
+    const bottom = Math.min(preferredBottom, Math.max(RING_VIEWPORT_MARGIN, fit.viewportHeight - fit.height - RING_VIEWPORT_MARGIN));
 
     // A dismissed call leaves the stack while its request is in flight; only an action on a listed call locks the stack.
     const busyShown = busyKey !== null && calls.some((call) => callKey(call) === busyKey);
 
     return ReactDOM.createPortal(
         <div
+            ref={stackRef}
             className={`ot-ring-stack ot-surface ot-z-ring ot-ring-stack--${variant}`}
             style={{left: anchor.left, bottom}}
             role='region'
@@ -371,17 +398,24 @@ export function useRingPrompt(variant: RingStackVariant, calls: IncomingCall[], 
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [topKey, variant]);
 
+    // A late response for one call must not release the busy state of an action on another.
+    const clearBusy = (key: string) => {
+        setBusyKey((current) => (current === key ? null : current));
+    };
+
     const dismiss = async (call: IncomingCall, reason: DismissReason) => {
-        setBusyKey(callKey(call));
+        const key = callKey(call);
+        setBusyKey(key);
         dispatch(incomingCallDismissed({channelID: call.channelID}));
         try {
             await dismissIncomingCall(call.channelID, call.roomID, reason);
         } catch (e) {
             // eslint-disable-next-line no-console
             console.warn('[opentalk] dismiss failed:', (e as Error).message);
-            setBusyKey(null);
+            clearBusy(key);
             return;
         }
+        clearBusy(key);
         setTimeout(() => {
             dispatch(incomingCallCleared({channelID: call.channelID, roomID: call.roomID}));
         }, 250);
@@ -415,7 +449,7 @@ export function useRingPrompt(variant: RingStackVariant, calls: IncomingCall[], 
 
             // A failed connect tears the session back to idle; keep the ring so the user can retry.
             if (selectSessionStatus(store.getState()) === 'idle') {
-                setBusyKey(null);
+                clearBusy(key);
                 return;
             }
         } else {
@@ -423,12 +457,12 @@ export function useRingPrompt(variant: RingStackVariant, calls: IncomingCall[], 
 
             // A refused switch keeps the current call; keep the ring for a retry.
             if (selectChannelID(store.getState()) !== call.channelID) {
-                setBusyKey(null);
+                clearBusy(key);
                 return;
             }
         }
         dispatch(incomingCallCleared({channelID: call.channelID, roomID: call.roomID}));
-        setBusyKey(null);
+        clearBusy(key);
     };
 
     return {busyKey, onAccept, onDecline};

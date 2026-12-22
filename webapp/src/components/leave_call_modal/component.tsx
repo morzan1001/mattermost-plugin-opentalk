@@ -6,7 +6,7 @@ import './component.css';
 import {useT} from '../../util/i18n';
 import {Dialog} from '../ui/dialog';
 
-export interface LeaveCallModalProps {
+interface LeaveCallModalProps {
     open: boolean;
     onClose: () => void;
     onLeaveOnly: () => void;

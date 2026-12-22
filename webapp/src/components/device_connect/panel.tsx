@@ -170,6 +170,29 @@ export const DeviceConnectPanel: React.FC<Props> = ({offerBrowser, onClose}) => 
         }
     }, [connected]);
 
+    const view = endMessage === null ? phase.name : 'end';
+    const panelRef = useRef<HTMLDivElement>(null);
+    const newCodeRef = useRef<HTMLButtonElement>(null);
+    const lastView = useRef(view);
+
+    // A phase change replaces the focused control; keep focus on the new step instead of dropping it to the body.
+    useLayoutEffect(() => {
+        if (lastView.current === view) {
+            return;
+        }
+        lastView.current = view;
+        const panel = panelRef.current;
+        if (!panel) {
+            return;
+        }
+        const active = document.activeElement;
+        const dialog = panel.closest('[role="dialog"]');
+        if (active === null || active === document.body || active === panel || active === dialog) {
+            const target = view === 'end' ? newCodeRef.current ?? panel : panel;
+            target.focus();
+        }
+    }, [view]);
+
     const requestCode = () => {
         setPhase({name: 'starting'});
         setAttempt((a) => a + 1);
@@ -192,7 +215,11 @@ export const DeviceConnectPanel: React.FC<Props> = ({offerBrowser, onClose}) => 
 
     if (phase.name === 'choose') {
         return (
-            <div className='ot-device-connect'>
+            <div
+                ref={panelRef}
+                tabIndex={-1}
+                className='ot-device-connect'
+            >
                 <p className='ot-device-connect__text ot-device-connect__secondary'>
                     {t({
                         de: 'Melde dich in einem neuen Tab bei OpenTalk an, oder bestätige einen Code auf einem anderen Gerät, zum Beispiel deinem Handy.',
@@ -223,7 +250,11 @@ export const DeviceConnectPanel: React.FC<Props> = ({offerBrowser, onClose}) => 
 
     if (phase.name === 'starting') {
         return (
-            <div className='ot-device-connect'>
+            <div
+                ref={panelRef}
+                tabIndex={-1}
+                className='ot-device-connect'
+            >
                 <p
                     role='status'
                     className='ot-device-connect__text ot-device-connect__secondary'
@@ -237,7 +268,11 @@ export const DeviceConnectPanel: React.FC<Props> = ({offerBrowser, onClose}) => 
 
     if (endMessage !== null) {
         return (
-            <div className='ot-device-connect'>
+            <div
+                ref={panelRef}
+                tabIndex={-1}
+                className='ot-device-connect'
+            >
                 <p
                     role='alert'
                     className='ot-device-connect__text'
@@ -253,6 +288,7 @@ export const DeviceConnectPanel: React.FC<Props> = ({offerBrowser, onClose}) => 
                         {t({de: 'Schließen', en: 'Close'})}
                     </button>
                     <button
+                        ref={newCodeRef}
                         type='button'
                         className='btn btn-primary'
                         onClick={requestCode}
@@ -282,7 +318,11 @@ export const DeviceConnectPanel: React.FC<Props> = ({offerBrowser, onClose}) => 
     };
 
     return (
-        <div className='ot-device-connect'>
+        <div
+            ref={panelRef}
+            tabIndex={-1}
+            className='ot-device-connect'
+        >
             <p className='ot-device-connect__text'>
                 {t({de: 'Öffne die Anmeldeseite, melde dich bei OpenTalk an und bestätige diesen Code:', en: 'Open the sign-in page, sign in to OpenTalk and confirm this code:'})}
             </p>

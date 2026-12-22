@@ -6,6 +6,11 @@
     line-height: var(--ot-line-height-20);
 }
 
+/* Focus lands on the panel only as a step anchor; it is not an interactive control. */
+.ot-dialog .ot-device-connect:focus {
+    outline: none !important;
+}
+
 .ot-device-connect__stack {
     display: flex;
     flex-direction: column;
