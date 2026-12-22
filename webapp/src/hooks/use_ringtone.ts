@@ -1,15 +1,16 @@
-import {useCallback, useEffect, useRef} from 'react';
+import {useCallback, useEffect} from 'react';
 import {useStore} from 'react-redux';
 
 import type {GlobalState} from '@mattermost/types/store';
 
 import {t} from '../util/i18n';
+import {selectIncomingCallsByChannelID} from '../util/selectors';
 
 const RING_LENGTH_MS = 30000;
 const DEFAULT_RING_SOUND = 'Calm';
 const DEFAULT_NOTIFICATION_SOUND = 'Bing';
 
-export interface RingingCall {
+interface RingingCall {
     channelID: string;
     hostName: string;
 }
@@ -20,6 +21,32 @@ interface NotificationRules {
     desktopNotification: boolean;
     ringSound: string;
     notificationSound: string;
+}
+
+interface RingState {
+    ringing: boolean;
+    timer: number | null;
+    didRing: Set<string>;
+    didNotify: Set<string>;
+}
+
+const ringStates = new WeakMap<object, RingState>();
+
+function ringStateOf(store: object): RingState {
+    let state = ringStates.get(store);
+    if (!state) {
+        state = {ringing: false, timer: null, didRing: new Set(), didNotify: new Set()};
+        ringStates.set(store, state);
+    }
+    return state;
+}
+
+function stopRingSound(state: RingState): void {
+    if (!state.ringing) {
+        return;
+    }
+    state.ringing = false;
+    window.WebappUtils?.notificationSounds?.stopRing?.();
 }
 
 // Mirrors the Calls plugin: channel mute, DND/OOO and the user's notification props gate ringing and notifications.
@@ -44,77 +71,71 @@ function notificationRules(state: GlobalState, channelID: string): NotificationR
     };
 }
 
-function channelURL(state: GlobalState, channelID: string): string {
-    const channel = state.entities.channels.channels[channelID];
-    if (!channel) {
-        return '';
-    }
-    const team = state.entities.teams.teams[channel.team_id || state.entities.teams.currentTeamId];
-    return team ? `/${team.name}/channels/${channel.name}` : `/channels/${channel.name}`;
+// The incoming call record carries the room and arrival time that make one ring distinct from the next in the same channel.
+function callKey(state: GlobalState, call: RingingCall): string {
+    const stored = selectIncomingCallsByChannelID(state)[call.channelID];
+    return stored ? `${stored.channelID}:${stored.roomID}:${stored.receivedAt}` : `${call.channelID}:${call.hostName}`;
 }
 
 export function useRingtone(): {start: (call: RingingCall) => void; stop: () => void} {
     const store = useStore();
-    const ringingRef = useRef(false);
-    const ringTimerRef = useRef<number | null>(null);
-
-    const stopSound = useCallback(() => {
-        if (!ringingRef.current) {
-            return;
-        }
-        ringingRef.current = false;
-        window.WebappUtils?.notificationSounds?.stopRing?.();
-    }, []);
 
     const stop = useCallback(() => {
-        if (ringTimerRef.current !== null) {
-            window.clearTimeout(ringTimerRef.current);
-            ringTimerRef.current = null;
+        const state = ringStateOf(store);
+        if (state.timer !== null) {
+            window.clearTimeout(state.timer);
+            state.timer = null;
         }
-        stopSound();
-    }, [stopSound]);
+        stopRingSound(state);
+    }, [store]);
 
     const start = useCallback((call: RingingCall) => {
-        stop();
-
         const state = store.getState() as GlobalState;
         const rules = notificationRules(state, call.channelID);
         if (!rules) {
             return;
         }
+        const ringState = ringStateOf(store);
+        const key = callKey(state, call);
 
         if (rules.ring) {
             const sounds = window.WebappUtils?.notificationSounds;
-            if (typeof sounds?.ring === 'function') {
-                ringingRef.current = true;
+            if (ringState.ringing) {
+                ringState.didRing.add(key);
+            } else if (!ringState.didRing.has(key) && typeof sounds?.ring === 'function') {
+                ringState.didRing.add(key);
+                ringState.ringing = true;
                 sounds.ring(rules.ringSound);
-                ringTimerRef.current = window.setTimeout(() => {
-                    ringTimerRef.current = null;
-                    stopSound();
+                ringState.timer = window.setTimeout(() => {
+                    ringState.timer = null;
+                    stopRingSound(ringState);
                 }, RING_LENGTH_MS);
             }
         }
 
         if (rules.desktopNotification && document.visibilityState === 'hidden') {
+            const channel = state.entities.channels.channels[call.channelID];
             const send = window.WebappUtils?.sendDesktopNotificationToMe;
-            if (typeof send === 'function') {
-                const channel = state.entities.channels.channels[call.channelID];
-                const action = send(
-                    call.hostName,
-                    t({
-                        de: `${call.hostName} lädt dich zu einem Anruf ein`,
-                        en: `${call.hostName} is inviting you to a call`,
-                    }),
-                    call.channelID,
-                    channel?.team_id ?? '',
-                    !rules.desktopSound,
-                    rules.notificationSound,
-                    channelURL(state, call.channelID),
-                );
-                (store.dispatch as (action: unknown) => unknown)(action);
+            if (!channel || typeof send !== 'function' || ringState.didNotify.has(key)) {
+                return;
             }
+            ringState.didNotify.add(key);
+            const team = state.entities.teams.teams[channel.team_id || state.entities.teams.currentTeamId];
+            const action = send(
+                call.hostName,
+                t({
+                    de: `${call.hostName} lädt dich zu einem Anruf ein`,
+                    en: `${call.hostName} is inviting you to a call`,
+                }),
+                call.channelID,
+                channel.team_id || '',
+                !rules.desktopSound,
+                rules.notificationSound,
+                team ? `/${team.name}/channels/${channel.name}` : `/channels/${channel.name}`,
+            );
+            (store.dispatch as (action: unknown) => unknown)(action);
         }
-    }, [store, stop, stopSound]);
+    }, [store]);
 
     useEffect(() => {
         return () => {
