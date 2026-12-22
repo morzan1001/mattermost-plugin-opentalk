@@ -1,0 +1,7 @@
+.ot-post-card {
+    border: var(--border-default);
+}
+
+.ot-post-card:hover {
+    border-color: var(--ot-border-strong-color);
+}

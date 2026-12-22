@@ -1,11 +1,17 @@
 import type React from 'react';
-import {useEffect, useState} from 'react';
+import {useEffect, useId, useState} from 'react';
 import {useStore, useSelector} from 'react-redux';
 
-import {startConferenceConnection} from '../../conference/controller';
-import {useT} from '../../util/i18n';
-import {selectCurrentDisplayName, selectSessionStatus} from '../../util/selectors';
+import './post_type_meeting.css';
+
+import {activeConferenceRoomID, startConferenceConnection, switchConference} from '../../conference/controller';
+import {useT, type Translatable} from '../../util/i18n';
+import {isPopoutWindow} from '../../util/popouts';
+import {selectCurrentDisplayName, selectSession} from '../../util/selectors';
+import {callEntryBlockText} from '../channel_header_button/action';
 import {Icon} from '../ui/icon';
+import {announce} from '../ui/live_region';
+import {Tooltip} from '../ui/tooltip';
 
 interface PostProps {
     room_id: string;
@@ -35,157 +41,228 @@ const formatDuration = (seconds: number): string => {
     return `${m}:${s.toString().padStart(2, '0')}`;
 };
 
-const opentalkTeal = '#00B59C';
-const opentalkTealDark = '#008F7A';
-
 const cardStyle: React.CSSProperties = {
     display: 'flex',
-    flexDirection: 'row',
-    maxWidth: 480,
-    border: '1px solid rgba(63, 67, 80, 0.12)',
-    borderRadius: 10,
-    background: 'var(--center-channel-bg, white)',
-    overflow: 'hidden',
-    fontFamily: 'inherit',
-};
-
-const accentStripeStyle: React.CSSProperties = {
-    width: 4,
-    background: opentalkTeal,
-    flexShrink: 0,
-};
-
-const innerStyle: React.CSSProperties = {
-    display: 'flex',
     flexDirection: 'column',
-    flex: 1,
-    minWidth: 0,
+    width: 'min(600px, 100%)',
+    maxWidth: '100%',
+    boxSizing: 'border-box',
+    borderRadius: 'var(--ot-radius-s)',
+    background: 'var(--ot-surface)',
+    color: 'var(--ot-text)',
+};
+
+const paddedCardStyle: React.CSSProperties = {
+    ...cardStyle,
+    padding: 16,
+    gap: 12,
 };
 
 const headerStyle: React.CSSProperties = {
     display: 'flex',
     alignItems: 'center',
-    gap: 10,
-    padding: '12px 16px 8px',
-    color: 'var(--center-channel-color, #3f4350)',
+    gap: 12,
+    minWidth: 0,
 };
 
-const logoBadgeStyle: React.CSSProperties = {
+const discStyle = (live: boolean, size: number): React.CSSProperties => ({
     display: 'inline-flex',
     alignItems: 'center',
     justifyContent: 'center',
-    width: 32,
-    height: 32,
-    borderRadius: 8,
-    background: 'rgba(0, 181, 156, 0.12)',
-    color: opentalkTealDark,
+    width: size,
+    height: size,
+    borderRadius: '50%',
+    flexShrink: 0,
+    background: live ? 'var(--ot-accent-live-bg)' : 'var(--ot-hover-bg)',
+    color: live ? 'var(--ot-accent-live-fg)' : 'var(--ot-icon-color)',
+});
+
+const titleColumnStyle: React.CSSProperties = {
+    display: 'flex',
+    flexDirection: 'column',
+    flex: '1 1 auto',
+    minWidth: 0,
+};
+
+const titleStyle: React.CSSProperties = {
+    fontSize: 16,
+    lineHeight: '24px',
+    fontWeight: 600,
+    overflowWrap: 'anywhere',
+};
+
+const metaStyle: React.CSSProperties = {
+    fontSize: 12,
+    lineHeight: '16px',
+    fontWeight: 400,
+    color: 'var(--ot-text-secondary)',
+    overflowWrap: 'anywhere',
+};
+
+const badgeStyle: React.CSSProperties = {
+    display: 'inline-flex',
+    alignItems: 'center',
+    gap: 6,
+    padding: '2px 8px',
+    borderRadius: 'var(--ot-radius-pill)',
+    background: 'rgba(var(--center-channel-color-rgb), 0.12)',
+    color: 'var(--ot-text)',
+    fontSize: 12,
+    lineHeight: '16px',
+    fontWeight: 600,
+    whiteSpace: 'nowrap',
     flexShrink: 0,
 };
 
+const badgeDotStyle = (color: string): React.CSSProperties => ({
+    width: 6,
+    height: 6,
+    borderRadius: '50%',
+    background: color,
+    flexShrink: 0,
+});
+
 const bodyStyle: React.CSSProperties = {
-    padding: '0 16px 14px',
     display: 'flex',
     flexDirection: 'column',
-    gap: 10,
+    gap: 12,
+    minWidth: 0,
 };
 
-const dialinStyle: React.CSSProperties = {
+const dialInStyle: React.CSSProperties = {
+    fontFamily: 'var(--ot-font-family-mono)',
     fontSize: 12,
-    fontFamily: 'ui-monospace, SFMono-Regular, monospace',
-    background: 'rgba(63, 67, 80, 0.05)',
-    padding: '6px 10px',
-    borderRadius: 6,
-    color: 'var(--center-channel-color, #3f4350)',
+    lineHeight: '16px',
+    background: 'var(--ot-tint-4)',
+    border: '1px solid var(--ot-border-color)',
+    padding: '8px 12px',
+    borderRadius: 'var(--ot-radius-s)',
+    color: 'var(--ot-text)',
+    overflowWrap: 'anywhere',
 };
 
-const guestLinkStyle: React.CSSProperties = {
+const guestRowStyle: React.CSSProperties = {
     display: 'flex',
     alignItems: 'center',
     gap: 8,
+    minWidth: 0,
+};
+
+const guestLabelStyle: React.CSSProperties = {
+    flexShrink: 0,
     fontSize: 12,
-    color: 'rgba(63, 67, 80, 0.7)',
+    lineHeight: '16px',
+    color: 'var(--ot-text-secondary)',
 };
 
 const guestURLStyle: React.CSSProperties = {
-    flex: 1,
+    flex: '1 1 auto',
     minWidth: 0,
     overflowWrap: 'anywhere',
     userSelect: 'all',
-    fontFamily: 'ui-monospace, SFMono-Regular, monospace',
+    fontFamily: 'var(--ot-font-family-mono)',
+    fontSize: 12,
+    lineHeight: '16px',
+    color: 'var(--ot-text)',
 };
 
 const copyButtonStyle: React.CSSProperties = {
     flexShrink: 0,
-    background: 'transparent',
-    border: '1px solid rgba(63, 67, 80, 0.24)',
-    borderRadius: 4,
-    padding: '2px 8px',
-    fontSize: 12,
-    color: 'var(--center-channel-color, #3f4350)',
-    cursor: 'pointer',
 };
 
 const joinButtonStyle: React.CSSProperties = {
-    display: 'inline-flex',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 8,
     width: '100%',
-    padding: '10px 16px',
-    background: opentalkTeal,
-    color: 'white',
-    border: 'none',
-    borderRadius: 8,
-    fontSize: 14,
-    fontWeight: 600,
-    letterSpacing: 0.2,
-    cursor: 'pointer',
-    transition: 'background 120ms',
-    marginTop: 2,
+    justifyContent: 'center',
 };
 
-const joinButtonDisabledStyle: React.CSSProperties = {
-    ...joinButtonStyle,
-    background: 'rgba(63, 67, 80, 0.16)',
-    color: 'rgba(63, 67, 80, 0.5)',
+const joinButtonBlockedStyle: React.CSSProperties = {
+    background: 'var(--ot-hover-bg)',
+    color: 'var(--ot-text-disabled)',
+    opacity: 1,
     cursor: 'not-allowed',
 };
 
-const statusBadgeBase: React.CSSProperties = {
-    marginLeft: 'auto',
-    fontSize: 11,
-    fontWeight: 600,
-    textTransform: 'uppercase',
-    letterSpacing: 0.6,
-    padding: '3px 8px',
-    borderRadius: 999,
-    display: 'inline-flex',
-    alignItems: 'center',
-    gap: 5,
+const statusLineStyle: React.CSSProperties = {
+    fontSize: 14,
+    lineHeight: '20px',
+    color: 'var(--ot-text-secondary)',
 };
 
-const livePulse: React.CSSProperties = {
-    width: 6,
-    height: 6,
-    borderRadius: '50%',
-    background: opentalkTeal,
-    boxShadow: '0 0 0 0 rgba(0, 181, 156, 0.7)',
+// .btn supplies hover, active, transition and focus; these reset its size and centring for a row toggle.
+const toggleStyle: React.CSSProperties = {
+    display: 'flex',
+    alignItems: 'center',
+    gap: 12,
+    width: '100%',
+    height: 'auto',
+    padding: '8px 16px',
+    justifyContent: 'flex-start',
+    textAlign: 'left',
+    whiteSpace: 'normal',
+    borderRadius: 'var(--ot-radius-s)',
+    color: 'var(--ot-text)',
+};
+
+const toggleHeaderStyle: React.CSSProperties = {
+    ...toggleStyle,
+    padding: '16px 16px 12px',
+};
+
+const toggleTitleStyle: React.CSSProperties = {
+    fontSize: 14,
+    lineHeight: '20px',
+    fontWeight: 600,
+    flexShrink: 0,
+    color: 'var(--ot-text)',
+};
+
+const toggleSummaryStyle: React.CSSProperties = {
+    flex: '1 1 auto',
+    minWidth: 0,
+    fontWeight: 400,
+    fontSize: 12,
+    lineHeight: '16px',
+    color: 'var(--ot-text-secondary)',
+    overflow: 'hidden',
+    textOverflow: 'ellipsis',
+    whiteSpace: 'nowrap',
+    textAlign: 'left',
+};
+
+const chevronStyle: React.CSSProperties = {
+    display: 'inline-flex',
+    alignItems: 'center',
+    flexShrink: 0,
+    color: 'var(--ot-icon-color)',
+};
+
+const detailsStyle: React.CSSProperties = {
+    padding: '0 16px 16px',
 };
 
 const PostTypeMeeting: React.FC<Props> = ({post}) => {
     const store = useStore();
     const t = useT();
+    const detailsId = useId();
 
     const currentDisplayName = useSelector(selectCurrentDisplayName);
-    const sessionStatus = useSelector(selectSessionStatus);
+    const session = useSelector(selectSession);
+
+    const [copied, setCopied] = useState(false);
+    const [expanded, setExpanded] = useState(false);
 
     const p = post.props;
+    const isLive = p.status === 'STARTED';
     const durationSeconds = p.duration_seconds ?? 0;
-    const inMeetingAlready = sessionStatus !== 'idle';
+    const hostName = p.host_display_name || `@${p.host_username}`;
+    const title = t({de: 'OpenTalk-Anruf', en: 'OpenTalk call'});
+
+    // Popouts do not mount the session surfaces, so a call started there would have no controls or audio.
+    const popout = isPopoutWindow();
+    const activeRoomID = activeConferenceRoomID() ?? session.roomID;
 
     // Shown, not linked: opening it here would join as a web guest instead of in Mattermost.
     const guestURL = `${p.frontend_url}/room/${p.room_id}`;
-    const [copied, setCopied] = useState(false);
     useEffect(() => {
         if (!copied) {
             return undefined;
@@ -193,111 +270,201 @@ const PostTypeMeeting: React.FC<Props> = ({post}) => {
         const id = window.setTimeout(() => setCopied(false), 2000);
         return () => window.clearTimeout(id);
     }, [copied]);
+
     const onCopy = () => {
         // Without a secure context there is no clipboard; the address stays selectable for a manual copy.
-        navigator.clipboard?.writeText(guestURL).then(() => setCopied(true), () => {});
+        navigator.clipboard?.writeText(guestURL).then(() => {
+            setCopied(true);
+            announce(t({de: 'Kopiert', en: 'Copied'}));
+        }, () => {});
     };
 
+    let joinLabel: Translatable = {de: 'Anruf beitreten', en: 'Join call'};
+    let joinTooltip: Translatable | undefined;
+    let joinBlocked = false;
+    if (popout) {
+        joinTooltip = callEntryBlockText('popout');
+        joinBlocked = true;
+    } else if (activeRoomID === p.room_id) {
+        joinLabel = {de: 'Bereits im Anruf', en: 'Already in call'};
+        joinTooltip = {de: 'Du bist bereits in einem Anruf', en: 'You are already in a call'};
+        joinBlocked = true;
+    } else if (activeRoomID !== undefined) {
+        joinLabel = {de: 'Anruf wechseln', en: 'Switch call'};
+        joinTooltip = {de: 'Aktuellen Anruf verlassen und diesem beitreten', en: 'Leave the current call and join this one'};
+    }
+
     const onJoin = () => {
-        if (inMeetingAlready) {
+        if (joinBlocked) {
             return;
         }
         const channelID = post.channel_id ?? '';
+        if (activeRoomID !== undefined) {
+            switchConference(p.room_id, channelID, currentDisplayName, store);
+            return;
+        }
         startConferenceConnection(p.room_id, channelID, currentDisplayName, store);
     };
 
-    let statusBadge: React.ReactNode = null;
-    if (p.status === 'STARTED') {
-        statusBadge = (
-            <span style={{...statusBadgeBase, background: 'rgba(0, 181, 156, 0.14)', color: opentalkTealDark}}>
-                <span style={livePulse}/>
-                {t({de: 'Live', en: 'Live'})}
-            </span>
-        );
-    } else if (p.status === 'ENDED') {
-        statusBadge = (
-            <span style={{...statusBadgeBase, background: 'rgba(63, 67, 80, 0.08)', color: 'rgba(63, 67, 80, 0.7)'}}>
-                {t({de: 'Beendet', en: 'Ended'})}
-            </span>
-        );
+    let badgeLabel = t({de: 'Live', en: 'Live'});
+    let badgeDot = 'var(--ot-accent-live-bg)';
+    if (p.status === 'ENDED') {
+        badgeLabel = t({de: 'Beendet', en: 'Ended'});
+        badgeDot = 'var(--ot-icon-color)';
     } else if (p.status === 'MISSED') {
-        statusBadge = (
-            <span style={{...statusBadgeBase, background: 'rgba(227, 53, 76, 0.12)', color: '#b32a3e'}}>
-                {t({de: 'Verpasst', en: 'Missed'})}
-            </span>
+        badgeLabel = t({de: 'Verpasst', en: 'Missed'});
+        badgeDot = 'var(--error-text)';
+    }
+    const badge = (
+        <span style={badgeStyle}>
+            <span
+                style={badgeDotStyle(badgeDot)}
+                aria-hidden='true'
+            />
+            {badgeLabel}
+        </span>
+    );
+
+    let metaLine = t({de: `Gestartet von ${hostName}`, en: `Started by ${hostName}`});
+    if (isLive) {
+        metaLine = t({de: `${hostName} lädt dich zu einem Anruf ein`, en: `${hostName} is inviting you to a call`});
+    }
+
+    let statusLine = t({de: 'Verpasster Anruf · niemand ist beigetreten', en: 'Missed call · nobody joined'});
+    if (p.status === 'ENDED') {
+        statusLine = t({de: 'Anruf beendet', en: 'Call ended'});
+        if (durationSeconds > 0) {
+            statusLine = `${t({de: 'Anruf beendet · Dauer', en: 'Call ended · Duration'})} ${formatDuration(durationSeconds)}`;
+        }
+    }
+
+    if (!isLive) {
+        return (
+            <div
+                className='ot-surface ot-post-card'
+                style={cardStyle}
+                data-testid='opentalk-post-card'
+            >
+                <button
+                    type='button'
+                    className='btn btn-quaternary'
+                    style={expanded ? toggleHeaderStyle : toggleStyle}
+                    aria-expanded={expanded}
+                    aria-controls={expanded ? detailsId : undefined}
+                    data-testid='opentalk-post-card-toggle'
+                    onClick={() => setExpanded((v) => !v)}
+                >
+                    {expanded ? (
+                        <>
+                            <span style={discStyle(false, 40)}>
+                                <Icon
+                                    name='video-outline'
+                                    size={20}
+                                />
+                            </span>
+                            <span style={titleColumnStyle}>
+                                <span style={titleStyle}>{title}</span>
+                                <span style={metaStyle}>{metaLine}</span>
+                            </span>
+                            {badge}
+                            <span style={chevronStyle}>
+                                <Icon
+                                    name='chevron-up'
+                                    size={16}
+                                />
+                            </span>
+                        </>
+                    ) : (
+                        <>
+                            <span style={discStyle(false, 32)}>
+                                <Icon
+                                    name='video-outline'
+                                    size={16}
+                                />
+                            </span>
+                            <span style={toggleTitleStyle}>{title}</span>
+                            <span style={toggleSummaryStyle}>{statusLine}</span>
+                            <span style={chevronStyle}>
+                                <Icon
+                                    name='chevron-down'
+                                    size={16}
+                                />
+                            </span>
+                        </>
+                    )}
+                </button>
+                {expanded && (
+                    <div
+                        id={detailsId}
+                        style={detailsStyle}
+                    >
+                        <div style={statusLineStyle}>{statusLine}</div>
+                    </div>
+                )}
+            </div>
         );
     }
 
+    const joinButton = (
+        <button
+            type='button'
+            className='btn btn-primary'
+            style={joinBlocked ? {...joinButtonStyle, ...joinButtonBlockedStyle} : joinButtonStyle}
+            aria-disabled={joinBlocked ? true : undefined}
+            onClick={onJoin}
+        >
+            <Icon
+                name='video-outline'
+                size={16}
+            />
+            <span>{t(joinLabel)}</span>
+        </button>
+    );
+
     return (
-        <div style={cardStyle}>
-            <div style={accentStripeStyle}/>
-            <div style={innerStyle}>
-                <div style={headerStyle}>
-                    <span style={logoBadgeStyle}>
-                        <Icon
-                            name='video-outline'
-                            size={16}
-                        />
-                    </span>
-                    <div style={{display: 'flex', flexDirection: 'column', lineHeight: 1.25, minWidth: 0}}>
-                        <span style={{fontSize: 14, fontWeight: 600}}>{t({de: 'OpenTalk-Meeting', en: 'OpenTalk meeting'})}</span>
-                        <span style={{fontSize: 12, opacity: 0.6}}>
-                            <strong style={{fontWeight: 600}}>{`@${p.host_username}`}</strong>
-                            {t({de: ' lädt ein', en: ' is inviting'})}
-                        </span>
-                    </div>
-                    {statusBadge && <div style={{marginLeft: 'auto'}}>{statusBadge}</div>}
+        <div
+            className='ot-surface ot-post-card'
+            style={paddedCardStyle}
+            data-testid='opentalk-post-card'
+        >
+            <div style={headerStyle}>
+                <span style={discStyle(true, 40)}>
+                    <Icon
+                        name='video-outline'
+                        size={20}
+                    />
+                </span>
+                <div style={titleColumnStyle}>
+                    <span style={titleStyle}>{title}</span>
+                    <span style={metaStyle}>{metaLine}</span>
                 </div>
-                <div style={bodyStyle}>
-                    {p.dial_in_number && (
-                        <div style={dialinStyle}>
-                            {`${t({de: 'Telefon', en: 'Phone'})} ${p.dial_in_number} · ${t({de: 'Konferenz-ID', en: 'Conference ID'})} ${p.dial_in_id} · PIN ${p.dial_in_pin}`}
-                        </div>
-                    )}
-
-                    {p.status === 'STARTED' && (
-                        <div style={guestLinkStyle}>
-                            <span style={{flexShrink: 0}}>{t({de: 'Link für Gäste:', en: 'Guest link:'})}</span>
-                            <span style={guestURLStyle}>{guestURL}</span>
-                            <button
-                                type='button'
-                                onClick={onCopy}
-                                style={copyButtonStyle}
-                                aria-label={t({de: 'Link für Gäste kopieren', en: 'Copy guest link'})}
-                            >
-                                {copied ? t({de: 'Kopiert', en: 'Copied'}) : t({de: 'Kopieren', en: 'Copy'})}
-                            </button>
-                        </div>
-                    )}
-
-                    {p.status === 'STARTED' && (
+                {badge}
+            </div>
+            <div style={bodyStyle}>
+                {p.dial_in_number && (
+                    <div style={dialInStyle}>
+                        {`${t({de: 'Telefon', en: 'Phone'})} ${p.dial_in_number} · ${t({de: 'Konferenz-ID', en: 'Conference ID'})} ${p.dial_in_id} · PIN ${p.dial_in_pin}`}
+                    </div>
+                )}
+                <div style={guestRowStyle}>
+                    <span style={guestLabelStyle}>{t({de: 'Link für Gäste', en: 'Guest link'})}</span>
+                    <span style={guestURLStyle}>{guestURL}</span>
+                    <Tooltip title={t({de: 'Link für Gäste kopieren', en: 'Copy guest link'})}>
                         <button
                             type='button'
-                            onClick={onJoin}
-                            style={inMeetingAlready ? joinButtonDisabledStyle : joinButtonStyle}
-                            disabled={inMeetingAlready}
-                            title={inMeetingAlready ? t({de: 'Du bist bereits in einem Meeting', en: 'You are already in a meeting'}) : t({de: 'Meeting beitreten', en: 'Join meeting'})}
+                            className='btn btn-tertiary btn-sm'
+                            style={copyButtonStyle}
+                            onClick={onCopy}
                         >
-                            <Icon
-                                name='video-outline'
-                                size={16}
-                            />
-                            <span>{inMeetingAlready ? t({de: 'Bereits im Meeting', en: 'Already in meeting'}) : t({de: 'Meeting beitreten', en: 'Join meeting'})}</span>
+                            {copied ? t({de: 'Kopiert', en: 'Copied'}) : t({de: 'Kopieren', en: 'Copy'})}
                         </button>
-                    )}
-
-                    {p.status === 'ENDED' && durationSeconds > 0 && (
-                        <div style={{fontSize: 13, color: 'rgba(63, 67, 80, 0.7)'}}>
-                            {`${t({de: 'Meeting beendet · Dauer', en: 'Meeting ended · Duration'})} ${formatDuration(durationSeconds)}`}
-                        </div>
-                    )}
-
-                    {p.status === 'MISSED' && (
-                        <div style={{fontSize: 13, color: 'rgba(63, 67, 80, 0.7)'}}>
-                            {t({de: 'Meeting verpasst · niemand ist beigetreten', en: 'Meeting missed · nobody joined'})}
-                        </div>
-                    )}
+                    </Tooltip>
                 </div>
+                {joinTooltip ? (
+                    <Tooltip title={t(joinTooltip)}>
+                        {joinButton}
+                    </Tooltip>
+                ) : joinButton}
             </div>
         </div>
     );
