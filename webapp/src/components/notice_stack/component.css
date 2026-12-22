@@ -15,9 +15,18 @@
     max-width: min(560px, 100%);
 }
 
+/* The hosted channel toast occupies the top of the post list: 10px margin and a 32px bar. */
+.ot-notice-stack.ot-notice-stack--toast-hosted {
+    top: calc(44px + 56px + 10px + 32px + 8px);
+}
+
 @media screen and (max-width: 768px) {
     .ot-notice-stack {
         /* Mobile layout has only the 44px channel header. */
         top: 52px;
+    }
+
+    .ot-notice-stack.ot-notice-stack--toast-hosted {
+        top: calc(44px + 10px + 32px + 8px);
     }
 }

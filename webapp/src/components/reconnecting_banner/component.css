@@ -1,23 +1,19 @@
 .ot-reconnecting-banner {
-    position: fixed;
-    left: 50%;
-    /* Sits above the message composer (98px editor plus 24px margin) at the 600x460 minimum window. */
-    bottom: 132px;
-    transform: translateX(-50%);
     display: flex;
     align-items: center;
     gap: var(--ot-space-3);
     box-sizing: border-box;
-    max-width: calc(100vw - 32px);
-    padding: var(--ot-space-2) var(--ot-space-3);
+    width: 100%;
+    padding: var(--ot-space-3);
     border: var(--border-default);
-    border-radius: var(--ot-radius-m);
+    border-radius: var(--ot-radius-s);
     background: var(--ot-surface);
     color: var(--ot-text);
     box-shadow: var(--ot-shadow-widget);
     font-family: var(--ot-font-family-body);
     font-size: var(--ot-font-size-14);
     line-height: var(--ot-line-height-20);
+    pointer-events: auto;
 }
 
 .ot-reconnecting-banner__body {

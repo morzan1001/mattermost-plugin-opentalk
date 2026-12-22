@@ -140,12 +140,12 @@ function ChannelCallToast({inline = false}: ChannelToastProps): ReactElement | n
                 )}
             </span>
             {joinTooltip ? <Tooltip title={t(joinTooltip)}>{joinButton}</Tooltip> : joinButton}
-            <Tooltip title={t({de: 'Hinweis ausblenden', en: 'Dismiss notification'})}>
+            <Tooltip title={t({de: 'Verwerfen', en: 'Dismiss'})}>
                 <button
                     type='button'
                     className='btn btn-icon btn-xs'
                     onClick={onDismiss}
-                    aria-label={t({de: 'Hinweis ausblenden', en: 'Dismiss notification'})}
+                    aria-label={t({de: 'Verwerfen', en: 'Dismiss'})}
                 >
                     <Icon
                         name='close'

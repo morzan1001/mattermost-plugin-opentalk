@@ -145,7 +145,7 @@ describe('ChannelCallToast', () => {
         expect(screen.getByText('Alice')).toHaveClass('ot-channel-toast__host');
         expect(screen.getByText('Join')).toHaveClass('btn', 'btn-primary', 'btn-xs');
         expect(screen.getByText('Join')).not.toHaveClass('ot-channel-toast__join--blocked');
-        const dismiss = screen.getByLabelText('Dismiss notification');
+        const dismiss = screen.getByLabelText('Dismiss');
         expect(dismiss).toHaveClass('btn', 'btn-icon', 'btn-xs');
     });
 
@@ -228,12 +228,12 @@ describe('ChannelCallToast', () => {
         const store = makeStore({channelType: 'O'});
         const {container} = renderToast(store);
 
-        const dismiss = screen.getByLabelText('Dismiss notification');
+        const dismiss = screen.getByLabelText('Dismiss');
         expect(dismiss.querySelector('i')).toHaveClass('icon', 'icon-close', 'icon--no-spacing');
         expect(container.querySelectorAll('[title]')).toHaveLength(0);
 
         fireEvent.focus(dismiss);
-        expect(screen.getByRole('tooltip')).toHaveTextContent('Dismiss notification');
+        expect(screen.getByRole('tooltip')).toHaveTextContent('Dismiss');
 
         fireEvent.click(dismiss);
 

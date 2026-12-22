@@ -56,7 +56,7 @@ describe('ReconnectingBanner', () => {
         });
 
         const banner = screen.getByTestId('reconnecting-banner');
-        expect(banner).toHaveClass('ot-reconnecting-banner', 'ot-z-widget');
+        expect(banner).toHaveClass('ot-reconnecting-banner');
         expect(screen.getByText('Restoring connection…')).toBeInTheDocument();
         expect(screen.getByText('Attempt 2 of 5')).toBeInTheDocument();
         expect(mockAnnounce).toHaveBeenCalledTimes(1);

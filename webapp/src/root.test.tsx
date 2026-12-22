@@ -42,12 +42,6 @@ jest.mock('./components/switch_call_modal/component', () => {
         return React.createElement('div', {'data-testid': 'switch-call-modal'});
     };
 });
-jest.mock('./components/reconnecting_banner/component', () => {
-    const React = require('react');
-    return function ReconnectingBannerStub() {
-        return React.createElement('div', {'data-testid': 'reconnecting-banner'});
-    };
-});
 jest.mock('./components/screen_picker_modal/component', () => {
     const React = require('react');
     return function ScreenPickerModalStub() {
@@ -124,7 +118,6 @@ const SESSION_SURFACES = [
     'expanded-view',
     'incoming-call-modal',
     'switch-call-modal',
-    'reconnecting-banner',
     'screen-picker-modal',
     'waiting-room-panel',
     'consent-prompt',

@@ -74,7 +74,7 @@ const ReconnectingBanner: React.FC = () => {
         return (
             <div
                 data-testid='reconnecting-banner'
-                className='ot-reconnecting-banner ot-z-widget'
+                className='ot-reconnecting-banner'
             >
                 <span className='ot-reconnecting-banner__text'>{failedText}</span>
                 <Tooltip title={t({de: 'Erneut beitreten', en: 'Join again'})}>
@@ -112,7 +112,7 @@ const ReconnectingBanner: React.FC = () => {
     return (
         <div
             data-testid='reconnecting-banner'
-            className='ot-reconnecting-banner ot-z-widget'
+            className='ot-reconnecting-banner'
         >
             <span className='ot-reconnecting-banner__body'>
                 <span className='ot-reconnecting-banner__text'>{t(RESTORING)}</span>

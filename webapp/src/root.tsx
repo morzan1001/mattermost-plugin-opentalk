@@ -17,7 +17,6 @@ import IncomingCallModal from './components/incoming_call_modal/component';
 import MeetingMiniBar from './components/meeting_mini_bar/component';
 import NoticeStack from './components/notice_stack/component';
 import PostTypeMeeting from './components/post_type_meeting/component';
-import ReconnectingBanner from './components/reconnecting_banner/component';
 import ScreenPickerModal from './components/screen_picker_modal/component';
 import SwitchCallModal from './components/switch_call_modal/component';
 import {LiveRegion} from './components/ui/live_region';
@@ -63,7 +62,6 @@ function SessionSurfaces(): ReactElement {
             <MeetingMiniBar/>
             <ExpandedView/>
             <RingSurface/>
-            <ReconnectingBanner/>
             <ScreenPickerModal/>
             <WaitingRoomPanel/>
             <ConsentPrompt/>

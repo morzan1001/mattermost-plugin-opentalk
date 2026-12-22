@@ -1,3 +1,6 @@
+import {readFileSync} from 'fs';
+import {resolve} from 'path';
+
 import {act, render, screen} from '@testing-library/react';
 import {Provider} from 'react-redux';
 import {createStore} from 'redux';
@@ -7,11 +10,11 @@ import NoticeStack from './component';
 import {PLUGIN_STATE_KEY} from '../../util/selectors';
 import {setChannelToastHosted} from '../channel_call_toast/slot';
 
-function renderStack() {
+function renderStack(session: Record<string, unknown> = {status: 'connected', audioBlocked: true}) {
     const store = createStore(() => ({
         entities: {users: {currentUserId: 'u1'}, channels: {currentChannelId: 'ch-1', channels: {'ch-1': {type: 'O'}}}},
         [PLUGIN_STATE_KEY]: {
-            session: {status: 'connected', audioBlocked: true},
+            session,
             notice: {message: 'Could not join the call', kind: 'error', seq: 1},
             activeMeetings: {byChannelID: {'ch-1': {channelID: 'ch-1', roomID: 'r', hostUserID: 'h', hostName: 'Bob', receivedAt: 1}}},
         },
@@ -64,6 +67,7 @@ describe('NoticeStack', () => {
 
         const stack = screen.getByTestId('opentalk-notice-stack');
         expect(stack).toHaveClass('ot-notice-stack', 'ot-surface', 'ot-z-widget');
+        expect(stack).not.toHaveClass('ot-notice-stack--toast-hosted');
         expect(stack).toContainElement(screen.getByTestId('opentalk-notice-banner'));
         expect(stack).toContainElement(screen.getByTestId('opentalk-enable-audio'));
         expect(stack).toContainElement(screen.getByTestId('channel-call-toast'));
@@ -78,6 +82,21 @@ describe('NoticeStack', () => {
         expect(stack).not.toContainElement(screen.queryByTestId('channel-call-toast'));
         expect(stack).toContainElement(screen.getByTestId('opentalk-notice-banner'));
         expect(stack).toContainElement(screen.getByTestId('opentalk-enable-audio'));
+        expect(stack).toHaveClass('ot-notice-stack--toast-hosted');
+    });
+
+    it('starts below the hosted channel toast band on desktop and mobile', () => {
+        const css = readFileSync(resolve(__dirname, 'component.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '').replace(/\s+/g, ' ');
+        expect(css).toContain('.ot-notice-stack.ot-notice-stack--toast-hosted { top: calc(44px + 56px + 10px + 32px + 8px); }');
+        expect(css).toContain('.ot-notice-stack.ot-notice-stack--toast-hosted { top: calc(44px + 10px + 32px + 8px); }');
+    });
+
+    it('renders the reconnect banner in the column while a call is being restored', () => {
+        renderStack({status: 'reconnecting', reconnectAttempt: 2});
+        const stack = screen.getByTestId('opentalk-notice-stack');
+        expect(stack).toContainElement(screen.getByTestId('reconnecting-banner'));
+        expect(screen.getByTestId('reconnecting-banner')).toHaveTextContent('Restoring connection…');
+        expect(screen.getByTestId('reconnecting-banner')).toHaveTextContent('Attempt 2 of 5');
     });
 
     it('centres across the window when no channel column is mounted', () => {
@@ -86,6 +105,7 @@ describe('NoticeStack', () => {
         const stack = screen.getByTestId('opentalk-notice-stack');
         expect(stack.style.left).toBe('0px');
         expect(stack.style.right).toBe('0px');
+        expect(stack).toHaveAttribute('data-host', 'window');
     });
 
     it('stays inside the channel column and clear of an open RHS', () => {
@@ -96,6 +116,7 @@ describe('NoticeStack', () => {
         const stack = screen.getByTestId('opentalk-notice-stack');
         expect(stack.style.left).toBe('240px');
         expect(stack.style.width).toBe('400px');
+        expect(stack).toHaveAttribute('data-host', 'channel');
         expect(view).toBeInTheDocument();
         expect(rhs).toBeInTheDocument();
     });
@@ -108,6 +129,18 @@ describe('NoticeStack', () => {
         const stack = screen.getByTestId('opentalk-notice-stack');
         expect(stack.style.left).toBe('240px');
         expect(stack.style.width).toBe('800px');
+        expect(stack).toHaveAttribute('data-host', 'channel');
+    });
+
+    it('moves into a full-width overlay RHS at the 600px mobile layout', () => {
+        addColumnElement('channel_view', rect(0, 600));
+        addColumnElement('sidebar-right', rect(0, 600));
+        renderStack();
+
+        const stack = screen.getByTestId('opentalk-notice-stack');
+        expect(stack).toHaveAttribute('data-host', 'rhs');
+        expect(stack.style.left).toBe('0px');
+        expect(stack.style.width).toBe('600px');
     });
 
     it('moves into the channel column once it mounts after the admin route', async () => {
