@@ -3,6 +3,7 @@ import type {Store, Action} from 'redux';
 import type {GlobalState} from '@mattermost/types/store';
 
 import {activeConferenceRoomID, startConferenceConnection, switchConference} from './controller';
+import {holdJoinClaim, joinRequestKey, releaseJoinClaim, type JoinClaimHandle} from './join_claim';
 
 import {isPopoutWindow} from '../util/popouts';
 import {selectCurrentDisplayName} from '../util/selectors';
@@ -13,22 +14,30 @@ export interface CallJoinRequest {
     action: 'start' | 'join';
 }
 
-export const JOIN_CLAIM_STORAGE_KEY = 'opentalk:join-claim:v1';
-const CLAIM_SETTLE_MS = 80;
-const CLAIM_STALE_MS = 5000;
+const JOIN_CLAIM_STORAGE_KEY = 'opentalk:join-claim:v2';
 
-interface JoinClaim {
+const CLAIM_SETTLE_MS = 80;
+
+// Covers a throttled tab processing the same broadcast after the winner already joined.
+const CLAIM_LEASE_MS = 30 * 1000;
+const CLAIM_REFRESH_MS = CLAIM_LEASE_MS / 2;
+
+interface StoredLease {
     nonce: string;
     at: number;
 }
 
-function readClaim(storage: Storage): JoinClaim | null {
+export function joinClaimStorageKey(key: string): string {
+    return `${JOIN_CLAIM_STORAGE_KEY}:${key}`;
+}
+
+function readLease(storage: Storage, storageKey: string): StoredLease | null {
     try {
-        const raw = storage.getItem(JOIN_CLAIM_STORAGE_KEY);
+        const raw = storage.getItem(storageKey);
         if (!raw) {
             return null;
         }
-        const value = JSON.parse(raw) as Partial<JoinClaim>;
+        const value = JSON.parse(raw) as Partial<StoredLease>;
         if (typeof value?.nonce !== 'string' || typeof value?.at !== 'number') {
             return null;
         }
@@ -44,43 +53,117 @@ function newNonce(): string {
         join('');
 }
 
-// Every tab of the user receives the request; the last live claim after the settle delay wins.
-export async function claimJoinRequest(storage: Storage = window.localStorage): Promise<boolean> {
+function acquireWebLock(key: string, locks: LockManager): Promise<JoinClaimHandle | null> {
+    return new Promise((resolve) => {
+        let settled = false;
+        const settle = (handle: JoinClaimHandle | null) => {
+            if (!settled) {
+                settled = true;
+                resolve(handle);
+            }
+        };
+        locks.request(joinClaimStorageKey(key), {ifAvailable: true}, (lock) => {
+            if (!lock) {
+                settle(null);
+                return Promise.resolve();
+            }
+            let releaseLock!: () => void;
+            const held = new Promise<void>((done) => {
+                releaseLock = done;
+            });
+            let released = false;
+            const release = () => {
+                if (released) {
+                    return;
+                }
+                released = true;
+                releaseLock();
+            };
+            settle({release});
+            return held;
+        }).catch(() => settle(null));
+    });
+}
+
+// Without Web Locks the claim is a localStorage lease renewed while held; a crashed tab's lease expires.
+async function acquireLease(key: string, storage: Storage): Promise<JoinClaimHandle | null> {
+    const storageKey = joinClaimStorageKey(key);
     const now = Date.now();
-    const existing = readClaim(storage);
-    if (existing && now - existing.at < CLAIM_STALE_MS) {
-        return false;
+    const existing = readLease(storage, storageKey);
+    if (existing && now - existing.at < CLAIM_LEASE_MS) {
+        return null;
     }
-    const mine: JoinClaim = {nonce: newNonce(), at: now};
+    const mine: StoredLease = {nonce: newNonce(), at: now};
     try {
-        storage.setItem(JOIN_CLAIM_STORAGE_KEY, JSON.stringify(mine));
+        storage.setItem(storageKey, JSON.stringify(mine));
     } catch {
-        return false;
+        return null;
     }
     await new Promise<void>((resolve) => {
         window.setTimeout(resolve, CLAIM_SETTLE_MS);
     });
 
     // Own nonce still present means no contender replaced it, even if a throttled timer overshot the stale window.
-    const winner = readClaim(storage);
+    const winner = readLease(storage, storageKey);
     if (!winner || winner.nonce !== mine.nonce) {
+        return null;
+    }
+
+    let refreshTimer: number | undefined;
+    const stopRefresh = () => {
+        if (refreshTimer !== undefined) {
+            window.clearInterval(refreshTimer);
+            refreshTimer = undefined;
+        }
+    };
+    const refresh = (): boolean => {
+        try {
+            storage.setItem(storageKey, JSON.stringify({nonce: mine.nonce, at: Date.now()}));
+            return true;
+        } catch {
+            return false;
+        }
+    };
+    refreshTimer = window.setInterval(() => {
+        const current = readLease(storage, storageKey);
+        if (!current || current.nonce !== mine.nonce || !refresh()) {
+            stopRefresh();
+        }
+    }, CLAIM_REFRESH_MS);
+
+    return {
+        release: () => {
+            stopRefresh();
+            try {
+                const current = readLease(storage, storageKey);
+                if (current?.nonce === mine.nonce) {
+                    storage.removeItem(storageKey);
+                }
+            } catch {
+                // The lease expires on its own.
+            }
+        },
+    };
+}
+
+// Every tab receives the request, so the claim is keyed by the requested room/channel and
+// held for the call's lifetime; a newer command uses its own key.
+export async function claimJoinRequest(key: string, storage: Storage = window.localStorage): Promise<boolean> {
+    const locks = typeof navigator === 'undefined' ? undefined : navigator.locks;
+    const handle = locks ? await acquireWebLock(key, locks) : await acquireLease(key, storage);
+    if (!handle) {
         return false;
     }
-    try {
-        // Clearing lets the next command claim; a tab handling the event after this window still joins on its own.
-        storage.removeItem(JOIN_CLAIM_STORAGE_KEY);
-    } catch {
-        // The claim is spent either way.
-    }
+    holdJoinClaim(key, handle);
     return true;
 }
 
 // The tab that won a slash-command join request brings the call up through its own device secret.
-export function joinRequestedConference(roomID: string, channelID: string, store: Store<GlobalState, Action>): Promise<void> {
+export function joinRequestedConference(roomID: string, channelID: string, store: Store<GlobalState, Action>): Promise<boolean> {
     window.focus();
     const activeRoomID = activeConferenceRoomID();
     if (activeRoomID === roomID) {
-        return Promise.resolve();
+        return Promise.resolve(true);
     }
     const displayName = selectCurrentDisplayName(store.getState());
     if (activeRoomID !== undefined) {
@@ -93,8 +176,27 @@ export async function handleCallJoinRequest(request: CallJoinRequest, store: Sto
     if (isPopoutWindow()) {
         return;
     }
-    if (!(await claimJoinRequest())) {
+    const key = joinRequestKey(request.channel_id, request.room_id);
+    if (activeConferenceRoomID() === request.room_id) {
+        window.focus();
+
+        // An in-call tab still blocks a late tab after its earlier claim expired.
+        await claimJoinRequest(key);
         return;
     }
-    await joinRequestedConference(request.room_id, request.channel_id, store);
+    if (!(await claimJoinRequest(key))) {
+        return;
+    }
+    let joined: boolean;
+    try {
+        joined = await joinRequestedConference(request.room_id, request.channel_id, store);
+    } catch (e: unknown) {
+        if (activeConferenceRoomID() !== request.room_id) {
+            releaseJoinClaim(key);
+        }
+        throw e;
+    }
+    if (!joined && activeConferenceRoomID() !== request.room_id) {
+        releaseJoinClaim(key);
+    }
 }

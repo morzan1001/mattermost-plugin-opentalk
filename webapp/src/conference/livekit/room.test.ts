@@ -36,6 +36,8 @@ jest.mock('livekit-client', () => {
             ROOM_DELETED: 5,
             SIGNAL_CLOSE: 9,
             ROOM_CLOSED: 10,
+            USER_UNAVAILABLE: 11,
+            USER_REJECTED: 12,
             CONNECTION_TIMEOUT: 14,
         },
         RoomEvent: {
@@ -95,6 +97,8 @@ describe('LiveKitRoom', () => {
         ['PARTICIPANT_REMOVED', 4, false],
         ['ROOM_DELETED', 5, false],
         ['ROOM_CLOSED', 10, false],
+        ['USER_UNAVAILABLE', 11, false],
+        ['USER_REJECTED', 12, false],
     ])('forwards Disconnected with %s as recoverable=%s', (_name, reason, recoverable) => {
         const r = new LiveKitRoom();
         const cb = jest.fn();

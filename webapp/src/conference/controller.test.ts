@@ -195,7 +195,8 @@ import {
     retryFailedConference,
     _reset,
 } from './controller';
-import {joinRequestedConference} from './join_request';
+import {releaseJoinClaim} from './join_claim';
+import {claimJoinRequest, joinClaimStorageKey, joinRequestedConference} from './join_request';
 import {isElectron, getDesktopSources, captureDesktopStream} from './livekit/desktop_capturer';
 import {getMuteOnJoin} from './livekit/devices';
 import {pickScreenSource} from './livekit/screen_picker';
@@ -1200,6 +1201,46 @@ describe('auto rejoin', () => {
         expect(notices().map((n) => n.payload?.message)).toEqual(['The call connection keeps dropping. Join the call again once the connection is stable.']);
     });
 
+    it('leaves a new call untouched when the old drop-teardown finishes disconnecting media afterwards', async () => {
+        const store = await connectWithLiveCamera();
+        for (let i = 0; i < 5; i++) {
+            lkRoom().trigger('disconnected', {recoverable: true});
+            // eslint-disable-next-line no-await-in-loop
+            await flush();
+            lkRoom().trigger('connected');
+            // eslint-disable-next-line no-await-in-loop
+            await flush();
+        }
+        const oldLk = lkRoom();
+        let finishDisconnect!: () => void;
+        oldLk.disconnect.mockReturnValueOnce(new Promise<void>((resolve) => {
+            finishDisconnect = resolve;
+        }));
+        dispatched = [];
+
+        oldLk.trigger('disconnected', {recoverable: true});
+        await flush();
+        expect(selectSession(store.getState()).reconnectFailed).toEqual({channelID: 'ch-1', roomID: 'room-1', reason: 'too_many_drops'});
+
+        helpers.reg.clientConnectFactory = null;
+        helpers.reg.livekitConnectFactory = null;
+        const starting = startConferenceConnection('room-2', 'ch-2', 'Bob', store);
+        await Promise.resolve();
+        c().trigger('connected', joinedEvent({self: {id: 'self', displayName: 'Bob'}, livekit: {url: 'wss://lk.example', token: 'tok-new'}}));
+        await flush();
+        await starting;
+        const newClient = c();
+        dispatched = [];
+
+        finishDisconnect();
+        await flush();
+
+        expect(dispatched.find((a) => a.type === 'opentalk/session/reconnect_failed')).toBeUndefined();
+        expect(dispatched.find((a) => a.type === 'opentalk/notice/set')).toBeUndefined();
+        expect(selectSession(store.getState())).toMatchObject({status: 'connected', channelID: 'ch-2', roomID: 'room-2'});
+        expect(newClient.leave).not.toHaveBeenCalled();
+    });
+
     it('falls back to a full rejoin when no fresh media credentials arrive', async () => {
         await connectWithLiveCamera();
         const droppedLk = lkRoom();
@@ -1422,6 +1463,194 @@ describe('auto rejoin', () => {
         expect(dispatched.some((a) => a.type === 'opentalk/session/connected' && a.payload?.localParticipantId === 'self')).toBe(true);
         expect(reconnectAttempts()).toEqual([1, 2, 0]);
         expect(notices()).toHaveLength(0);
+    });
+
+    it('restores the pre-drop camera when the first media connect after a rejoin fails after emitting disconnected', async () => {
+        const store = makePluginStore();
+        startConferenceConnection('room-1', 'ch-1', 'Alice', store);
+        await Promise.resolve();
+        c().trigger('connected', joinedEvent({livekit: {url: 'wss://lk.example', token: 'tok'}}));
+        await flush();
+        lkRoom().trigger('connected');
+        await flush();
+        store.dispatch(setCamEnabled(true));
+
+        c().trigger('closed', {recoverable: true});
+        await flush();
+        const rejoinClient = c();
+        let rejectFirst!: (err: Error) => void;
+        let connects = 0;
+        helpers.reg.livekitConnectFactory = () => {
+            connects += 1;
+            if (connects === 1) {
+                return new Promise<void>((_resolve, reject) => {
+                    rejectFirst = reject;
+                });
+            }
+            return Promise.resolve();
+        };
+        rejoinClient.trigger('connected', joinedEvent({livekit: {url: 'wss://lk.example', token: 'tok-2'}}));
+        const failedLk = lkRoom();
+        failedLk.trigger('disconnected', {recoverable: true});
+        await flush();
+
+        rejectFirst(new Error('lk down'));
+        await flush();
+        const recoveredLk = lkRoom();
+        expect(recoveredLk).not.toBe(failedLk);
+        recoveredLk.trigger('connected');
+        await flush();
+
+        expect(recoveredLk.enableCam).toHaveBeenCalled();
+        expect(dispatched.some((a) => a.type === 'opentalk/session/set_cam_enabled' && a.payload?.value === true)).toBe(true);
+    });
+
+    it('restores the camera when signaling closes while fresh media credentials are still pending', async () => {
+        await connectWithLiveCamera();
+        const droppedLk = lkRoom();
+        const signaling = c();
+        let resolveAccess!: (value: {url: string; token: string}) => void;
+        helpers.reg.livekitAccessFactory = () => new Promise((resolve) => {
+            resolveAccess = resolve;
+        });
+
+        droppedLk.trigger('disconnected', {recoverable: true});
+        await flush();
+        expect(signaling.requestLivekitAccess).toHaveBeenCalledTimes(1);
+
+        signaling.trigger('closed', {recoverable: true});
+        await flush();
+        const rejoinClient = c();
+        expect(rejoinClient).not.toBe(signaling);
+
+        rejoinClient.trigger('connected', joinedEvent({livekit: {url: 'wss://lk.example', token: 'tok-2'}}));
+        await flush();
+        const restoredLk = lkRoom();
+        resolveAccess({url: 'wss://lk.example', token: 'stale-token'});
+        await flush();
+
+        expect(lkRoom()).toBe(restoredLk);
+        expect(restoredLk.connect).toHaveBeenCalledWith('wss://lk.example', 'tok-2');
+        restoredLk.camTrack = {kind: 'video'};
+        jest.mocked(trackRegistryMock.register).mockClear();
+        dispatched = [];
+        restoredLk.trigger('connected');
+        await flush();
+        expectCameraRestored(restoredLk);
+    });
+
+    it('keeps the pre-drop camera when signaling closes while the rejoined media room is still connecting', async () => {
+        await connectWithLiveCamera();
+        const firstLk = lkRoom();
+        firstLk.trigger('disconnected', {recoverable: true});
+        await flush();
+        const recoveredLk = lkRoom();
+        expect(recoveredLk).not.toBe(firstLk);
+
+        c().trigger('closed', {recoverable: true});
+        await flush();
+        const rejoinClient = c();
+        rejoinClient.trigger('connected', joinedEvent({livekit: {url: 'wss://lk.example', token: 'tok-2'}}));
+        await flush();
+        const rejoinedLk = lkRoom();
+        expect(rejoinedLk).not.toBe(recoveredLk);
+
+        rejoinClient.trigger('closed', {recoverable: true});
+        await flush();
+        const secondRejoinClient = c();
+        expect(secondRejoinClient).not.toBe(rejoinClient);
+
+        secondRejoinClient.trigger('connected', joinedEvent({livekit: {url: 'wss://lk.example', token: 'tok-3'}}));
+        await flush();
+        const restoredLk = lkRoom();
+        expect(restoredLk).not.toBe(rejoinedLk);
+        restoredLk.camTrack = {kind: 'video'};
+        jest.mocked(trackRegistryMock.register).mockClear();
+        dispatched = [];
+        restoredLk.trigger('connected');
+        await flush();
+        expectCameraRestored(restoredLk);
+    });
+
+    it('keeps the default auto-mic when signaling closes before first media connects', async () => {
+        jest.mocked(getMuteOnJoin).mockReturnValue(false);
+        try {
+            const store = makePluginStore();
+            startConferenceConnection('room-1', 'ch-1', 'Alice', store);
+            await flush();
+            c().trigger('connected', joinedEvent({livekit: {url: 'wss://lk.example', token: 'tok'}}));
+            const firstLk = lkRoom();
+
+            c().trigger('closed', {recoverable: true});
+            await flush();
+            const rejoinClient = c();
+            rejoinClient.trigger('connected', joinedEvent({livekit: {url: 'wss://lk.example', token: 'tok-2'}}));
+            await flush();
+            const restoredLk = lkRoom();
+            expect(restoredLk).not.toBe(firstLk);
+            restoredLk.trigger('connected');
+            await flush();
+
+            expect(restoredLk.enableMic).toHaveBeenCalled();
+            expect(dispatched.some((a) => a.type === 'opentalk/session/set_mic_enabled' && a.payload?.value === true)).toBe(true);
+        } finally {
+            jest.mocked(getMuteOnJoin).mockReturnValue(true);
+        }
+    });
+
+    it('restores the camera when a rejoin room drops while its camera publish is pending', async () => {
+        await connectWithLiveCamera();
+        lkRoom().trigger('disconnected', {recoverable: true});
+        await flush();
+        const connectingLk = lkRoom();
+        let resolveCam!: () => void;
+        connectingLk.enableCam.mockReturnValueOnce(new Promise<void>((resolve) => {
+            resolveCam = resolve;
+        }));
+
+        connectingLk.trigger('connected');
+        connectingLk.trigger('disconnected', {recoverable: true});
+        await flush();
+        const restoredLk = lkRoom();
+        expect(restoredLk).not.toBe(connectingLk);
+
+        restoredLk.camTrack = {kind: 'video'};
+        jest.mocked(trackRegistryMock.register).mockClear();
+        dispatched = [];
+        resolveCam();
+        restoredLk.trigger('connected');
+        await flush();
+
+        expectCameraRestored(restoredLk);
+    });
+
+    it('keeps the default auto-mic when an initial join drops while the mic publish is pending', async () => {
+        jest.mocked(getMuteOnJoin).mockReturnValue(false);
+        try {
+            const store = makePluginStore();
+            startConferenceConnection('room-1', 'ch-1', 'Alice', store);
+            await flush();
+            c().trigger('connected', joinedEvent({livekit: {url: 'wss://lk.example', token: 'tok'}}));
+            const firstLk = lkRoom();
+            let resolveMic!: () => void;
+            firstLk.enableMic.mockReturnValueOnce(new Promise<void>((resolve) => {
+                resolveMic = resolve;
+            }));
+            firstLk.trigger('connected');
+            firstLk.trigger('disconnected', {recoverable: true});
+            await flush();
+
+            const restoredLk = lkRoom();
+            expect(restoredLk).not.toBe(firstLk);
+            restoredLk.trigger('connected');
+            await flush();
+
+            resolveMic();
+            expect(restoredLk.enableMic).toHaveBeenCalled();
+            expect(dispatched.some((a) => a.type === 'opentalk/session/set_mic_enabled' && a.payload?.value === true)).toBe(true);
+        } finally {
+            jest.mocked(getMuteOnJoin).mockReturnValue(true);
+        }
     });
 
     it('stays quiet when media cannot connect during a rejoin attempt', async () => {
@@ -1795,6 +2024,34 @@ describe('joinRequestedConference', () => {
     });
 });
 
+describe('join claim release on leave', () => {
+    it('releases the request claim of the call being left', async () => {
+        const key = 'ch-1:room-1';
+        releaseJoinClaim(key);
+        window.localStorage.clear();
+        try {
+            const store = makeTestStoreWithSession({});
+            startConferenceConnection('room-1', 'ch-1', 'Alice', store);
+            await Promise.resolve();
+            c().trigger('connected', joinedEvent());
+            await Promise.resolve();
+            const claim = claimJoinRequest(key);
+            await jest.advanceTimersByTimeAsync(100);
+            expect(await claim).toBe(true);
+
+            await leaveActiveConference();
+
+            expect(window.localStorage.getItem(joinClaimStorageKey(key))).toBeNull();
+            const next = claimJoinRequest(key);
+            await jest.advanceTimersByTimeAsync(100);
+            expect(await next).toBe(true);
+        } finally {
+            releaseJoinClaim(key);
+            window.localStorage.clear();
+        }
+    });
+});
+
 describe('switchConference', () => {
     async function inCall() {
         const store = makeTestStoreWithSession({});
@@ -1855,6 +2112,58 @@ describe('switchConference', () => {
 
         expect(oldMedia.disconnect).toHaveBeenCalled();
         expect(c().connect).toHaveBeenCalledWith('room-2', 'ch-2', 'Alice', 'device-secret-xyz', 'wss://ot.example/v1/signaling/switch-tok');
+    });
+
+    it('drops an authorised switch when the user moved to another call while the join request was pending', async () => {
+        const store = await inCall();
+        let answerJoin!: (value: {websocket_url: string}) => void;
+        jest.mocked(joinMeeting).mockReturnValueOnce(new Promise((resolve) => {
+            answerJoin = resolve;
+        }));
+        const switching = switchConference('room-2', 'ch-2', 'Alice', store);
+        await Promise.resolve();
+
+        await leaveActiveConference();
+        startConferenceConnection('room-3', 'ch-3', 'Bob', store);
+        await Promise.resolve();
+        c().trigger('connected', joinedEvent({self: {id: 'self', displayName: 'Bob'}}));
+        await Promise.resolve();
+        const newClient = c();
+        dispatched = [];
+
+        answerJoin({websocket_url: 'wss://ot.example/v1/signaling/late-tok'});
+        await switching;
+
+        expect(newClient.leave).not.toHaveBeenCalled();
+        expect(newClient.connect).toHaveBeenCalledTimes(1);
+        expect(c()).toBe(newClient);
+        expect(dispatched.find((a) => a.type === 'opentalk/session/disconnected')).toBeUndefined();
+        expect(selectSession(store.getState())).toMatchObject({status: 'connected', channelID: 'ch-3', roomID: 'room-3'});
+    });
+
+    it('drops a refused switch silently when the user moved to another call while the join request was pending', async () => {
+        const store = await inCall();
+        let rejectJoin!: (err: Error) => void;
+        jest.mocked(joinMeeting).mockReturnValueOnce(new Promise((_resolve, reject) => {
+            rejectJoin = reject;
+        }));
+        const switching = switchConference('room-2', 'ch-2', 'Alice', store);
+        await Promise.resolve();
+
+        await leaveActiveConference();
+        startConferenceConnection('room-3', 'ch-3', 'Bob', store);
+        await Promise.resolve();
+        c().trigger('connected', joinedEvent({self: {id: 'self', displayName: 'Bob'}}));
+        await Promise.resolve();
+        const newClient = c();
+        dispatched = [];
+
+        rejectJoin(new RestError(404, 'not_found'));
+        await switching;
+
+        expect(dispatched.find((a) => a.type === 'opentalk/notice/set')).toBeUndefined();
+        expect(newClient.leave).not.toHaveBeenCalled();
+        expect(selectSession(store.getState())).toMatchObject({status: 'connected', channelID: 'ch-3', roomID: 'room-3'});
     });
 });
 
@@ -1987,6 +2296,100 @@ describe('endActiveMeeting', () => {
             message: 'Failed to end the call: Your OpenTalk account is not connected, or its connection has expired',
             action: 'connect',
         });
+    });
+
+    it('does not debrief a new call when the end request resolves mattermost_only after it started', async () => {
+        const store = makeTestStoreWithSession({});
+        startConferenceConnection('room-1', 'ch-end', 'Alice', store);
+        await Promise.resolve();
+        c().trigger('connected', joinedEvent({isRoomOwner: true}));
+        const oldClient = c();
+        let answer!: (outcome: 'mattermost_only') => void;
+        jest.mocked(endMeeting).mockReturnValueOnce(new Promise((resolve) => {
+            answer = resolve;
+        }));
+        const ending = endActiveMeeting();
+        await Promise.resolve();
+
+        await leaveActiveConference();
+        startConferenceConnection('room-2', 'ch-2', 'Bob', store);
+        await Promise.resolve();
+        c().trigger('connected', joinedEvent({self: {id: 'self', displayName: 'Bob'}}));
+        await Promise.resolve();
+        const newClient = c();
+        expect(newClient).not.toBe(oldClient);
+        dispatched = [];
+
+        answer('mattermost_only');
+        await ending;
+
+        expect(newClient.debrief).not.toHaveBeenCalled();
+        expect(newClient.leave).not.toHaveBeenCalled();
+        expect(dispatched.find((a) => a.type === 'opentalk/notice/set')).toBeUndefined();
+        expect(selectSession(store.getState())).toMatchObject({status: 'connected', channelID: 'ch-2', roomID: 'room-2'});
+    });
+
+    it('does not debrief, notify or leave a new call when the end request rejects after it started', async () => {
+        const store = makeTestStoreWithSession({});
+        startConferenceConnection('room-1', 'ch-end', 'Alice', store);
+        await Promise.resolve();
+        c().trigger('connected', joinedEvent({isRoomOwner: true}));
+        let rejectEnd!: (err: Error) => void;
+        jest.mocked(endMeeting).mockReturnValueOnce(new Promise((_resolve, reject) => {
+            rejectEnd = reject;
+        }));
+        const ending = endActiveMeeting();
+        await Promise.resolve();
+
+        await leaveActiveConference();
+        startConferenceConnection('room-2', 'ch-2', 'Bob', store);
+        await Promise.resolve();
+        c().trigger('connected', joinedEvent({self: {id: 'self', displayName: 'Bob'}}));
+        await Promise.resolve();
+        const newClient = c();
+        dispatched = [];
+
+        rejectEnd(new RestError(500, 'internal_error'));
+        await ending;
+
+        expect(newClient.debrief).not.toHaveBeenCalled();
+        expect(newClient.leave).not.toHaveBeenCalled();
+        expect(dispatched.find((a) => a.type === 'opentalk/notice/set')).toBeUndefined();
+        expect(selectSession(store.getState())).toMatchObject({status: 'connected', channelID: 'ch-2', roomID: 'room-2'});
+    });
+
+    it('keeps the ending room of a newer end when an older end finishes later', async () => {
+        const store = makeTestStoreWithSession({});
+        startConferenceConnection('room-1', 'ch-end', 'Alice', store);
+        await Promise.resolve();
+        c().trigger('connected', joinedEvent({isRoomOwner: true}));
+        let finishFirst!: (outcome: 'ended') => void;
+        jest.mocked(endMeeting).mockReturnValueOnce(new Promise((resolve) => {
+            finishFirst = resolve;
+        }));
+        const first = endActiveMeeting();
+        await Promise.resolve();
+
+        await leaveActiveConference();
+        startConferenceConnection('room-2', 'ch-2', 'Bob', store);
+        await Promise.resolve();
+        c().trigger('connected', joinedEvent({self: {id: 'self', displayName: 'Bob'}}));
+        await Promise.resolve();
+        let finishSecond!: (outcome: 'ended') => void;
+        jest.mocked(endMeeting).mockReturnValueOnce(new Promise((resolve) => {
+            finishSecond = resolve;
+        }));
+        const second = endActiveMeeting();
+        await Promise.resolve();
+
+        finishFirst('ended');
+        await first;
+        dispatched = [];
+        leaveEndedMeeting('room-2');
+        expect(dispatched.find((a) => a.type === 'opentalk/session/disconnected')).toBeUndefined();
+
+        finishSecond('ended');
+        await second;
     });
 });
 
@@ -2262,7 +2665,7 @@ describe('LiveKit "disconnected" event', () => {
         expect(dispatched.find((a) => a.type === 'opentalk/session/set_mic_enabled')).toBeUndefined();
     });
 
-    it('leaves a final media disconnect to the signaling session instead of rejoining', async () => {
+    it('cleans up media and reports it when LiveKit disconnects terminally, leaving the signaling close to end the call', async () => {
         const store = makeTestStore();
         startConferenceConnection('room-1', 'ch-1', 'Alice', store);
         await Promise.resolve();
@@ -2278,11 +2681,21 @@ describe('LiveKit "disconnected" event', () => {
         }
         jest.advanceTimersByTime(30 * 1000);
 
-        expect(dispatched).toEqual([{type: 'opentalk/session/set_livekit_connected', payload: {value: false}}]);
+        expect(dispatched).toContainEqual({type: 'opentalk/tracks/reset'});
+        expect(dispatched).toContainEqual({type: 'opentalk/session/set_mic_enabled', payload: {value: false}});
+        expect(dispatched).toContainEqual({type: 'opentalk/session/set_cam_enabled', payload: {value: false}});
+        expect(dispatched).toContainEqual({type: 'opentalk/session/set_screen_share_enabled', payload: {value: false}});
+        expect(dispatched).toContainEqual({type: 'opentalk/session/set_screen_share_permitted', payload: {value: false}});
+        expect(dispatched).toContainEqual({type: 'opentalk/session/set_livekit_connected', payload: {value: false}});
+        expect(dispatched.find((a) => a.type === 'opentalk/notice/set')?.payload).toEqual({
+            kind: 'error',
+            message: 'The media connection to the call ended. Audio and video no longer work. Leave the call and join again.',
+        });
         expect(signaling.leave).not.toHaveBeenCalled();
         expect(c()).toBe(signaling);
 
         // The kick that removed us from LiveKit then ends the session with its reason.
+        dispatched = [];
         signaling.trigger('closed', {recoverable: false, reason: 'kicked'});
         for (let i = 0; i < 5; i++) {
             // eslint-disable-next-line no-await-in-loop
@@ -2608,6 +3021,42 @@ describe('media at join', () => {
     it('publishes the mic when neither mute-on-join nor the room asks otherwise', async () => {
         await joinWith({});
         expect(lkRoom().enableMic).toHaveBeenCalled();
+    });
+
+    it('keeps the join default unmuted mic when the first media connect fails after emitting disconnected', async () => {
+        const flush = async () => {
+            for (let i = 0; i < 6; i++) {
+                // eslint-disable-next-line no-await-in-loop
+                await Promise.resolve();
+            }
+        };
+        let rejectFirst!: (err: Error) => void;
+        let connects = 0;
+        helpers.reg.livekitConnectFactory = () => {
+            connects += 1;
+            if (connects === 1) {
+                return new Promise<void>((_resolve, reject) => {
+                    rejectFirst = reject;
+                });
+            }
+            return Promise.resolve();
+        };
+        const store = makePluginStore();
+        startConferenceConnection('room-1', 'ch-1', 'Alice', store);
+        await Promise.resolve();
+        c().trigger('connected', joinedEvent({livekit: {url: 'wss://lk.example', token: 'tok'}}));
+        const failedLk = lkRoom();
+        failedLk.trigger('disconnected', {recoverable: true});
+        await flush();
+
+        rejectFirst(new Error('lk down'));
+        await flush();
+        lkRoom().trigger('connected');
+        await flush();
+
+        expect(lkRoom()).not.toBe(failedLk);
+        expect(lkRoom().enableMic).toHaveBeenCalled();
+        expect(dispatched.some((a) => a.type === 'opentalk/session/set_mic_enabled' && a.payload?.value === true)).toBe(true);
     });
 
     it('drops a mic publish that completes after the call ended', async () => {

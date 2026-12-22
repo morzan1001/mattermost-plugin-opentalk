@@ -21,8 +21,10 @@ export interface IncomingCall {
     roomID: string;
     hostUserID: string;
     hostName: string;
-    rungAt: number;
     receivedAt: number;
+
+    // Server ring identity, stable across channel- and user-scoped duplicate deliveries.
+    rungAt?: number;
     dismissed?: boolean;
 
     // The user tried to answer it; shown again after a failed attempt, it neither rings nor times out as a decline.
@@ -65,7 +67,7 @@ export function incomingCallsReducer(state: IncomingCallsState = initial, action
         const existing = state.byChannelID[call.channelID];
 
         // Both broadcast scopes deliver the same ring with one rungAt; keep the live entry and its timer/actions.
-        if (existing && existing.roomID === call.roomID && existing.rungAt === call.rungAt) {
+        if (existing && call.rungAt !== undefined && existing.roomID === call.roomID && existing.rungAt === call.rungAt) {
             return state;
         }
         return {

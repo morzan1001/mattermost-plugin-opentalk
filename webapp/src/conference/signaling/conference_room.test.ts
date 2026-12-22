@@ -339,6 +339,25 @@ describe('ConferenceRoom join', () => {
         }
     });
 
+    it('clears the join deadline once re-entry after the waiting room succeeds', async () => {
+        jest.useFakeTimers();
+        try {
+            const {room, ws} = await makeConnectedRoom();
+            const onClosed = jest.fn();
+            room.on('closed', onClosed);
+
+            emitModeration(ws, {message: 'sent_to_waiting_room'});
+            emitModeration(ws, {message: 'accepted'});
+            emitCore(ws, joinSuccess({role: 'guest', is_room_owner: false}));
+            advanceWithEchoes(ws, 20 * 1000);
+
+            expect(room.getState()).toBe('connected');
+            expect(onClosed).not.toHaveBeenCalled();
+        } finally {
+            jest.useRealTimers();
+        }
+    });
+
     it('keeps a core error after the join non-fatal', async () => {
         const {room, ws} = await makeConnectedRoom();
         const onClosed = jest.fn();
