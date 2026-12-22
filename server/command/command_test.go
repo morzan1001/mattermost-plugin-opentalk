@@ -190,7 +190,7 @@ func TestAutocomplete_UsesCallWordingAndExplainsFallback(t *testing.T) {
 		switch sc.Trigger {
 		case "info":
 			assert.Contains(t, sc.HelpText, "alias: status")
-		case "join":
+		case "start", "join":
 			assert.Contains(t, sc.HelpText, "Mattermost")
 			assert.Contains(t, sc.HelpText, "browser")
 			assert.Contains(t, sc.HelpText, "fallback")
@@ -202,8 +202,11 @@ func TestAutocomplete_UsesCallWordingAndExplainsFallback(t *testing.T) {
 	for _, sc := range de.SubCommands {
 		assert.NotContains(t, sc.HelpText, "Meeting", sc.Trigger)
 		assert.NotContains(t, sc.HelpText, "Channel", sc.Trigger)
-		if sc.Trigger == "start" {
-			assert.Equal(t, "Starte einen OpenTalk-Anruf im aktuellen Kanal", sc.HelpText)
+		switch sc.Trigger {
+		case "start":
+			assert.Equal(t, "Starte einen OpenTalk-Anruf im aktuellen Kanal (öffnet ihn in Mattermost; Browser-Link als Fallback)", sc.HelpText)
+		case "join":
+			assert.Equal(t, "Tritt dem aktiven Anruf bei (öffnet ihn in Mattermost; Browser-Link als Fallback)", sc.HelpText)
 		}
 	}
 }

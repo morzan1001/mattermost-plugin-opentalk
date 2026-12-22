@@ -58,6 +58,16 @@ describe('join claim', () => {
         expect(window.localStorage.getItem(JOIN_CLAIM_STORAGE_KEY)).toBeNull();
     });
 
+    it('wins and clears its own claim when the settle timer fires after the stale threshold', async () => {
+        const pending = claimJoinRequest();
+        jest.setSystemTime(Date.now() + 60_000);
+
+        await jest.advanceTimersByTimeAsync(100);
+
+        expect(await pending).toBe(true);
+        expect(window.localStorage.getItem(JOIN_CLAIM_STORAGE_KEY)).toBeNull();
+    });
+
     it('loses when another tab overwrites the claim during the settle delay', async () => {
         const pending = claimJoinRequest();
         storedClaim();

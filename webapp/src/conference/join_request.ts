@@ -5,7 +5,7 @@ import type {GlobalState} from '@mattermost/types/store';
 import {activeConferenceRoomID, startConferenceConnection, switchConference} from './controller';
 
 import {isPopoutWindow} from '../util/popouts';
-import {selectCurrentDisplayName, selectRoomID} from '../util/selectors';
+import {selectCurrentDisplayName} from '../util/selectors';
 
 export interface CallJoinRequest {
     channel_id: string;
@@ -60,11 +60,14 @@ export async function claimJoinRequest(storage: Storage = window.localStorage): 
     await new Promise<void>((resolve) => {
         window.setTimeout(resolve, CLAIM_SETTLE_MS);
     });
+
+    // Own nonce still present means no contender replaced it, even if a throttled timer overshot the stale window.
     const winner = readClaim(storage);
-    if (!winner || winner.nonce !== mine.nonce || Date.now() - winner.at >= CLAIM_STALE_MS) {
+    if (!winner || winner.nonce !== mine.nonce) {
         return false;
     }
     try {
+        // Clearing lets the next command claim; a tab handling the event after this window still joins on its own.
         storage.removeItem(JOIN_CLAIM_STORAGE_KEY);
     } catch {
         // The claim is spent either way.
@@ -75,7 +78,7 @@ export async function claimJoinRequest(storage: Storage = window.localStorage): 
 // The tab that won a slash-command join request brings the call up through its own device secret.
 export function joinRequestedConference(roomID: string, channelID: string, store: Store<GlobalState, Action>): Promise<void> {
     window.focus();
-    const activeRoomID = activeConferenceRoomID() ?? selectRoomID(store.getState());
+    const activeRoomID = activeConferenceRoomID();
     if (activeRoomID === roomID) {
         return Promise.resolve();
     }
