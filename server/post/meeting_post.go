@@ -198,7 +198,6 @@ func ApplyMissedStatus(p *model.Post, at time.Time, locale string) {
 	}})
 }
 
-// startedByLine puts who started the call above the ended or missed status, as the card header does.
 func startedByLine(p *model.Post, locale, status string) string {
 	hostName, _ := p.GetProp("host_display_name").(string)
 	if hostName == "" {

@@ -33,6 +33,7 @@ var connectPageTemplate = template.Must(template.New("connect").Parse(`<!DOCTYPE
   --ot-primary-bg: #1c58d9;
   --ot-primary-bg-hover: #1748b3;
   --ot-primary-text: #ffffff;
+  --ot-secondary-border: #1c58d9;
   --ot-secondary-bg-hover: rgba(63, 67, 80, 0.08);
   --ot-focus: #1c58d9;
 }
@@ -47,6 +48,7 @@ var connectPageTemplate = template.Must(template.New("connect").Parse(`<!DOCTYPE
     --ot-primary-bg: #4370d1;
     --ot-primary-bg-hover: #3a63b6;
     --ot-primary-text: #ffffff;
+    --ot-secondary-border: #8fb0ff;
     --ot-secondary-bg-hover: rgba(227, 228, 232, 0.08);
     --ot-focus: #8fb0ff;
   }
@@ -118,7 +120,7 @@ h1 {
 .btn-primary:hover { background: var(--ot-primary-bg-hover); }
 .btn-secondary {
   background: transparent;
-  border-color: var(--ot-border);
+  border-color: var(--ot-secondary-border);
   color: var(--ot-text);
 }
 .btn-secondary:hover { background: var(--ot-secondary-bg-hover); }

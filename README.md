@@ -330,7 +330,7 @@ An end that answers 502 (`opentalk_unavailable` or `opentalk_error`) has ended t
 | Device code: declined, expired, cancelled | The user denied the sign-in at Keycloak, did not confirm the code in time, or cancelled it in Mattermost. |
 | Device code: Connecting to OpenTalk failed. | Keycloak or the controller refused the finished sign-in; log: `device connect failed at the IdP` or `device connect could not be completed`. |
 
-Each result page has a **Try again** link that starts a new sign-in and a **Close** button; the success page no longer closes itself. After signing in, go back to Mattermost to continue.
+Each failure page has a **Try again** link that starts a new sign-in; every page has a **Close** button, and the success page no longer closes itself. After signing in, go back to Mattermost to continue.
 
 ### Keycloak and controller answers
 

@@ -36,7 +36,7 @@ func startFailure(err error) i18n.Translatable {
 	case errors.Is(err, store.ErrMeetingAlreadyActive):
 		return i18n.Translatable{
 			DE: "In diesem Kanal läuft schon ein Anruf. Mit /opentalk join trittst du bei.",
-			EN: "A meeting is already running in this channel. Use /opentalk join to join it.",
+			EN: "A call is already running in this channel. Use /opentalk join to join it.",
 		}
 	case errors.Is(err, meeting.ErrForbidden):
 		return i18n.Translatable{
