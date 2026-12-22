@@ -4,6 +4,7 @@ import {
     GAP,
     WIDGET_HEADER_HEIGHT,
     publishedNoticeRect,
+    publishedWaitingRect,
     spansOverlap,
     type OverlayRect,
     type WidgetAnchor,
@@ -105,6 +106,7 @@ export interface FloatingLayout {
     columnRight: number;
     anchor: WidgetAnchor;
     notice: OverlayRect | null;
+    waiting: OverlayRect | null;
 }
 
 function measureLayout(usePublished: boolean): FloatingLayout {
@@ -115,10 +117,11 @@ function measureLayout(usePublished: boolean): FloatingLayout {
         columnRight: column.right,
         anchor: measureAnchor(column, usePublished),
         notice: publishedNoticeRect(),
+        waiting: publishedWaitingRect(),
     };
 }
 
-function sameNotice(a: OverlayRect | null, b: OverlayRect | null): boolean {
+function sameRect(a: OverlayRect | null, b: OverlayRect | null): boolean {
     if (a === null || b === null) {
         return a === b;
     }
@@ -134,7 +137,8 @@ function sameLayout(a: FloatingLayout, b: FloatingLayout): boolean {
         a.anchor.width === b.anchor.width &&
         a.anchor.height === b.anchor.height &&
         a.anchor.gap === b.anchor.gap &&
-        sameNotice(a.notice, b.notice);
+        sameRect(a.notice, b.notice) &&
+        sameRect(a.waiting, b.waiting);
 }
 
 export function useOverlayLayout(usePublished: boolean): FloatingLayout {
@@ -167,20 +171,24 @@ export function useWidgetAnchor(usePublished: boolean): WidgetAnchor {
     return useOverlayLayout(usePublished).anchor;
 }
 
-function clearOfNoticeTop(
+function clearOfBlockersTop(
     defaultTop: number,
     bottomEdge: number,
     xLeft: number,
     xRight: number,
-    notice: OverlayRect | null,
+    blockers: OverlayRect[],
 ): number {
-    if (!notice || !spansOverlap(xLeft, xRight, notice.left, notice.right)) {
-        return defaultTop;
+    let top = defaultTop;
+    for (const blocker of blockers) {
+        if (!spansOverlap(xLeft, xRight, blocker.left, blocker.right)) {
+            continue;
+        }
+        if (blocker.top >= bottomEdge) {
+            continue;
+        }
+        top = Math.max(top, blocker.bottom + GAP);
     }
-    if (notice.top >= bottomEdge) {
-        return defaultTop;
-    }
-    return Math.max(defaultTop, notice.bottom + GAP);
+    return top;
 }
 
 interface WaitingRoomPlacement {
@@ -202,7 +210,8 @@ export function waitingRoomPlacement(
     const sideLeft = anchor.left + anchor.width + anchor.gap;
     const sideWidth = Math.min(WAITING_PANEL_WIDTH, rightEdge - sideLeft);
     const sideBottomEdge = viewportHeight - anchor.bottom;
-    const sideTop = clearOfNoticeTop(FLOATING_HEADER_CLEARANCE, sideBottomEdge, sideLeft, sideLeft + Math.max(0, sideWidth), notice);
+    const blockers = notice ? [notice] : [];
+    const sideTop = clearOfBlockersTop(FLOATING_HEADER_CLEARANCE, sideBottomEdge, sideLeft, sideLeft + Math.max(0, sideWidth), blockers);
     const sideMaxHeight = Math.max(0, sideBottomEdge - sideTop);
     if (sideWidth >= WAITING_PANEL_MIN_SIDE_WIDTH && sideMaxHeight >= WAITING_PANEL_MIN_HEIGHT) {
         return {
@@ -214,7 +223,7 @@ export function waitingRoomPlacement(
     }
     const bottom = anchor.bottom + anchor.height + anchor.gap;
     const aboveBottomEdge = viewportHeight - bottom;
-    const aboveTop = clearOfNoticeTop(FLOATING_HEADER_CLEARANCE, aboveBottomEdge, anchor.left, anchor.left + width, notice);
+    const aboveTop = clearOfBlockersTop(FLOATING_HEADER_CLEARANCE, aboveBottomEdge, anchor.left, anchor.left + width, blockers);
     const aboveMaxHeight = Math.max(0, aboveBottomEdge - aboveTop);
     if (aboveMaxHeight >= WAITING_PANEL_MIN_HEIGHT) {
         return {
@@ -227,7 +236,7 @@ export function waitingRoomPlacement(
 
     // Too little room above the widget: cover it from below the header rather than collapse the panel.
     const coverBottomEdge = viewportHeight - FLOATING_VIEWPORT_MARGIN;
-    const coverTop = clearOfNoticeTop(FLOATING_HEADER_CLEARANCE, coverBottomEdge, anchor.left, anchor.left + width, notice);
+    const coverTop = clearOfBlockersTop(FLOATING_HEADER_CLEARANCE, coverBottomEdge, anchor.left, anchor.left + width, blockers);
     return {
         left: anchor.left,
         bottom: FLOATING_VIEWPORT_MARGIN,
@@ -249,6 +258,7 @@ interface RingStackPlacement {
 export interface RingStackOptions {
     viewportWidth?: number;
     notice?: OverlayRect | null;
+    waiting?: OverlayRect | null;
 }
 
 export function ringStackPlacement(
@@ -258,7 +268,8 @@ export function ringStackPlacement(
     anchor: WidgetAnchor,
     options: RingStackOptions = {},
 ): RingStackPlacement {
-    const {viewportWidth, notice = null} = options;
+    const {viewportWidth, notice = null, waiting = null} = options;
+    const blockers = [notice, waiting].filter((rect): rect is OverlayRect => rect !== null);
     const maxHeight = Math.max(0, viewportHeight - FLOATING_HEADER_CLEARANCE - RING_VIEWPORT_MARGIN);
     let stackWidth = RING_STACK_WIDTH;
     if (viewportWidth !== undefined) {
@@ -273,23 +284,32 @@ export function ringStackPlacement(
             bottom = Math.max(RING_VIEWPORT_MARGIN, viewportHeight - height - FLOATING_HEADER_CLEARANCE);
         }
         let cap = maxHeight;
-        if (notice && spansOverlap(xLeft, xRight, notice.left, notice.right)) {
-            const cardTop = viewportHeight - bottom - height;
-            const cardBottom = viewportHeight - bottom;
-            if (spansOverlap(cardTop, cardBottom, notice.top, notice.bottom)) {
-                const belowTop = notice.bottom + GAP;
-                const available = Math.max(0, viewportHeight - RING_VIEWPORT_MARGIN - belowTop);
-                const cappedHeight = Math.min(height, available);
-                cap = Math.min(maxHeight, available);
-                bottom = Math.max(RING_VIEWPORT_MARGIN, Math.min(bottom, viewportHeight - cappedHeight - belowTop));
+        let belowTop = 0;
+        let blocked = false;
+        const cardTop = viewportHeight - bottom - height;
+        const cardBottom = viewportHeight - bottom;
+        for (const blocker of blockers) {
+            if (!spansOverlap(xLeft, xRight, blocker.left, blocker.right)) {
+                continue;
             }
+            if (!spansOverlap(cardTop, cardBottom, blocker.top, blocker.bottom)) {
+                continue;
+            }
+            blocked = true;
+            belowTop = Math.max(belowTop, blocker.bottom + GAP);
+        }
+        if (blocked) {
+            const available = Math.max(0, viewportHeight - RING_VIEWPORT_MARGIN - belowTop);
+            const cappedHeight = Math.min(height, available);
+            cap = Math.min(maxHeight, available);
+            bottom = Math.max(RING_VIEWPORT_MARGIN, Math.min(bottom, viewportHeight - cappedHeight - belowTop));
         }
         return {bottom, maxHeight: cap};
     }
 
     const aboveBottom = anchor.bottom + anchor.height + anchor.gap;
     const aboveBottomEdge = viewportHeight - aboveBottom;
-    const aboveTop = clearOfNoticeTop(FLOATING_HEADER_CLEARANCE, aboveBottomEdge, xLeft, xRight, notice);
+    const aboveTop = clearOfBlockersTop(FLOATING_HEADER_CLEARANCE, aboveBottomEdge, xLeft, xRight, blockers);
     const aboveSpace = Math.max(0, aboveBottomEdge - aboveTop);
     if (contentHeight <= aboveSpace) {
         return {
@@ -300,24 +320,36 @@ export function ringStackPlacement(
 
     // No room above the widget: cover its body rather than the header, keeping the drag handle and status row visible.
     const widgetTop = viewportHeight - anchor.bottom - anchor.height;
-    let bodyTop = Math.max(FLOATING_HEADER_CLEARANCE, widgetTop + WIDGET_HEADER_HEIGHT);
-    let bodyBottomEdge = viewportHeight - RING_VIEWPORT_MARGIN;
-    if (notice && spansOverlap(xLeft, xRight, notice.left, notice.right) && notice.top < bodyBottomEdge && notice.bottom > bodyTop) {
-        if (notice.top <= bodyTop && notice.bottom + GAP <= bodyBottomEdge) {
-            bodyTop = Math.max(bodyTop, notice.bottom + GAP);
-        } else if (notice.top - GAP >= bodyTop) {
-            bodyBottomEdge = Math.min(bodyBottomEdge, notice.top - GAP);
-        } else {
-            bodyBottomEdge = bodyTop;
+    const bodyTop = Math.max(FLOATING_HEADER_CLEARANCE, widgetTop + WIDGET_HEADER_HEIGHT);
+    const bodyBottomEdge = viewportHeight - RING_VIEWPORT_MARGIN;
+    const bodyBlockers = blockers.filter((blocker) =>
+        spansOverlap(xLeft, xRight, blocker.left, blocker.right) && spansOverlap(bodyTop, bodyBottomEdge, blocker.top, blocker.bottom));
+    const intervals = bodyBlockers.map((blocker) => ({
+        start: Math.max(bodyTop, blocker.top - GAP),
+        end: Math.min(bodyBottomEdge, blocker.bottom + GAP),
+    }));
+    intervals.sort((a, b) => a.start - b.start);
+    let gapTop = bodyTop;
+    let gapBottom = bodyTop;
+    let cursor = bodyTop;
+    for (const interval of intervals) {
+        if (interval.start > cursor && interval.start - cursor > gapBottom - gapTop) {
+            gapTop = cursor;
+            gapBottom = interval.start;
         }
+        cursor = Math.max(cursor, interval.end);
     }
-    const bodySpace = Math.max(0, bodyBottomEdge - bodyTop);
+    if (bodyBottomEdge > cursor && bodyBottomEdge - cursor > gapBottom - gapTop) {
+        gapTop = cursor;
+        gapBottom = bodyBottomEdge;
+    }
+    const bodySpace = Math.max(0, gapBottom - gapTop);
     if (aboveSpace >= bodySpace) {
         return {bottom: aboveBottom, maxHeight: aboveSpace};
     }
     const height = Math.min(contentHeight, bodySpace);
     return {
-        bottom: Math.max(RING_VIEWPORT_MARGIN, viewportHeight - bodyTop - height),
+        bottom: Math.max(RING_VIEWPORT_MARGIN, viewportHeight - gapTop - height),
         maxHeight: bodySpace,
     };
 }

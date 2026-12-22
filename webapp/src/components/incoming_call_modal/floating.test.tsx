@@ -1,7 +1,7 @@
 import {act, renderHook} from '@testing-library/react';
 
-import {ringStackPlacement, useWaitingRoomPlacement, useWidgetAnchor, waitingRoomPlacement} from './floating';
-import {publishNoticeRect, type OverlayRect, type WidgetAnchor} from './overlay_layout';
+import {ringStackPlacement, useOverlayLayout, useWaitingRoomPlacement, useWidgetAnchor, waitingRoomPlacement} from './floating';
+import {publishNoticeRect, publishWaitingRect, type OverlayRect, type WidgetAnchor} from './overlay_layout';
 
 const WIDGET_VARS: Record<keyof WidgetAnchor, string> = {
     left: '--ot-widget-left',
@@ -47,6 +47,7 @@ const DEFAULT_ANCHOR: WidgetAnchor = {left: 16, bottom: 120, width: 360, height:
 afterEach(() => {
     setWidgetVars({});
     publishNoticeRect(document.documentElement.style, null);
+    publishWaitingRect(document.documentElement.style, null);
     document.getElementById('channel_view')?.remove();
     document.getElementById('sidebar-right')?.remove();
     document.querySelector('.app-bar')?.remove();
@@ -200,6 +201,36 @@ describe('overlay placement with a visible notice column', () => {
             await Promise.resolve();
         });
         expect(result.current).toEqual({left: 384, bottom: 112, width: 320, maxHeight: 508});
+    });
+
+    it('moves the switch prompt over the widget body when a waiting panel fills the band above it', () => {
+        const widget: WidgetAnchor = {left: 345, bottom: 112, width: 219, height: 220, gap: 8};
+        const waiting: OverlayRect = {left: 345, right: 564, top: 161, bottom: 360};
+        const placement = ringStackPlacement('switch', 700, 130, widget, {viewportWidth: 1024, waiting});
+        expect(placement).toEqual({bottom: 126, maxHeight: 248});
+        expect(700 - placement.bottom - Math.min(130, placement.maxHeight)).toBeGreaterThanOrEqual(waiting.bottom + 8);
+    });
+
+    it('shrinks the switch stack below a waiting panel covering the widget body', () => {
+        const widget: WidgetAnchor = {left: 16, bottom: 112, width: 420, height: 240, gap: 8};
+        const waiting: OverlayRect = {left: 16, right: 336, top: 245, bottom: 444};
+        const placement = ringStackPlacement('switch', 460, 130, widget, {viewportWidth: 600, waiting});
+        expect(placement).toEqual({bottom: 223, maxHeight: 53});
+        expect(460 - placement.bottom - placement.maxHeight).toBeGreaterThanOrEqual(184);
+        expect(460 - placement.bottom).toBeLessThanOrEqual(waiting.top - 8);
+    });
+
+    it('reads the published waiting box through the overlay layout', async () => {
+        const waiting: OverlayRect = {left: 345, right: 564, top: 161, bottom: 360};
+        publishWaitingRect(document.documentElement.style, waiting);
+        const {result} = renderHook(() => useOverlayLayout(true));
+        expect(result.current.waiting).toEqual(waiting);
+
+        await act(async () => {
+            publishWaitingRect(document.documentElement.style, null);
+            await Promise.resolve();
+        });
+        expect(result.current.waiting).toBeNull();
     });
 });
 

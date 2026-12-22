@@ -11,7 +11,7 @@ import WaitingRoomPanel from './component';
 
 import {admitAllWaiting, admitParticipant} from '../../conference/controller';
 import {PLUGIN_STATE_KEY} from '../../util/selectors';
-import {publishNoticeRect} from '../incoming_call_modal/overlay_layout';
+import {clearWaitingRectVars, publishNoticeRect} from '../incoming_call_modal/overlay_layout';
 
 const waiting = [
     {id: 'g1', displayName: 'Guest One'},
@@ -49,6 +49,7 @@ afterEach(() => {
         style.removeProperty(name);
     }
     publishNoticeRect(style, null);
+    clearWaitingRectVars(style);
 });
 
 function setWidgetVars(vars: {left: number; bottom: number; width: number; height: number; gap: number}) {
@@ -150,6 +151,34 @@ describe('WaitingRoomPanel', () => {
         } finally {
             Object.defineProperty(window, 'innerWidth', {value: 1024, configurable: true});
             Object.defineProperty(window, 'innerHeight', {value: 768, configurable: true});
+        }
+    });
+
+    it('publishes its live box for the ring stack and clears it on unmount', () => {
+        const rectSpy = jest.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue({
+            left: 384,
+            right: 584,
+            top: 149,
+            bottom: 348,
+            width: 200,
+            height: 199,
+            x: 384,
+            y: 149,
+            toJSON: () => ({}),
+        } as DOMRect);
+        try {
+            const {unmount} = renderPanel({});
+            const style = document.documentElement.style;
+            expect(style.getPropertyValue('--ot-waiting-left')).toBe('384px');
+            expect(style.getPropertyValue('--ot-waiting-right')).toBe('584px');
+            expect(style.getPropertyValue('--ot-waiting-top')).toBe('149px');
+            expect(style.getPropertyValue('--ot-waiting-bottom')).toBe('348px');
+
+            unmount();
+            expect(style.getPropertyValue('--ot-waiting-left')).toBe('');
+            expect(style.getPropertyValue('--ot-waiting-bottom')).toBe('');
+        } finally {
+            rectSpy.mockRestore();
         }
     });
 

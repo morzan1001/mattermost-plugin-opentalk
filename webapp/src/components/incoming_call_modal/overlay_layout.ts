@@ -33,8 +33,6 @@ export const MIN_SIDE_WIDTH = 242;
 // Drag handle 24px plus the widget info/status row 52px.
 export const WIDGET_HEADER_HEIGHT = 76;
 
-const NOTICE_VARS = ['--ot-notice-top', '--ot-notice-bottom', '--ot-notice-left', '--ot-notice-right'] as const;
-
 export function noticeTopInset(viewportWidth: number, column: ChannelColumn | null, toastHosted: boolean): number {
     if (column?.host === 'rhs') {
         return CHANNEL_HEADER_MAX_HEIGHT + GAP;
@@ -47,40 +45,64 @@ export function spansOverlap(aStart: number, aEnd: number, bStart: number, bEnd:
     return aStart < bEnd && aEnd > bStart;
 }
 
-export function publishNoticeRect(root: CSSStyleDeclaration, rect: OverlayRect | null): void {
+function publishRectVars(root: CSSStyleDeclaration, prefix: string, rect: OverlayRect | null): void {
     if (!rect) {
-        clearNoticeRectVars(root);
+        clearRectVars(root, prefix);
         return;
     }
-    root.setProperty('--ot-notice-top', `${rect.top}px`);
-    root.setProperty('--ot-notice-bottom', `${rect.bottom}px`);
-    root.setProperty('--ot-notice-left', `${rect.left}px`);
-    root.setProperty('--ot-notice-right', `${rect.right}px`);
+    root.setProperty(`${prefix}-top`, `${rect.top}px`);
+    root.setProperty(`${prefix}-bottom`, `${rect.bottom}px`);
+    root.setProperty(`${prefix}-left`, `${rect.left}px`);
+    root.setProperty(`${prefix}-right`, `${rect.right}px`);
 }
 
-export function clearNoticeRectVars(root: CSSStyleDeclaration): void {
-    for (const name of NOTICE_VARS) {
+function clearRectVars(root: CSSStyleDeclaration, prefix: string): void {
+    for (const name of [prefix + '-top', prefix + '-bottom', prefix + '-left', prefix + '-right']) {
         root.removeProperty(name);
     }
 }
 
-// The notice stack publishes only its visible content box, so an empty column reserves no space.
-export function publishedNoticeRect(): OverlayRect | null {
+function publishedRect(prefix: string): OverlayRect | null {
     const style = document.documentElement.style;
-    const read = (name: string): number | null => {
-        const raw = style.getPropertyValue(name).trim();
+    const read = (suffix: string): number | null => {
+        const raw = style.getPropertyValue(`${prefix}-${suffix}`).trim();
         if (!raw.endsWith('px')) {
             return null;
         }
         const value = parseFloat(raw);
         return Number.isFinite(value) ? value : null;
     };
-    const top = read('--ot-notice-top');
-    const bottom = read('--ot-notice-bottom');
-    const left = read('--ot-notice-left');
-    const right = read('--ot-notice-right');
+    const top = read('top');
+    const bottom = read('bottom');
+    const left = read('left');
+    const right = read('right');
     if (top === null || bottom === null || left === null || right === null || right <= left || bottom <= top) {
         return null;
     }
     return {left, right, top, bottom};
+}
+
+export function publishNoticeRect(root: CSSStyleDeclaration, rect: OverlayRect | null): void {
+    publishRectVars(root, '--ot-notice', rect);
+}
+
+export function clearNoticeRectVars(root: CSSStyleDeclaration): void {
+    clearRectVars(root, '--ot-notice');
+}
+
+// The visible content boxes let ring and waiting-room placement reserve only what is actually shown.
+export function publishedNoticeRect(): OverlayRect | null {
+    return publishedRect('--ot-notice');
+}
+
+export function publishWaitingRect(root: CSSStyleDeclaration, rect: OverlayRect | null): void {
+    publishRectVars(root, '--ot-waiting', rect);
+}
+
+export function clearWaitingRectVars(root: CSSStyleDeclaration): void {
+    clearRectVars(root, '--ot-waiting');
+}
+
+export function publishedWaitingRect(): OverlayRect | null {
+    return publishedRect('--ot-waiting');
 }
