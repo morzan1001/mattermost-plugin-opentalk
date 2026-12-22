@@ -26,7 +26,6 @@ import {
     type IncomingCall,
     type IncomingCallsState,
 } from '../../store/slice_incoming_calls';
-import {RINGTONE_CHANGED_EVENT, ringtoneSettingKey} from '../../user_settings';
 import {PLUGIN_STATE_KEY} from '../../util/selectors';
 
 const stateKey = PLUGIN_STATE_KEY;
@@ -112,12 +111,7 @@ beforeEach(() => {
     jest.clearAllMocks();
     (dismissIncomingCall as jest.Mock).mockResolvedValue(undefined);
     (startConferenceConnection as jest.Mock).mockResolvedValue(undefined);
-    window.localStorage.clear();
     jest.useRealTimers();
-});
-
-afterEach(() => {
-    window.localStorage.clear();
 });
 
 describe('IncomingCallModal', () => {
@@ -168,6 +162,19 @@ describe('IncomingCallModal', () => {
         expect(screen.getByTestId('incoming-call-modal')).toHaveClass('ot-z-ring');
         expect(screen.getByText('Alice Tester is calling')).toBeInTheDocument();
         expect(screen.getByText('ringing …')).toBeInTheDocument();
+    });
+
+    it('starts ringing for the call on show', () => {
+        const store = makeStore(
+            {status: 'idle'},
+            {byChannelID: {'ch-1': makeCall()}},
+        );
+        renderModal(store);
+
+        expect(useRingtoneMock().start).toHaveBeenCalledWith(expect.objectContaining({
+            channelID: 'ch-1',
+            hostName: 'Alice Tester',
+        }));
     });
 
     it('Accept calls startConferenceConnection with correct args and dispatches incomingCallCleared', async () => {
@@ -653,89 +660,6 @@ describe('IncomingCallModal', () => {
 
             expect(screen.getByAltText('Bob Fields')).toBeInTheDocument();
             expect(screen.queryByText('AT')).not.toBeInTheDocument();
-        });
-    });
-
-    describe('mid-ring setting change', () => {
-        function renderRinging() {
-            const store = makeStore(
-                {status: 'idle'},
-                {byChannelID: {'ch-1': makeCall()}},
-            );
-            renderModal(store);
-        }
-
-        it('does not start the ringtone when the setting is off at ring time', () => {
-            window.localStorage.setItem(ringtoneSettingKey, 'false');
-            renderRinging();
-
-            expect(useRingtoneMock().start).not.toHaveBeenCalled();
-        });
-
-        it('stops the ringtone when the custom event flips the setting off mid-ring', () => {
-            renderRinging();
-            expect(useRingtoneMock().start).toHaveBeenCalledTimes(1);
-            expect(useRingtoneMock().stop).not.toHaveBeenCalled();
-
-            act(() => {
-                window.localStorage.setItem(ringtoneSettingKey, 'false');
-                window.dispatchEvent(new CustomEvent(RINGTONE_CHANGED_EVENT, {detail: false}));
-            });
-
-            expect(useRingtoneMock().stop).toHaveBeenCalledTimes(1);
-        });
-
-        it('keeps ringing when the custom event enables the setting mid-ring', () => {
-            renderRinging();
-
-            act(() => {
-                window.dispatchEvent(new CustomEvent(RINGTONE_CHANGED_EVENT, {detail: true}));
-            });
-
-            expect(useRingtoneMock().stop).not.toHaveBeenCalled();
-        });
-
-        it('stops the ringtone on a storage event for the ringtone key (other tab)', () => {
-            renderRinging();
-
-            act(() => {
-                window.localStorage.setItem(ringtoneSettingKey, 'false');
-                window.dispatchEvent(new StorageEvent('storage', {key: ringtoneSettingKey}));
-            });
-
-            expect(useRingtoneMock().stop).toHaveBeenCalledTimes(1);
-        });
-
-        it('ignores storage events for other keys', () => {
-            renderRinging();
-
-            act(() => {
-                window.localStorage.setItem(ringtoneSettingKey, 'false');
-                window.dispatchEvent(new StorageEvent('storage', {key: 'unrelated:key'}));
-            });
-
-            expect(useRingtoneMock().stop).not.toHaveBeenCalled();
-        });
-
-        it('removes the listeners when the modal tears down', () => {
-            const store = makeStore(
-                {status: 'idle'},
-                {byChannelID: {'ch-1': makeCall()}},
-            );
-            const {unmount} = renderModal(store);
-            unmount();
-
-            // Effect teardown stops the ring itself; baseline taken after it.
-            const stopsAfterTeardown = useRingtoneMock().stop.mock.calls.length;
-
-            act(() => {
-                window.localStorage.setItem(ringtoneSettingKey, 'false');
-                window.dispatchEvent(new CustomEvent(RINGTONE_CHANGED_EVENT, {detail: false}));
-                window.dispatchEvent(new StorageEvent('storage', {key: ringtoneSettingKey}));
-            });
-
-            // Only the effect-cleanup stop fired; no listener reacted afterwards.
-            expect(useRingtoneMock().stop).toHaveBeenCalledTimes(stopsAfterTeardown);
         });
     });
 });

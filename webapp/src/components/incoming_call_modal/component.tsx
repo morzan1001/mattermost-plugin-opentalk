@@ -13,7 +13,6 @@ import {
     incomingCallCleared,
     INCOMING_CALL_FRESHNESS_MS,
 } from '../../store/slice_incoming_calls';
-import {readRingtone, RINGTONE_CHANGED_EVENT, ringtoneSettingKey} from '../../user_settings';
 import {isEditableTarget} from '../../util/editable_target';
 import {useT} from '../../util/i18n';
 import {initialsOf} from '../../util/initials';
@@ -45,31 +44,12 @@ const IncomingCallModal: React.FC = () => {
     const answered = call?.answered === true;
 
     useEffect(() => {
-        if (!isShowingCall || answered) {
+        if (!isShowingCall || !call || answered) {
             return undefined;
         }
-        if (!readRingtone()) {
-            return undefined;
-        }
-        ringtone.start();
+        ringtone.start(call);
 
-        // A mid-ring toggle (other tab, WS echo, settings modal) must silence
-        // the ring immediately.
-        const stopIfDisabled = () => {
-            if (!readRingtone()) {
-                ringtone.stop();
-            }
-        };
-        const onStorage = (e: StorageEvent) => {
-            if (e.key === ringtoneSettingKey) {
-                stopIfDisabled();
-            }
-        };
-        window.addEventListener('storage', onStorage);
-        window.addEventListener(RINGTONE_CHANGED_EVENT, stopIfDisabled);
         return () => {
-            window.removeEventListener('storage', onStorage);
-            window.removeEventListener(RINGTONE_CHANGED_EVENT, stopIfDisabled);
             ringtone.stop();
         };
 
