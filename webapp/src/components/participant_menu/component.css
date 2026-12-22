@@ -33,7 +33,7 @@
 .ot-participant-menu {
     position: fixed;
     min-width: 180px;
-    max-width: min(496px, calc(100vw - 8px));
+    max-width: min(496px, calc(100vw - 16px));
     max-height: 80vh;
     overflow-y: auto;
     box-sizing: border-box;
