@@ -17,7 +17,7 @@ import {
     stopLocalScreenShare,
 } from './local_media';
 import {commandErrorMessage, endedNotice, reportFailure, reportJoinFailure, reportMediaFailure} from './notices';
-import {cancelRejoin, noteDrop, rejoinTarget, resetDrops, startRejoin, type RejoinTarget} from './rejoin';
+import {cancelRejoin, clearFailedOfferForRoom, noteDrop, rejoinTarget, reportDropsExhausted, resetDrops, retryFailedCall, startRejoin, teardownSessionAction, type RejoinTarget} from './rejoin';
 import {JoinCancelledError, SessionEndedError, type LivekitAccess} from './signaling/conference_room';
 import type {Participant} from './signaling/modules/core';
 import {clearOpenTalkStatus, setOpenTalkStatus} from './status';
@@ -49,7 +49,6 @@ import {
     connectStarted,
     connected,
     participantsChanged,
-    disconnected,
     setMicEnabled,
     setCamEnabled,
     setScreenShareEnabled,
@@ -70,6 +69,7 @@ import {
     selectCamEnabled,
     selectChannelID,
     selectConsent,
+    selectCurrentDisplayName,
     selectCurrentUserId,
     selectLocalParticipantId,
     selectMicBlockedByConsent,
@@ -129,8 +129,8 @@ function disconnectQuietly(lk: LiveKitRoom | null): void {
 type CallTarget = {channelID: string; roomID: string};
 
 // Safe to overlap: each call releases only what was active when it started.
-// With next the session goes straight to connecting that call, never through idle.
-async function tearDownActiveConference(next?: CallTarget): Promise<void> {
+// next goes straight to connecting another call; keepSession holds the call in reconnecting for the rejoin loop.
+async function tearDownActiveConference(opts: {next?: CallTarget; keepSession?: boolean} = {}): Promise<void> {
     const c = activeClient;
     activeClient = null;
 
@@ -145,7 +145,7 @@ async function tearDownActiveConference(next?: CallTarget): Promise<void> {
 
         // A ring ignored during the call must not surface in the idle ring prompt once it ends.
         activeStore.dispatch(incomingCallsExpired({now: Date.now()}));
-        activeStore.dispatch(next ? connectStarted(next) : disconnected());
+        activeStore.dispatch(teardownSessionAction(opts));
     }
 
     // leave() drops the signaling listeners before anything here yields, so no
@@ -229,7 +229,7 @@ export async function switchConference(roomID: string, channelID: string, displa
     await startConferenceConnection(roomID, channelID, displayName, store, signalingURL);
 }
 
-const rejoinAttempt = (target: RejoinTarget) => establishConference(target.roomID, target.channelID, target.displayName, target.store, {notifyOnFailure: false});
+const rejoinAttempt = (target: RejoinTarget) => establishConference(target.roomID, target.channelID, target.displayName, target.store, {notifyOnFailure: false, rejoin: true});
 
 // Resolves true on 'connected', false when cancelled or another call is active.
 // Rejects with what made the join fail; the caller reports it.
@@ -238,7 +238,7 @@ async function establishConference(
     channelID: string,
     displayName: string,
     store: AnyStore,
-    opts: {notifyOnFailure: boolean; signalingURL?: string},
+    opts: {notifyOnFailure: boolean; signalingURL?: string; rejoin?: boolean},
 ): Promise<boolean> {
     if (activeClient) {
         return false;
@@ -249,23 +249,18 @@ async function establishConference(
     let joinSettled = false;
 
     const rejoinAfterDrop = (mediaWanted: LocalMediaState = readLocalMediaState(store)) => {
-        // Capture media intent and view before teardown wipes them and register
+        // Capture media intent and view before the reconnecting state collapses them and register
         // the rejoin so a racing leave can cancel it.
         const session = selectSession(store.getState());
         const view = {expanded: session.expanded, minimized: session.minimized, pinnedParticipantId: session.pinnedParticipantId, joinedAt: session.joinedAt};
-        const teardown = tearDownActiveConference();
+        const teardown = tearDownActiveConference({keepSession: true});
         pendingMediaRestore = mediaWanted;
         pendingViewRestore = view;
         startRejoin({roomID, channelID, displayName, store}, rejoinAttempt, teardown);
     };
 
     const giveUpAfterDrops = () => {
-        tearDownActiveConference().finally(() => {
-            store.dispatch(noticeSet({
-                kind: 'error',
-                message: t({de: 'Die Verbindung zum Meeting bricht immer wieder ab. Tritt erneut bei, sobald sie stabil ist.', en: 'The meeting connection keeps dropping. Join again once it is stable.'}),
-            }));
-        });
+        tearDownActiveConference().finally(() => reportDropsExhausted(store, channelID, roomID));
     };
 
     // LiveKit gave up while signaling stays: fresh credentials restore media
@@ -424,7 +419,10 @@ async function establishConference(
         });
     });
 
-    store.dispatch(connectStarted({channelID, roomID}));
+    // A rejoin attempt keeps the session in reconnecting until it succeeds or the loop gives up.
+    if (!opts.rejoin) {
+        store.dispatch(connectStarted({channelID, roomID}));
+    }
 
     try {
         await client.connect(roomID, channelID, displayName, getOrCreateDeviceSecret(selectCurrentUserId(store.getState())!), opts.signalingURL);
@@ -435,7 +433,7 @@ async function establishConference(
         if (activeClient !== client) {
             return false;
         }
-        await tearDownActiveConference();
+        await tearDownActiveConference(opts.rejoin ? {keepSession: true} : {});
         if (e instanceof JoinCancelledError) {
             return false;
         }
@@ -563,13 +561,26 @@ export async function leaveActiveConference(next?: CallTarget): Promise<void> {
     cancelPendingRejoin();
     resetDrops();
     activeStore?.dispatch(setReconnectAttempt(0));
-    await tearDownActiveConference(next);
+    await tearDownActiveConference(next ? {next} : {});
+}
+
+// Joins the call again after the automatic rejoin gave up.
+export function retryFailedConference(): void {
+    const store = activeStore;
+    if (store) {
+        retryFailedCall(store, (roomID, channelID) => {
+            startConferenceConnection(roomID, channelID, selectCurrentDisplayName(store.getState()), store);
+        });
+    }
 }
 
 // The room this tab is ending; the end's own meeting_ended must not close the socket its fallback needs.
 let endingRoomID: string | undefined;
 
 export function leaveEndedMeeting(roomID: string): void {
+    if (activeStore) {
+        clearFailedOfferForRoom(activeStore, roomID);
+    }
     if (activeConferenceRoomID() === roomID && endingRoomID !== roomID) {
         leaveActiveConference();
     }

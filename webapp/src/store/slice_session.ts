@@ -17,10 +17,27 @@ const ACTION_TYPES = {
     SET_IS_HOST: 'opentalk/session/set_is_host',
     SET_PINNED_PARTICIPANT: 'opentalk/session/set_pinned_participant',
     SET_RECONNECT_ATTEMPT: 'opentalk/session/set_reconnect_attempt',
+    RECONNECTING: 'opentalk/session/reconnecting',
+    RECONNECT_SCHEDULED: 'opentalk/session/reconnect_scheduled',
+    REJOIN_STOPPED: 'opentalk/session/rejoin_stopped',
+    RECONNECT_FAILED: 'opentalk/session/reconnect_failed',
+    RECONNECT_FAILED_CLEARED: 'opentalk/session/reconnect_failed_cleared',
     SET_AUDIO_BLOCKED: 'opentalk/session/set_audio_blocked',
 } as const;
 
-export type SessionStatus = 'idle' | 'connecting' | 'waiting' | 'connected';
+export type SessionStatus = 'idle' | 'connecting' | 'waiting' | 'connected' | 'reconnecting';
+
+export const REJOIN_MAX_ATTEMPTS = 5;
+export const REJOIN_RETRY_DELAY_MS = 5000;
+
+export type ReconnectFailureReason = 'attempts_exhausted' | 'too_many_drops';
+
+// The call whose automatic rejoin gave up; the UI offers a direct join again from here.
+export interface ReconnectFailure {
+    channelID: string;
+    roomID: string;
+    reason: ReconnectFailureReason;
+}
 
 export interface SessionState {
     status: SessionStatus;
@@ -52,9 +69,14 @@ export interface SessionState {
     // Local-only spotlight: OpenTalk has no pin frame, so this never leaves the client.
     pinnedParticipantId?: string;
 
-    // Auto-rejoin: 0 when idle, otherwise the attempt number currently running
-    // or scheduled. Drives the reconnecting banner.
+    // Auto-rejoin: 0 when not reconnecting, otherwise the attempt number running or last failed.
     reconnectAttempt: number;
+
+    // When the next rejoin attempt is scheduled; absent while an attempt is in flight.
+    reconnectRetryAt?: number;
+
+    // Set when the rejoin loop gave up, so the user can join the call again directly.
+    reconnectFailed?: ReconnectFailure;
 
     // The browser refused to autoplay remote audio until the user interacts with the page.
     audioBlocked: boolean;
@@ -132,6 +154,29 @@ export function setPinnedParticipant(id: string | null) {
 export function setReconnectAttempt(attempt: number) {
     return {type: ACTION_TYPES.SET_RECONNECT_ATTEMPT, payload: {attempt}};
 }
+
+// A recoverable drop: keep the call, timer and view, drop only the live media state.
+export function reconnecting() {
+    return {type: ACTION_TYPES.RECONNECTING};
+}
+
+export function reconnectScheduled(payload: {attempt: number; retryAt: number}) {
+    return {type: ACTION_TYPES.RECONNECT_SCHEDULED, payload};
+}
+
+// The rejoin loop ended; the call is no longer running.
+export function rejoinStopped() {
+    return {type: ACTION_TYPES.REJOIN_STOPPED};
+}
+
+export function reconnectFailed(reason: ReconnectFailure) {
+    return {type: ACTION_TYPES.RECONNECT_FAILED, payload: {reason}};
+}
+
+export function reconnectFailureCleared() {
+    return {type: ACTION_TYPES.RECONNECT_FAILED_CLEARED};
+}
+
 export function setAudioBlocked(value: boolean) {
     return {type: ACTION_TYPES.SET_AUDIO_BLOCKED, payload: {value}};
 }
@@ -147,9 +192,6 @@ export function sessionReducer(state: SessionState = initial, action: AnyAction)
             status: 'connecting',
             channelID: action.payload.channelID,
             roomID: action.payload.roomID,
-
-            // A rejoin attempt must keep its banner visible while connecting.
-            reconnectAttempt: state.reconnectAttempt,
         };
     case ACTION_TYPES.CONNECTED:
         return {
@@ -163,6 +205,8 @@ export function sessionReducer(state: SessionState = initial, action: AnyAction)
             joinedAt: action.payload.joinedAt,
             ...action.payload.view,
             reconnectAttempt: 0,
+            reconnectRetryAt: undefined,
+            reconnectFailed: undefined,
         };
     case ACTION_TYPES.WAITING_FOR_ADMISSION:
         // The expanded view only renders a joined call; the mini bar carries the waiting state.
@@ -170,8 +214,36 @@ export function sessionReducer(state: SessionState = initial, action: AnyAction)
     case ACTION_TYPES.PARTICIPANTS_CHANGED:
         return {...state, participantCount: action.payload.participantCount};
     case ACTION_TYPES.DISCONNECTED:
-        // Per-attempt teardowns must not kill the rejoin banner mid-loop.
-        return {...initial, reconnectAttempt: state.reconnectAttempt};
+        return initial;
+    case ACTION_TYPES.RECONNECTING:
+        // The mini bar carries the reconnecting state; the expanded view comes back once joined.
+        return {
+            ...state,
+            status: 'reconnecting',
+            expanded: false,
+            micEnabled: false,
+            camEnabled: false,
+            screenShareEnabled: false,
+            screenSharePermitted: false,
+            livekitConnected: false,
+            localParticipantId: undefined,
+            audioBlocked: false,
+            reconnectRetryAt: undefined,
+            reconnectFailed: undefined,
+        };
+    case ACTION_TYPES.RECONNECT_SCHEDULED:
+        return {
+            ...state,
+            status: 'reconnecting',
+            reconnectAttempt: action.payload.attempt,
+            reconnectRetryAt: action.payload.retryAt,
+        };
+    case ACTION_TYPES.REJOIN_STOPPED:
+        return initial;
+    case ACTION_TYPES.RECONNECT_FAILED:
+        return {...initial, reconnectFailed: action.payload.reason};
+    case ACTION_TYPES.RECONNECT_FAILED_CLEARED:
+        return state.reconnectFailed ? {...state, reconnectFailed: undefined} : state;
     case ACTION_TYPES.SET_MIC_ENABLED:
         return {...state, micEnabled: action.payload.value};
     case ACTION_TYPES.SET_CAM_ENABLED:
@@ -193,7 +265,7 @@ export function sessionReducer(state: SessionState = initial, action: AnyAction)
     case ACTION_TYPES.SET_PINNED_PARTICIPANT:
         return {...state, pinnedParticipantId: action.payload.id ?? undefined};
     case ACTION_TYPES.SET_RECONNECT_ATTEMPT:
-        return {...state, reconnectAttempt: action.payload.attempt};
+        return {...state, reconnectAttempt: action.payload.attempt, reconnectRetryAt: undefined};
     case ACTION_TYPES.SET_AUDIO_BLOCKED:
         return {...state, audioBlocked: action.payload.value};
     case PARTICIPANT_REMOVED:

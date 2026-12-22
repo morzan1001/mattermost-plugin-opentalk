@@ -2,6 +2,7 @@ import {capturesVideo} from '../conference/signaling/modules/consent';
 import manifest from '../manifest';
 import {isConsentPending, type ConsentSliceState} from '../store/slice_consent';
 import {incomingCallDeadline, type IncomingCall} from '../store/slice_incoming_calls';
+import {REJOIN_MAX_ATTEMPTS, type ReconnectFailure} from '../store/slice_session';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type AnyState = any;
@@ -88,6 +89,31 @@ export function selectAudioBlocked(state: AnyState): boolean {
 
 export function selectReconnectAttempt(state: AnyState): number {
     return state?.[stateKey]?.session?.reconnectAttempt ?? 0;
+}
+
+export interface ReconnectState {
+
+    // True while the session is held in reconnecting or an attempt is scheduled.
+    active: boolean;
+    attempt: number;
+    maxAttempts: number;
+
+    // When the next attempt is due; absent while an attempt is in flight.
+    retryAt?: number;
+}
+
+export function selectReconnect(state: AnyState): ReconnectState {
+    const session = selectSession(state);
+    return {
+        active: session.status === 'reconnecting' || session.reconnectAttempt > 0,
+        attempt: session.reconnectAttempt,
+        maxAttempts: REJOIN_MAX_ATTEMPTS,
+        retryAt: session.reconnectRetryAt,
+    };
+}
+
+export function selectReconnectFailed(state: AnyState): ReconnectFailure | null {
+    return (state?.[stateKey]?.session?.reconnectFailed ?? null) as ReconnectFailure | null;
 }
 
 // Participants slice

@@ -5,7 +5,7 @@ import {SignalingError, type EndReason} from './signaling/conference_room';
 import {RestError} from '../client/rest';
 import {activeMeetingEnded} from '../store/slice_active_meetings';
 import {incomingCallCleared} from '../store/slice_incoming_calls';
-import {noticeSet, type NoticeKind} from '../store/slice_notice';
+import {noticeSet, type NoticeAction, type NoticeKind} from '../store/slice_notice';
 import {setConnected} from '../store/slice_oauth';
 import {t, type Translatable} from '../util/i18n';
 
@@ -100,7 +100,7 @@ export function failureReason(err: unknown): string {
 }
 
 // A dead OpenTalk connection also flips the account to disconnected and offers to reconnect.
-export function reportFailure(dispatch: Dispatch, prefix: Translatable, err: unknown): void {
+export function reportFailure(dispatch: Dispatch, prefix: Translatable, err: unknown, opts: {action?: NoticeAction} = {}): void {
     const reauth = err instanceof RestError && err.code === 'reauth_required';
     if (reauth) {
         dispatch(setConnected(false));
@@ -109,7 +109,7 @@ export function reportFailure(dispatch: Dispatch, prefix: Translatable, err: unk
         // eslint-disable-next-line no-console
         console.warn(`[opentalk] ${prefix.en}:`, err);
     }
-    dispatch(noticeSet({kind: 'error', message: `${t(prefix)}: ${failureReason(err)}`, action: reauth ? 'connect' : undefined}));
+    dispatch(noticeSet({kind: 'error', message: `${t(prefix)}: ${failureReason(err)}`, action: reauth ? 'connect' : opts.action}));
 }
 
 // Toasts and rings arrive as deltas; one for a meeting the server no longer runs must not offer it again.

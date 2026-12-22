@@ -17,6 +17,11 @@ import {
     setPinnedParticipant,
     setReconnectAttempt,
     setAudioBlocked,
+    reconnecting,
+    reconnectScheduled,
+    rejoinStopped,
+    reconnectFailed,
+    reconnectFailureCleared,
     waitingForAdmission,
 } from './slice_session';
 
@@ -138,6 +143,8 @@ describe('sessionReducer', () => {
                 joinedAt: 12345,
                 raiseHandsEnabled: true,
                 reconnectAttempt: 3,
+                reconnectRetryAt: 999,
+                reconnectFailed: {channelID: 'c', roomID: 'r', reason: 'too_many_drops'},
                 audioBlocked: false,
             },
             disconnected(),
@@ -157,9 +164,7 @@ describe('sessionReducer', () => {
             joinedAt: undefined,
             localParticipantId: undefined,
             raiseHandsEnabled: false,
-
-            // The banner must survive per-attempt teardowns mid-rejoin.
-            reconnectAttempt: 3,
+            reconnectAttempt: 0,
             audioBlocked: false,
         });
     });
@@ -280,11 +285,12 @@ describe('sessionReducer', () => {
         expect(sessionReducer(s, setReconnectAttempt(0)).reconnectAttempt).toBe(0);
     });
 
-    it('connectStarted preserves a running rejoin attempt', () => {
-        const retrying = sessionReducer(undefined, setReconnectAttempt(3));
+    it('connectStarted starts a fresh session even after a reconnect attempt', () => {
+        const retrying = sessionReducer(undefined, reconnectScheduled({attempt: 3, retryAt: 1000}));
         const next = sessionReducer(retrying, connectStarted({channelID: 'ch', roomID: 'r'}));
         expect(next.status).toBe('connecting');
-        expect(next.reconnectAttempt).toBe(3);
+        expect(next.reconnectAttempt).toBe(0);
+        expect(next.reconnectRetryAt).toBeUndefined();
     });
 
     it('forgets blocked audio when the session ends, so the next call does not inherit the prompt', () => {
@@ -305,5 +311,86 @@ describe('sessionReducer', () => {
         );
 
         expect(state).toMatchObject({status: 'connected', expanded: true, minimized: false, pinnedParticipantId: 'p1', joinedAt: 1});
+    });
+
+    describe('rejoining', () => {
+        function connectedState() {
+            let state = sessionReducer(undefined, connectStarted({channelID: 'c', roomID: 'r'}));
+            state = sessionReducer(state, connected({
+                participantCount: 3,
+                joinedAt: 12345,
+                isHost: true,
+                isRoomOwner: true,
+                localParticipantId: 'p1',
+                raiseHandsEnabled: true,
+                view: {expanded: true, minimized: false, pinnedParticipantId: 'p2'},
+            }));
+            return sessionReducer(state, setMicEnabled(true));
+        }
+
+        it('reconnecting keeps the call, timer and view but drops live media state', () => {
+            const state = sessionReducer(connectedState(), reconnecting());
+
+            expect(state).toMatchObject({
+                status: 'reconnecting',
+                channelID: 'c',
+                roomID: 'r',
+                joinedAt: 12345,
+                participantCount: 3,
+                isHost: true,
+                isRoomOwner: true,
+                raiseHandsEnabled: true,
+                minimized: false,
+                pinnedParticipantId: 'p2',
+                expanded: false,
+                micEnabled: false,
+                localParticipantId: undefined,
+                reconnectAttempt: 0,
+            });
+        });
+
+        it('schedules a retry with its attempt number and back-off deadline', () => {
+            const state = sessionReducer(sessionReducer(connectedState(), reconnecting()), reconnectScheduled({attempt: 2, retryAt: 5000}));
+
+            expect(state).toMatchObject({status: 'reconnecting', reconnectAttempt: 2, reconnectRetryAt: 5000});
+        });
+
+        it('starting an attempt clears the back-off deadline', () => {
+            const waiting = sessionReducer(sessionReducer(connectedState(), reconnecting()), reconnectScheduled({attempt: 2, retryAt: 5000}));
+            const running = sessionReducer(waiting, setReconnectAttempt(3));
+
+            expect(running).toMatchObject({status: 'reconnecting', reconnectAttempt: 3, reconnectRetryAt: undefined});
+        });
+
+        it('connected after a rejoin clears the attempt and back-off state', () => {
+            const waiting = sessionReducer(sessionReducer(connectedState(), reconnecting()), reconnectScheduled({attempt: 2, retryAt: 5000}));
+            const state = sessionReducer(waiting, connected({participantCount: 2, joinedAt: 12345}));
+
+            expect(state).toMatchObject({status: 'connected', reconnectAttempt: 0, reconnectRetryAt: undefined, reconnectFailed: undefined});
+        });
+
+        it('rejoinStopped ends the call in idle', () => {
+            const state = sessionReducer(sessionReducer(connectedState(), reconnecting()), rejoinStopped());
+
+            expect(state).toMatchObject({status: 'idle', reconnectAttempt: 0});
+            expect(state.channelID).toBeUndefined();
+        });
+
+        it('reconnectFailed keeps the call target for a direct retry', () => {
+            const state = sessionReducer(connectedState(), reconnectFailed({channelID: 'c', roomID: 'r', reason: 'attempts_exhausted'}));
+
+            expect(state).toMatchObject({
+                status: 'idle',
+                joinedAt: undefined,
+                reconnectAttempt: 0,
+                reconnectFailed: {channelID: 'c', roomID: 'r', reason: 'attempts_exhausted'},
+            });
+        });
+
+        it('reconnectFailureCleared removes the retry offer', () => {
+            const failed = sessionReducer(connectedState(), reconnectFailed({channelID: 'c', roomID: 'r', reason: 'too_many_drops'}));
+
+            expect(sessionReducer(failed, reconnectFailureCleared()).reconnectFailed).toBeUndefined();
+        });
     });
 });

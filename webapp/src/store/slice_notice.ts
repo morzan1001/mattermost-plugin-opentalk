@@ -6,7 +6,7 @@ const ACTION_TYPES = {
 export type NoticeKind = 'error' | 'info';
 
 // A follow-up the banner offers as a button; a click is the user gesture window.open needs.
-export type NoticeAction = 'connect';
+export type NoticeAction = 'connect' | 'rejoin';
 
 export interface NoticeState {
     message: string | null;

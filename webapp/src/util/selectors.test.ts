@@ -26,6 +26,8 @@ import {
     selectRingingCalls,
     selectRingingCallStack,
     selectRingingCall,
+    selectReconnect,
+    selectReconnectFailed,
     PLUGIN_STATE_KEY,
 } from './selectors';
 
@@ -390,5 +392,25 @@ describe('ringing call stack', () => {
     it('returns an empty stack without rings', () => {
         expect(selectRingingCallStack({})).toEqual([]);
         expect(selectRingingCall({})).toBeNull();
+    });
+});
+
+describe('reconnect state', () => {
+    it('exposes the attempt, retry deadline and attempt limit while reconnecting', () => {
+        const state = withSession({status: 'reconnecting', reconnectAttempt: 2, reconnectRetryAt: 5000});
+        expect(selectReconnect(state)).toEqual({active: true, attempt: 2, maxAttempts: 5, retryAt: 5000});
+    });
+
+    it('is inactive when the session is not reconnecting', () => {
+        expect(selectReconnect(withSession({status: 'idle', reconnectAttempt: 0}))).toEqual({
+            active: false, attempt: 0, maxAttempts: 5, retryAt: undefined,
+        });
+        expect(selectReconnect({}).active).toBe(false);
+    });
+
+    it('reads the give-up retry offer', () => {
+        const failed = {channelID: 'ch-1', roomID: 'room-1', reason: 'attempts_exhausted'};
+        expect(selectReconnectFailed({[KEY]: {session: {reconnectFailed: failed}}})).toEqual(failed);
+        expect(selectReconnectFailed({})).toBeNull();
     });
 });

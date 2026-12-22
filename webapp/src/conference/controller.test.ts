@@ -192,6 +192,7 @@ import {
     grantScreenShare,
     revokeScreenShare,
     switchConference,
+    retryFailedConference,
     _reset,
 } from './controller';
 import {isElectron, getDesktopSources, captureDesktopStream} from './livekit/desktop_capturer';
@@ -205,7 +206,7 @@ import pluginReducer from '../store/reducer';
 import {activeMeetingStarted} from '../store/slice_active_meetings';
 import {incomingCallReceived, INCOMING_CALL_FRESHNESS_MS} from '../store/slice_incoming_calls';
 import {sessionReducer, setAudioBlocked, setCamEnabled, setExpanded, setPinnedParticipant, setScreenSharePermitted} from '../store/slice_session';
-import {selectActiveMeetingsByChannelID, selectIncomingCallsByChannelID, selectSession} from '../util/selectors';
+import {selectActiveMeetingsByChannelID, selectIncomingCallsByChannelID, selectReconnect, selectReconnectFailed, selectSession} from '../util/selectors';
 
 const helpers = require('./controller.test.helpers');
 
@@ -723,7 +724,7 @@ describe('auto rejoin', () => {
 
         c().trigger('closed', {recoverable: true});
         await flush();
-        expect(selectSession(store.getState())).toMatchObject({status: 'connecting', expanded: false});
+        expect(selectSession(store.getState())).toMatchObject({status: 'reconnecting', channelID: 'ch-1', roomID: 'room-1', joinedAt, expanded: false});
 
         jest.spyOn(Date, 'now').mockReturnValue((joinedAt ?? 0) + 60000);
         try {
@@ -809,9 +810,106 @@ describe('auto rejoin', () => {
         await advanceAndFlush(30 * 1000);
 
         expect(attempts).toBe(1);
-        expect(reconnectAttempts()).toEqual([1, 0]);
+        expect(reconnectAttempts()).toEqual([1]);
         expect(notices().map((n) => n.payload?.message)).toEqual(['Could not restore the meeting connection: This meeting is no longer running']);
         expect(jest.getTimerCount()).toBe(0);
+    });
+
+    it('keeps the call, timer and attempt count while it waits to retry', async () => {
+        const store = makeTestStoreWithSession({});
+        startConferenceConnection('room-1', 'ch-1', 'Alice', store);
+        await Promise.resolve();
+        c().trigger('connected', joinedEvent());
+        await Promise.resolve();
+        const joinedAt = selectSession(store.getState()).joinedAt;
+        helpers.reg.clientConnectFactory = (): Promise<void> => Promise.reject(new SignalingError('server down'));
+
+        c().trigger('closed', {recoverable: true});
+        await flush();
+
+        const waiting = selectSession(store.getState());
+        expect(waiting).toMatchObject({
+            status: 'reconnecting',
+            channelID: 'ch-1',
+            roomID: 'room-1',
+            joinedAt,
+            reconnectAttempt: 1,
+            reconnectRetryAt: Date.now() + 5000,
+        });
+        expect(selectReconnect(store.getState())).toEqual({
+            active: true,
+            attempt: 1,
+            maxAttempts: 5,
+            retryAt: Date.now() + 5000,
+        });
+
+        let finishAttempt!: () => void;
+        helpers.reg.clientConnectFactory = (): Promise<void> => new Promise((resolve) => {
+            finishAttempt = resolve;
+        });
+        await advanceAndFlush(5000);
+
+        const retrying = selectSession(store.getState());
+        expect(retrying).toMatchObject({status: 'reconnecting', reconnectAttempt: 2, joinedAt});
+        expect(retrying.reconnectRetryAt).toBeUndefined();
+        finishAttempt();
+        await flush();
+    });
+
+    it('offers a direct retry once the rejoin loop runs out of attempts', async () => {
+        const store = makeTestStoreWithSession({});
+        startConferenceConnection('room-1', 'ch-1', 'Alice', store);
+        await Promise.resolve();
+        c().trigger('connected', joinedEvent());
+        await Promise.resolve();
+        helpers.reg.clientConnectFactory = (): Promise<void> => Promise.reject(new SignalingError('server down'));
+        dispatched = [];
+
+        c().trigger('closed', {recoverable: true});
+        await flush();
+        for (let i = 0; i < 4; i++) {
+            // eslint-disable-next-line no-await-in-loop
+            await advanceAndFlush(5000);
+        }
+
+        expect(selectSession(store.getState())).toMatchObject({
+            status: 'idle',
+            reconnectAttempt: 0,
+            reconnectFailed: {channelID: 'ch-1', roomID: 'room-1', reason: 'attempts_exhausted'},
+        });
+        expect(selectReconnectFailed(store.getState())).toEqual({channelID: 'ch-1', roomID: 'room-1', reason: 'attempts_exhausted'});
+        expect(notices()[0]?.payload?.action).toBe('rejoin');
+
+        helpers.reg.clientConnectFactory = null;
+        retryFailedConference();
+        await flush();
+
+        expect(selectReconnectFailed(store.getState())).toBeNull();
+        expect(c().connect).toHaveBeenLastCalledWith('room-1', 'ch-1', expect.any(String), 'device-secret-xyz', undefined);
+    });
+
+    it('clears the retry offer when the meeting ends or the user joins something else', async () => {
+        const store = makePluginStore();
+        startConferenceConnection('room-1', 'ch-1', 'Alice', store);
+        await Promise.resolve();
+        c().trigger('connected', joinedEvent());
+        await Promise.resolve();
+        helpers.reg.clientConnectFactory = (): Promise<void> => Promise.reject(new SignalingError('server down'));
+
+        c().trigger('closed', {recoverable: true});
+        await flush();
+        for (let i = 0; i < 4; i++) {
+            // eslint-disable-next-line no-await-in-loop
+            await advanceAndFlush(5000);
+        }
+        expect(selectReconnectFailed(store.getState())?.roomID).toBe('room-1');
+        dispatched = [];
+
+        leaveEndedMeeting('room-1');
+
+        expect(selectReconnectFailed(store.getState())).toBeNull();
+        expect(dispatched).toContainEqual({type: 'opentalk/session/reconnect_failed_cleared'});
+        expect(dispatched).toContainEqual({type: 'opentalk/notice/cleared'});
     });
 
     it('offers to reconnect the account when the host rejoin finds the OpenTalk connection dead', async () => {
@@ -867,7 +965,12 @@ describe('auto rejoin', () => {
         expect(c()).toBe(last);
         expect(reconnectAttempts()).toHaveLength(0);
         expect(notices().map((n) => n.payload?.message)).toEqual(['The meeting connection keeps dropping. Join again once it is stable.']);
+        expect(notices()[0]?.payload?.action).toBe('rejoin');
         expect(dispatched.map((a) => a.type)).toContain('opentalk/session/disconnected');
+        expect(dispatched).toContainEqual({
+            type: 'opentalk/session/reconnect_failed',
+            payload: {reason: {channelID: 'ch-1', roomID: 'room-1', reason: 'too_many_drops'}},
+        });
     });
 
     it('allows drops that are spread out over time', async () => {
@@ -1504,8 +1607,7 @@ describe('activeConferenceChannelID', () => {
         await flush();
 
         const session = selectSession(store.getState());
-        expect(session).toMatchObject({status: 'idle', reconnectAttempt: 1});
-        expect(session.channelID).toBeUndefined();
+        expect(session).toMatchObject({status: 'reconnecting', reconnectAttempt: 1, channelID: 'ch-1', roomID: 'room-1'});
         expect(activeConferenceChannelID()).toBe('ch-1');
         expect(activeConferenceRoomID()).toBe('room-1');
     });
