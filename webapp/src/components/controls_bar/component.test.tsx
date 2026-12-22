@@ -1,3 +1,6 @@
+import {readFileSync} from 'fs';
+import {resolve} from 'path';
+
 import {render, screen, fireEvent} from '@testing-library/react';
 import {Provider} from 'react-redux';
 import {createStore} from 'redux';
@@ -356,5 +359,11 @@ describe('ControlsBar', () => {
     it('keeps the hangup button in the destructive accent class with an enabled test id', () => {
         renderBar(makeStore());
         expect(screen.getByTestId('controls-leave')).toHaveClass('ot-control--danger');
+    });
+
+    it('keeps the expanded hang-up control in the danger style at rest', () => {
+        const css = readFileSync(resolve(__dirname, 'component.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '').replace(/\s+/g, ' ');
+        expect(css).toContain('.ot-controls-bar--expanded .ot-control:not(.ot-control--danger) { background-color: rgba(var(--button-color-rgb), 0.08); }');
+        expect(css).toContain('.ot-control--danger, .ot-control--danger:hover:not(:disabled) { background-color: var(--ot-accent-danger-bg); color: var(--ot-accent-danger-fg); }');
     });
 });

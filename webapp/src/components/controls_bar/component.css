@@ -42,7 +42,7 @@
     transition: background-color var(--ot-duration-quick) var(--ot-ease-transition), color var(--ot-duration-quick) var(--ot-ease-transition);
 }
 
-.ot-controls-bar--expanded .ot-control {
+.ot-controls-bar--expanded .ot-control:not(.ot-control--danger) {
     background-color: rgba(var(--button-color-rgb), 0.08);
 }
 
