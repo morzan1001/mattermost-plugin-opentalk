@@ -9,7 +9,7 @@ import NoticeStack from './component';
 
 import {PLUGIN_STATE_KEY} from '../../util/selectors';
 import {setChannelToastHosted} from '../channel_call_toast/slot';
-import type {WidgetAnchor} from '../incoming_call_modal/floating';
+import {clearNoticeRectVars, type WidgetAnchor} from '../incoming_call_modal/overlay_layout';
 
 const WIDGET_VARS: Record<keyof WidgetAnchor, string> = {
     left: '--ot-widget-left',
@@ -87,6 +87,7 @@ describe('NoticeStack', () => {
 
     afterEach(async () => {
         setWidgetVars({});
+        clearNoticeRectVars(document.documentElement.style);
         Object.defineProperty(document, 'fullscreenElement', {configurable: true, get: () => null});
         await act(async () => {
             document.getElementById('channel_view')?.remove();
@@ -355,6 +356,33 @@ describe('NoticeStack', () => {
         });
         expect(stack.style.left).toBe('0px');
         expect(stack.style.right).toBe('0px');
+    });
+
+    it('publishes its visible content box for ring and waiting-room placement and clears it on unmount', () => {
+        setViewport(600, 460);
+        addColumnElement('channel_view', rect(0, 600));
+        const {unmount} = renderStack({status: 'idle'});
+        const stack = screen.getByTestId('opentalk-notice-stack');
+        stack.getBoundingClientRect = () => ({
+            left: 0, right: 600, top: 52, bottom: 452, width: 600, height: 400, x: 0, y: 52, toJSON: () => ({}),
+        } as DOMRect);
+        const banner = screen.getByTestId('opentalk-notice-banner');
+        banner.getBoundingClientRect = () => ({
+            left: 0, right: 584, top: 52, bottom: 98, width: 584, height: 46, x: 0, y: 52, toJSON: () => ({}),
+        } as DOMRect);
+
+        act(() => {
+            window.dispatchEvent(new Event('resize'));
+        });
+        const style = document.documentElement.style;
+        expect(style.getPropertyValue('--ot-notice-top')).toBe('52px');
+        expect(style.getPropertyValue('--ot-notice-bottom')).toBe('98px');
+        expect(style.getPropertyValue('--ot-notice-left')).toBe('0px');
+        expect(style.getPropertyValue('--ot-notice-right')).toBe('600px');
+
+        unmount();
+        expect(style.getPropertyValue('--ot-notice-top')).toBe('');
+        expect(style.getPropertyValue('--ot-notice-bottom')).toBe('');
     });
 
     it('moves into the fullscreen call view, which hides everything else', () => {

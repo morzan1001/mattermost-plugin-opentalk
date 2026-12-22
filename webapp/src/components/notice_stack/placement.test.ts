@@ -1,6 +1,6 @@
 import {noticeStackPlacement, type NoticeStackInput} from './placement';
 
-import {WIDGET_HEADER_HEIGHT, type WidgetAnchor} from '../incoming_call_modal/floating';
+import {WIDGET_HEADER_HEIGHT, type WidgetAnchor} from '../incoming_call_modal/overlay_layout';
 
 const DESKTOP_COLUMN = {left: 329, width: 251, host: 'channel' as const};
 const MOBILE_COLUMN = {left: 0, width: 600, host: 'channel' as const};

@@ -5,7 +5,7 @@ import {useDispatch, useStore} from 'react-redux';
 
 import './ring_stack.css';
 
-import {ringStackPlacement, useWidgetAnchor} from './floating';
+import {ringStackPlacement, useOverlayLayout} from './floating';
 
 import {apiURL, dismissIncomingCall, type DismissReason} from '../../client/rest';
 import {startConferenceConnection, switchConference} from '../../conference/controller';
@@ -266,8 +266,8 @@ interface RingStackProps {
 export function RingStack({variant, calls, busyKey, onAccept, onDecline}: RingStackProps): ReactElement | null {
     const t = useT();
     const root = useOverlayRoot();
-    const anchor = useWidgetAnchor(variant === 'switch');
-    const [fit, setFit] = useState({height: 0, viewportHeight: window.innerHeight});
+    const layout = useOverlayLayout(variant === 'switch');
+    const [contentHeight, setContentHeight] = useState(0);
 
     // The stack height decides how far up the cards can sit; an observer update would land a frame late otherwise.
     const stackRef = useCallback((stack: HTMLDivElement | null) => {
@@ -276,8 +276,7 @@ export function RingStack({variant, calls, busyKey, onAccept, onDecline}: RingSt
         }
         const measure = () => {
             const height = stack.scrollHeight || stack.getBoundingClientRect().height;
-            const viewportHeight = window.innerHeight;
-            setFit((prev) => (prev.height === height && prev.viewportHeight === viewportHeight ? prev : {height, viewportHeight}));
+            setContentHeight((prev) => (prev === height ? prev : height));
         };
         measure();
         const observer = new ResizeObserver(() => flushSync(measure));
@@ -293,7 +292,11 @@ export function RingStack({variant, calls, busyKey, onAccept, onDecline}: RingSt
         return null;
     }
     const [full, ...older] = calls;
-    const placement = ringStackPlacement(variant, fit.viewportHeight, fit.height, anchor);
+    const anchor = layout.anchor;
+    const placement = ringStackPlacement(variant, layout.viewportHeight, contentHeight, anchor, {
+        viewportWidth: layout.viewportWidth,
+        notice: layout.notice,
+    });
 
     // A dismissed call leaves the stack while its request is in flight; only an action on a listed call locks the stack.
     const busyShown = busyKey !== null && calls.some((call) => callKey(call) === busyKey);

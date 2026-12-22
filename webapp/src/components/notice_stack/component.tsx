@@ -1,5 +1,5 @@
 import type {CSSProperties} from 'react';
-import {useEffect, useState} from 'react';
+import {useCallback, useEffect, useLayoutEffect, useState} from 'react';
 import ReactDOM from 'react-dom';
 import {useSelector} from 'react-redux';
 
@@ -14,6 +14,7 @@ import {EnableAudioPrompt} from '../audio_renderer/enable_audio_prompt';
 import ChannelCallToast from '../channel_call_toast/component';
 import {isChannelToastHosted} from '../channel_call_toast/slot';
 import {useWidgetAnchor} from '../incoming_call_modal/floating';
+import {clearNoticeRectVars, publishNoticeRect} from '../incoming_call_modal/overlay_layout';
 import NoticeBanner from '../notice_banner/component';
 import ReconnectingBanner from '../reconnecting_banner/component';
 
@@ -57,8 +58,82 @@ const NoticeStack: React.FC = () => {
         positionStyle.width = placement.width;
     }
 
+    const [contentHeight, setContentHeight] = useState(0);
+    const stackRef = useCallback((stack: HTMLDivElement | null) => {
+        if (!stack) {
+            return undefined;
+        }
+        let observer: ResizeObserver | undefined;
+        const children = new Set<Element>();
+        const observeChildren = () => {
+            if (!observer) {
+                return;
+            }
+            const next = new Set(Array.from(stack.children));
+            for (const child of next) {
+                if (!children.has(child)) {
+                    observer.observe(child);
+                    children.add(child);
+                }
+            }
+            for (const child of Array.from(children)) {
+                if (!next.has(child)) {
+                    observer.unobserve(child);
+                    children.delete(child);
+                }
+            }
+        };
+        const measure = () => {
+            const top = stack.getBoundingClientRect().top;
+            let bottom = top;
+            for (const child of Array.from(stack.children)) {
+                const rect = child.getBoundingClientRect();
+                if (rect.height > 0) {
+                    bottom = Math.max(bottom, rect.bottom + stack.scrollTop);
+                }
+            }
+            const height = Math.max(0, bottom - top);
+            setContentHeight((prev) => (prev === height ? prev : height));
+        };
+        if (typeof ResizeObserver !== 'undefined') {
+            observer = new ResizeObserver(measure);
+        }
+        observeChildren();
+        measure();
+        const mutations = new MutationObserver(() => {
+            observeChildren();
+            measure();
+        });
+        mutations.observe(stack, {childList: true, subtree: true});
+        window.addEventListener('resize', measure);
+        return () => {
+            observer?.disconnect();
+            mutations.disconnect();
+            window.removeEventListener('resize', measure);
+        };
+    }, []);
+
+    useLayoutEffect(() => {
+        const root = document.documentElement.style;
+        const bandHeight = Math.max(0, viewport.height - placement.top - placement.bottom);
+        const height = Math.min(contentHeight, bandHeight);
+        if (height <= 0) {
+            clearNoticeRectVars(root);
+            return;
+        }
+        publishNoticeRect(root, {
+            left: placement.left,
+            right: placement.left + placement.width,
+            top: placement.top,
+            bottom: placement.top + height,
+        });
+    }, [viewport.height, placement.top, placement.bottom, placement.left, placement.width, contentHeight]);
+
+    useEffect(() => () => clearNoticeRectVars(document.documentElement.style), []);
+
     return ReactDOM.createPortal(
         <div
+            ref={stackRef}
             data-testid='opentalk-notice-stack'
             data-host={column?.host ?? 'window'}
             className='ot-notice-stack ot-surface ot-z-widget'
