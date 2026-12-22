@@ -273,7 +273,7 @@ export class ConferenceRoom {
         const joined = new Promise<void>((resolve, reject) => {
             this.settleJoin = (err) => {
                 this.settleJoin = undefined;
-                clearTimeout(this.joinDeadline);
+                this.clearJoinDeadline();
                 if (err) {
                     reject(err);
                 } else {
@@ -451,7 +451,7 @@ export class ConferenceRoom {
             this.sendName = false;
 
             // Admission by a moderator can take any amount of time.
-            clearTimeout(this.joinDeadline);
+            this.clearJoinDeadline();
             this.emit('waiting');
         });
         listener.on(ModerationNamespace, 'sentToWaitingRoom', () => {
@@ -638,6 +638,7 @@ export class ConferenceRoom {
             return;
         }
         this.state = 'connected';
+        this.clearJoinDeadline();
         this.consentEnabled = 'consent' in p.enabledModules || md.consent !== undefined;
         this.self = {
             id: this.localId,
@@ -705,13 +706,18 @@ export class ConferenceRoom {
     }
 
     private armJoinDeadline(): void {
-        clearTimeout(this.joinDeadline);
+        this.clearJoinDeadline();
         this.joinDeadline = setTimeout(() => this.failJoin(new SignalingError('no join response from the signaling server')), JOIN_DEADLINE_MS);
+    }
+
+    private clearJoinDeadline(): void {
+        clearTimeout(this.joinDeadline);
+        this.joinDeadline = undefined;
     }
 
     private shutdown(): void {
         this.state = 'closed';
-        clearTimeout(this.joinDeadline);
+        this.clearJoinDeadline();
         this.rejectLivekitRequests('signaling closed');
         this.listener?.dispose();
         this.socket?.disconnect();
