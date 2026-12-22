@@ -1,3 +1,6 @@
+import {readFileSync} from 'fs';
+import {resolve} from 'path';
+
 import {render, screen, fireEvent} from '@testing-library/react';
 import {Provider} from 'react-redux';
 import {createStore} from 'redux';
@@ -195,6 +198,14 @@ describe('ParticipantMenu', () => {
         expect(kickItem).toHaveClass('ot-participant-menu__item--danger');
         expect(banItem).toHaveClass('ot-participant-menu__item--danger');
         expect(screen.getByTestId('participant-menu-mute-p1')).not.toHaveClass('ot-participant-menu__item--danger');
+    });
+
+    it('styles danger item states with the contrast-safe danger surface tokens', () => {
+        const css = readFileSync(resolve(__dirname, 'component.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
+        expect(css).toMatch(/\.ot-participant-menu__item--danger:hover:not\(:disabled\)\s*\{[^}]*background:\s*var\(--ot-accent-danger-bg-hover\);[^}]*color:\s*var\(--ot-accent-danger-fg\);/);
+        expect(css).toMatch(/\.ot-participant-menu__item--danger:active:not\(:disabled\)\s*\{[^}]*background:\s*var\(--ot-accent-danger-bg-active\);[^}]*color:\s*var\(--ot-accent-danger-fg\);/);
+        expect(css).toMatch(/\.ot-participant-menu__item--danger:focus-visible\s*\{[^}]*background:\s*var\(--ot-accent-danger-bg\);[^}]*color:\s*var\(--ot-accent-danger-fg\);/);
+        expect(css).not.toMatch(/--danger[^}]*var\(--error-text\)/);
     });
 
     it('omits the separator when no destructive item is offered', () => {

@@ -113,15 +113,19 @@
     color: var(--ot-accent-danger-text);
 }
 
-.ot-participant-menu__item--danger:hover:not(:disabled),
+.ot-participant-menu__item--danger:hover:not(:disabled) {
+    background: var(--ot-accent-danger-bg-hover);
+    color: var(--ot-accent-danger-fg);
+}
+
 .ot-participant-menu__item--danger:active:not(:disabled) {
-    background: var(--error-text);
-    color: var(--button-color);
+    background: var(--ot-accent-danger-bg-active);
+    color: var(--ot-accent-danger-fg);
 }
 
 .ot-participant-menu__item--danger:focus-visible {
-    background: var(--error-text);
-    color: var(--button-color);
+    background: var(--ot-accent-danger-bg);
+    color: var(--ot-accent-danger-fg);
     box-shadow: inset 0 0 0 2px rgba(var(--button-color-rgb), 0.16);
 }
 
