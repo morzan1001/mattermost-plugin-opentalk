@@ -1,0 +1,136 @@
+.ot-participant-menu__trigger {
+    position: absolute;
+    top: 4px;
+    right: 4px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 24px;
+    height: 24px;
+    padding: 0;
+    border: none;
+    border-radius: var(--ot-radius-s);
+    background: rgba(0, 0, 0, 0.45);
+    color: rgba(255, 255, 255, 0.92);
+    cursor: pointer;
+    transition: background-color var(--ot-duration-quick) var(--ot-ease-transition), color var(--ot-duration-quick) var(--ot-ease-transition);
+}
+
+.ot-participant-menu__trigger:hover {
+    background: rgba(0, 0, 0, 0.64);
+    color: #ffffff;
+}
+
+.ot-participant-menu__trigger:active {
+    background: rgba(0, 0, 0, 0.72);
+}
+
+.ot-participant-menu__trigger:focus-visible {
+    outline: 2px solid var(--sidebar-text-active-border);
+    outline-offset: 1px;
+}
+
+.ot-participant-menu {
+    position: fixed;
+    min-width: 180px;
+    max-width: min(496px, calc(100vw - 8px));
+    max-height: 80vh;
+    overflow-y: auto;
+    box-sizing: border-box;
+    padding: 8px 0;
+    border-radius: var(--ot-radius-s);
+    background: var(--ot-surface);
+    color: var(--ot-text);
+    box-shadow: var(--ot-shadow-menu), var(--ot-menu-ring);
+    font-family: var(--ot-font-family-body);
+    font-size: var(--ot-font-size-14);
+    line-height: var(--ot-line-height-20);
+}
+
+.ot-participant-menu__item {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    width: 100%;
+    min-height: 36px;
+    box-sizing: border-box;
+    padding: 6px 20px;
+    border: none;
+    border-radius: 0;
+    background: transparent;
+    color: var(--ot-text);
+    font-family: inherit;
+    font-size: var(--ot-font-size-14);
+    line-height: var(--ot-line-height-20);
+    text-align: left;
+    white-space: nowrap;
+    cursor: pointer;
+    transition: background-color var(--ot-duration-quick) var(--ot-ease-transition), color var(--ot-duration-quick) var(--ot-ease-transition);
+}
+
+.ot-participant-menu__item:hover:not(:disabled) {
+    background: var(--ot-hover-bg);
+}
+
+.ot-participant-menu__item:active:not(:disabled) {
+    background: var(--ot-active-bg);
+}
+
+/* The inset ring is the menu-item focus indicator; the global outline would double it. */
+.ot-participant-menu__item:focus-visible {
+    outline: none !important;
+    background: var(--ot-surface);
+    box-shadow: inset 0 0 0 2px var(--sidebar-text-active-border);
+}
+
+.ot-participant-menu__item:disabled {
+    color: var(--ot-text-disabled);
+    cursor: not-allowed;
+}
+
+.ot-participant-menu .ot-participant-menu__icon {
+    flex-shrink: 0;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 18px;
+    height: 18px;
+    color: inherit;
+    opacity: 0.64;
+    transition: opacity var(--ot-duration-quick) var(--ot-ease-transition);
+}
+
+.ot-participant-menu__item:not(.ot-participant-menu__item--danger):hover:not(:disabled) .ot-participant-menu__icon {
+    opacity: 0.8;
+}
+
+.ot-participant-menu__item:disabled .ot-participant-menu__icon,
+.ot-participant-menu__item--danger .ot-participant-menu__icon {
+    opacity: 1;
+}
+
+.ot-participant-menu__item--danger {
+    color: var(--ot-accent-danger-text);
+}
+
+.ot-participant-menu__item--danger:hover:not(:disabled),
+.ot-participant-menu__item--danger:active:not(:disabled) {
+    background: var(--error-text);
+    color: var(--button-color);
+}
+
+.ot-participant-menu__item--danger:focus-visible {
+    background: var(--error-text);
+    color: var(--button-color);
+    box-shadow: inset 0 0 0 2px rgba(var(--button-color-rgb), 0.16);
+}
+
+.ot-participant-menu__item--danger:disabled {
+    color: var(--ot-text-disabled);
+}
+
+.ot-participant-menu__separator {
+    height: 1px;
+    margin: 4px 0;
+    background: var(--ot-border-color);
+}
