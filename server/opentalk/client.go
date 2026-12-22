@@ -4,6 +4,7 @@ package opentalk
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -134,6 +135,12 @@ type errorBody struct {
 }
 
 func (c *Client) do(method, path, token string, body, out any) error {
+	return c.doWithContext(context.Background(), method, path, token, body, out)
+}
+
+func (c *Client) doWithContext(ctx context.Context, method, path, token string, body, out any) error {
+	ctx, cancel := context.WithTimeout(ctx, defaultTimeout)
+	defer cancel()
 	var reqBody io.Reader
 	if body != nil {
 		raw, err := json.Marshal(body)
@@ -143,7 +150,7 @@ func (c *Client) do(method, path, token string, body, out any) error {
 		reqBody = bytes.NewReader(raw)
 	}
 
-	req, err := http.NewRequest(method, c.BaseURL+path, reqBody)
+	req, err := http.NewRequestWithContext(ctx, method, c.BaseURL+path, reqBody)
 	if err != nil {
 		return fmt.Errorf("build request: %w", err)
 	}

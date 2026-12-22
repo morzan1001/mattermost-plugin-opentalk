@@ -105,6 +105,20 @@ func newUnconfiguredPlugin() *Plugin {
 	return p
 }
 
+func TestPlugin_ConnectionManagersDetectAConfigurationChange(t *testing.T) {
+	p := &Plugin{store: store.New(&plugintest.API{})}
+	cfg := &Configuration{TokenEncryptionKey: "0123456789abcdef0123456789abcdef"}
+	first := &runtimeConfig{cfg: cfg, generation: 1}
+	p.runtime.Store(first)
+	m := p.connections(first)
+	assert.False(t, m.ConfigChanged())
+
+	second := &runtimeConfig{cfg: cfg, generation: 2}
+	p.runtime.Store(second)
+	assert.True(t, m.ConfigChanged())
+	assert.False(t, p.connections(second).ConfigChanged())
+}
+
 func TestPlugin_ServeHTTPWithoutAConfigurationAnswersWithACode(t *testing.T) {
 	p := newUnconfiguredPlugin()
 	rr := httptest.NewRecorder()
@@ -177,6 +191,8 @@ func TestPlugin_UserHasBeenDeactivated(t *testing.T) {
 		api := &plugintest.API{}
 		api.On("KVGet", store.UserInfoKey("u1")).Return([]byte(nil), (*model.AppError)(nil))
 		api.On("KVGet", store.DeviceFlowKey("u1")).Return([]byte(nil), (*model.AppError)(nil))
+		api.On("KVSetWithOptions", mock.Anything, mock.Anything, mock.Anything).Return(true, (*model.AppError)(nil))
+		api.On("KVSetWithExpiry", mock.Anything, mock.Anything, mock.Anything).Return((*model.AppError)(nil))
 		api.On("KVDelete", store.UserInfoKey("u1")).Return((*model.AppError)(nil))
 		api.On("PublishWebSocketEvent", "user_connected_state", map[string]any{"mm_user_id": "u1", "connected": false},
 			&model.WebsocketBroadcast{UserId: "u1"}).Return()

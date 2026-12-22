@@ -133,6 +133,8 @@ func TestConnect_NoticesAlreadyConnected(t *testing.T) {
 func TestDisconnect_DeletesAndBroadcasts(t *testing.T) {
 	api := &plugintest.API{}
 	api.On("KVGet", mock.AnythingOfType("string")).Return([]byte(nil), nil)
+	api.On("KVSetWithOptions", mock.Anything, mock.Anything, mock.Anything).Return(true, nil)
+	api.On("KVSetWithExpiry", mock.Anything, mock.Anything, mock.Anything).Return(nil)
 	api.On("KVDelete", mock.AnythingOfType("string")).Return(nil)
 	api.On("PublishWebSocketEvent", "user_connected_state",
 		mock.MatchedBy(func(p map[string]any) bool {

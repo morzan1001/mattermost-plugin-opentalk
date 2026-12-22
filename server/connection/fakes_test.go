@@ -44,6 +44,8 @@ type fakeAPI struct {
 	users  map[string]*model.User
 	// failSet makes plain and atomic writes to this key fail.
 	failSet string
+	// failGet makes reads of this key fail.
+	failGet string
 }
 
 func newFakeAPI() *fakeAPI {
@@ -53,6 +55,9 @@ func newFakeAPI() *fakeAPI {
 func (f *fakeAPI) KVGet(key string) ([]byte, *model.AppError) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if key == f.failGet {
+		return nil, model.NewAppError("KVGet", "test.kv_failure", nil, "", http.StatusInternalServerError)
+	}
 	return f.kv[key], nil
 }
 
@@ -314,8 +319,10 @@ type fakeController struct {
 	status  int
 	header  http.Header
 	body    string
-	// hold, if set, delays every answer until it is closed.
+	// hold, if set, delays every answer until it is closed or the request is cancelled.
 	hold chan struct{}
+	// entered, if set, receives a signal when a request reaches the handler.
+	entered chan struct{}
 }
 
 func newFakeController(t *testing.T) *fakeController {
@@ -328,9 +335,20 @@ func newFakeController(t *testing.T) *fakeController {
 	f.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		f.mu.Lock()
 		hold := f.hold
+		entered := f.entered
 		f.mu.Unlock()
+		if entered != nil {
+			select {
+			case entered <- struct{}{}:
+			default:
+			}
+		}
 		if hold != nil {
-			<-hold
+			select {
+			case <-hold:
+			case <-r.Context().Done():
+				return
+			}
 		}
 		f.mu.Lock()
 		defer f.mu.Unlock()

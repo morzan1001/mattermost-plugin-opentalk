@@ -1,6 +1,7 @@
 package store
 
 import (
+	cryptorand "crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -90,6 +91,30 @@ func (s *Store) LoadUserInfo(encKey []byte, mmUserID string) (*UserInfo, []byte,
 		return nil, nil, fmt.Errorf("unmarshal UserInfo: %w", err)
 	}
 	return &info, encrypted, nil
+}
+
+const connectionRevisionPrefix = "connection_revision_"
+
+func ConnectionRevisionKey(mmUserID string) string {
+	return hashKey(connectionRevisionPrefix, mmUserID)
+}
+
+// LoadConnectionRevision returns the user's current revision marker, or nil when no connection was removed yet.
+func (s *Store) LoadConnectionRevision(mmUserID string) ([]byte, error) {
+	raw, err := s.Get(ConnectionRevisionKey(mmUserID))
+	if errors.Is(err, ErrNotFound) {
+		return nil, nil
+	}
+	return raw, err
+}
+
+// BumpConnectionRevision invalidates creates that captured an earlier revision, including when no connection was stored.
+func (s *Store) BumpConnectionRevision(mmUserID string) error {
+	token := make([]byte, 16)
+	if _, err := cryptorand.Read(token); err != nil {
+		return fmt.Errorf("generate connection revision: %w", err)
+	}
+	return s.Set(ConnectionRevisionKey(mmUserID), token, 0)
 }
 
 func (s *Store) DeleteUserInfo(mmUserID string) error {

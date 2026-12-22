@@ -82,9 +82,10 @@ func validateSiteURL(siteURL string) error {
 
 // runtimeConfig is published as one value, so no caller pairs a configuration with clients built from another one.
 type runtimeConfig struct {
-	cfg      *Configuration
-	openTalk *opentalk.Client
-	oidc     *oidc.Client
+	cfg        *Configuration
+	openTalk   *opentalk.Client
+	oidc       *oidc.Client
+	generation uint64
 }
 
 func (p *Plugin) getConfiguration() *Configuration {
@@ -109,6 +110,14 @@ func (p *Plugin) OnConfigurationChange() error {
 		return fmt.Errorf("invalid plugin configuration: %w", err)
 	}
 
+	previous := p.runtime.Load()
+	changed := previous == nil || *previous.cfg != *configuration
+	var generation uint64
+	if previous != nil && !changed {
+		generation = previous.generation
+	} else {
+		generation = p.configGeneration.Add(1)
+	}
 	rc := &runtimeConfig{
 		cfg:      configuration,
 		openTalk: opentalk.NewClient(configuration.OpenTalkControllerURL),
@@ -119,9 +128,10 @@ func (p *Plugin) OnConfigurationChange() error {
 			RedirectURL:  fmt.Sprintf("%s/plugins/%s/oauth/callback", siteURL, pluginID),
 			Scopes:       splitScopes(configuration.OIDCScopes),
 		}),
+		generation: generation,
 	}
-	previous := p.runtime.Swap(rc)
-	if previous != nil && *previous.cfg != *configuration {
+	p.runtime.Swap(rc)
+	if previous != nil && changed {
 		p.deviceFlows.CancelAll()
 	}
 

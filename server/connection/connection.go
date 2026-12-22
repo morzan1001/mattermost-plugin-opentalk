@@ -3,6 +3,7 @@
 package connection
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -12,6 +13,7 @@ import (
 
 	"github.com/mattermost/mattermost/server/public/model"
 	"github.com/mattermost/mattermost/server/public/plugin"
+	"github.com/mattermost/mattermost/server/public/pluginapi/cluster"
 	"golang.org/x/oauth2"
 
 	"github.com/morzan1001/mattermost-plugin-opentalk/server/oidc"
@@ -30,6 +32,15 @@ var (
 	ErrNoRefreshToken = errors.New("identity provider issued no refresh token")
 	// ErrIdentityMismatch means the OpenTalk account's email differs from the Mattermost user's.
 	ErrIdentityMismatch = errors.New("OpenTalk account belongs to another email address")
+	// ErrUserDeactivated means the Mattermost user was deactivated before the sign-in completed.
+	ErrUserDeactivated = errors.New("mattermost user is deactivated")
+	// ErrConnectSuperseded means a disconnect or another connect changed the stored connection during the sign-in.
+	ErrConnectSuperseded = errors.New("OpenTalk connection changed during the sign-in")
+)
+
+var (
+	errConfigChanged      = errors.New("plugin configuration changed during the sign-in")
+	errDeviceFlowReplaced = errors.New("device connect flow was replaced")
 )
 
 const connectedStateEvent = "user_connected_state"
@@ -43,6 +54,8 @@ type Manager struct {
 	// RequireMatchingEmail refuses a connect whose OpenTalk email is not the Mattermost user's email.
 	RequireMatchingEmail bool
 	DeviceFlows          *DeviceFlows
+	// ConfigChanged reports whether the runtime configuration this Manager was built with was replaced.
+	ConfigChanged func() bool
 }
 
 // Load returns the user's usable connection. A record that no longer decrypts or was issued by
@@ -87,21 +100,62 @@ func (m *Manager) drop(mmUserID string, raw []byte, cause error) error {
 
 // CompleteConnect binds the tokens of a finished sign-in to mmUserID, replacing any earlier connection.
 func (m *Manager) CompleteConnect(ctx context.Context, mmUserID string, tok *oauth2.Token, info *oidc.UserInfo) error {
+	return m.completeConnect(ctx, mmUserID, tok, info, nil)
+}
+
+type deviceCompletion struct {
+	revision []byte
+	current  func() (bool, error)
+}
+
+func (m *Manager) completeConnect(ctx context.Context, mmUserID string, tok *oauth2.Token, info *oidc.UserInfo, device *deviceCompletion) error {
 	if tok.RefreshToken == "" {
 		m.API.LogError("[opentalk] the IdP issued no refresh token; grant the offline_access scope to the plugin's OIDC client", "user", mmUserID)
 		return ErrNoRefreshToken
 	}
-	profile, err := m.verify(mmUserID, tok, info)
+	revision, err := m.connectRevision(mmUserID, device)
+	if err != nil {
+		m.revokeUnstored(ctx, mmUserID, tok)
+		return fmt.Errorf("read connection revision: %w", err)
+	}
+	prev, err := m.storedRaw(mmUserID)
+	if err != nil {
+		m.revokeUnstored(ctx, mmUserID, tok)
+		return fmt.Errorf("read stored OpenTalk connection: %w", err)
+	}
+	profile, err := m.verify(ctx, mmUserID, tok, info)
 	if err != nil {
 		m.revokeUnstored(ctx, mmUserID, tok)
 		return err
+	}
+	if ctx.Err() != nil {
+		m.revokeUnstored(ctx, mmUserID, tok)
+		return ctx.Err()
 	}
 	if !grantsOfflineAccess(tok) {
 		m.API.LogWarn("[opentalk] the IdP did not grant offline_access; the connection ends with the user's IdP session",
 			"user", mmUserID, "scope", tok.Extra("scope"))
 	}
 
-	err = m.Store.SaveUserInfo(m.EncryptionKey, &store.UserInfo{
+	lock, err := cluster.NewMutex(m.API, store.UserInfoKey(mmUserID))
+	if err != nil {
+		m.revokeUnstored(ctx, mmUserID, tok)
+		return err
+	}
+	if lockErr := lock.LockWithContext(ctx); lockErr != nil {
+		m.revokeUnstored(ctx, mmUserID, tok)
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		return fmt.Errorf("wait for the connection lock: %w", lockErr)
+	}
+	defer lock.Unlock()
+
+	if completionErr := m.checkCompletion(ctx, mmUserID, device, revision); completionErr != nil {
+		m.revokeUnstored(ctx, mmUserID, tok)
+		return completionErr
+	}
+	saved, err := m.Store.SaveUserInfoCAS(m.EncryptionKey, &store.UserInfo{
 		MattermostUserID: mmUserID,
 		Issuer:           m.OIDC.Issuer(),
 		ClientID:         m.OIDC.ClientID(),
@@ -112,37 +166,93 @@ func (m *Manager) CompleteConnect(ctx context.Context, mmUserID string, tok *oau
 		RefreshToken:     tok.RefreshToken,
 		AccessExpiry:     tok.Expiry,
 		ConnectedAt:      time.Now().UTC(),
-	})
+	}, prev)
 	if err != nil {
 		m.revokeUnstored(ctx, mmUserID, tok)
 		return fmt.Errorf("store OpenTalk connection: %w", err)
+	}
+	if !saved {
+		m.revokeUnstored(ctx, mmUserID, tok)
+		return fmt.Errorf("%w: the stored connection changed", ErrConnectSuperseded)
 	}
 	m.API.LogInfo("[opentalk] connected to OpenTalk", "user", mmUserID, "sub", info.Sub, "opentalk_user", profile.ID)
 	m.broadcast(mmUserID, map[string]any{"connected": true, "email": info.Email})
 	return nil
 }
 
+func (m *Manager) connectRevision(mmUserID string, device *deviceCompletion) ([]byte, error) {
+	if device != nil {
+		return device.revision, nil
+	}
+	return m.Store.LoadConnectionRevision(mmUserID)
+}
+
+// storedRaw returns the stored record as the CAS precondition; an undecryptable record is replaced.
+func (m *Manager) storedRaw(mmUserID string) ([]byte, error) {
+	_, raw, err := m.Store.LoadUserInfo(m.EncryptionKey, mmUserID)
+	switch {
+	case err == nil, errors.Is(err, store.ErrUndecryptable):
+		return raw, nil
+	case errors.Is(err, store.ErrNotFound):
+		return nil, nil
+	default:
+		return nil, err
+	}
+}
+
+func (m *Manager) checkCompletion(ctx context.Context, mmUserID string, device *deviceCompletion, revision []byte) error {
+	if m.configChanged() {
+		return fmt.Errorf("%w: plugin settings changed", errConfigChanged)
+	}
+	if device != nil && device.current != nil {
+		current, err := device.current()
+		if err != nil {
+			return fmt.Errorf("check device connect flow: %w", err)
+		}
+		if !current {
+			return errDeviceFlowReplaced
+		}
+	}
+	currentRevision, err := m.Store.LoadConnectionRevision(mmUserID)
+	if err != nil {
+		return fmt.Errorf("read connection revision: %w", err)
+	}
+	if !bytes.Equal(currentRevision, revision) {
+		return ErrConnectSuperseded
+	}
+	if err := m.ensureUserActive(mmUserID); err != nil {
+		return err
+	}
+	// Re-checked immediately before storing: a cancel or settings change may land while the lock is acquired.
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	if m.configChanged() {
+		return fmt.Errorf("%w: plugin settings changed", errConfigChanged)
+	}
+	return nil
+}
+
+func (m *Manager) configChanged() bool {
+	return m.ConfigChanged != nil && m.ConfigChanged()
+}
+
 // revokeUnstored ends the IdP session of tokens the plugin does not keep, so it does not outlive the attempt.
 func (m *Manager) revokeUnstored(ctx context.Context, mmUserID string, tok *oauth2.Token) {
-	if err := m.OIDC.RevokeRefreshToken(ctx, tok.RefreshToken); err != nil {
+	if tok == nil || tok.RefreshToken == "" {
+		return
+	}
+	if err := m.OIDC.RevokeRefreshToken(context.WithoutCancel(ctx), tok.RefreshToken); err != nil {
 		m.API.LogWarn("[opentalk] revoking the refresh token of a refused connect failed", "user", mmUserID, "err", err.Error())
 	}
 }
 
 // verify ties the sign-in to the Mattermost user and checks that the controller accepts the token.
-func (m *Manager) verify(mmUserID string, tok *oauth2.Token, info *oidc.UserInfo) (*opentalk.UserProfile, error) {
-	if m.RequireMatchingEmail {
-		user, appErr := m.API.GetUser(mmUserID)
-		if appErr != nil {
-			return nil, fmt.Errorf("load Mattermost user: %w", appErr)
-		}
-		if !strings.EqualFold(user.Email, info.Email) {
-			m.API.LogWarn("[opentalk] refused a connect: the OpenTalk account's email is not the Mattermost user's",
-				"user", mmUserID, "sub", info.Sub)
-			return nil, ErrIdentityMismatch
-		}
+func (m *Manager) verify(ctx context.Context, mmUserID string, tok *oauth2.Token, info *oidc.UserInfo) (*opentalk.UserProfile, error) {
+	if err := m.checkUser(mmUserID, info); err != nil {
+		return nil, err
 	}
-	profile, err := m.OpenTalk.GetMe(tok.AccessToken)
+	profile, err := m.OpenTalk.GetMe(ctx, tok.AccessToken)
 	if opentalk.KindOf(err) == opentalk.KindTokenRejected {
 		m.API.LogError("[opentalk] the OpenTalk controller rejected a token fresh from the IdP; check that the plugin's Keycloak client "+
 			"puts the controller's client ID into the token audience and that OIDC Authority matches the controller's issuer",
@@ -152,7 +262,38 @@ func (m *Manager) verify(mmUserID string, tok *oauth2.Token, info *oidc.UserInfo
 	if err != nil {
 		return nil, fmt.Errorf("check token with the OpenTalk controller: %w", err)
 	}
+	if err := m.checkUser(mmUserID, info); err != nil {
+		return nil, err
+	}
 	return profile, nil
+}
+
+func (m *Manager) checkUser(mmUserID string, info *oidc.UserInfo) error {
+	user, appErr := m.API.GetUser(mmUserID)
+	if appErr != nil {
+		return fmt.Errorf("load Mattermost user: %w", appErr)
+	}
+	if user == nil || user.DeleteAt != 0 {
+		m.API.LogWarn("[opentalk] refused a connect: the Mattermost user is deactivated", "user", mmUserID)
+		return ErrUserDeactivated
+	}
+	if m.RequireMatchingEmail && !strings.EqualFold(user.Email, info.Email) {
+		m.API.LogWarn("[opentalk] refused a connect: the OpenTalk account's email is not the Mattermost user's",
+			"user", mmUserID, "sub", info.Sub)
+		return ErrIdentityMismatch
+	}
+	return nil
+}
+
+func (m *Manager) ensureUserActive(mmUserID string) error {
+	user, appErr := m.API.GetUser(mmUserID)
+	if appErr != nil {
+		return fmt.Errorf("load Mattermost user: %w", appErr)
+	}
+	if user == nil || user.DeleteAt != 0 {
+		return ErrUserDeactivated
+	}
+	return nil
 }
 
 // grantsOfflineAccess reports false only when the IdP names the granted scopes and offline_access is missing.
@@ -164,11 +305,24 @@ func grantsOfflineAccess(tok *oauth2.Token) bool {
 // Disconnect ends the IdP session of the stored refresh token (best effort) and removes the connection,
 // after cancelling a device connect that would bring it back.
 func (m *Manager) Disconnect(ctx context.Context, mmUserID string) error {
-	if err := m.CancelDeviceConnect(mmUserID); err != nil {
-		return fmt.Errorf("cancel the pending device connect: %w", err)
+	if err := m.abortDeviceConnect(mmUserID); err != nil {
+		m.API.LogWarn("[opentalk] cancelling a pending device connect failed; continuing with the disconnect",
+			"user", mmUserID, "err", err.Error())
+	}
+	lock, err := cluster.NewMutex(m.API, store.UserInfoKey(mmUserID))
+	if err != nil {
+		return err
+	}
+	if err := lock.LockWithContext(ctx); err != nil {
+		return fmt.Errorf("wait for the connection lock: %w", err)
+	}
+	defer lock.Unlock()
+
+	if err := m.Store.BumpConnectionRevision(mmUserID); err != nil {
+		return fmt.Errorf("invalidate in-flight connects: %w", err)
 	}
 	if info, _, err := m.Store.LoadUserInfo(m.EncryptionKey, mmUserID); err == nil && m.issuedHere(info) {
-		if rErr := m.OIDC.RevokeRefreshToken(ctx, info.RefreshToken); rErr != nil {
+		if rErr := m.OIDC.RevokeRefreshToken(context.WithoutCancel(ctx), info.RefreshToken); rErr != nil {
 			m.API.LogWarn("[opentalk] revoking the refresh token failed; its IdP session stays until it expires",
 				"user", mmUserID, "err", rErr.Error())
 		}

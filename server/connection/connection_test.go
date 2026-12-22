@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -157,6 +158,7 @@ func TestAccessToken_FailedSaveAfterRotationIsAnError(t *testing.T) {
 	require.Len(t, api.errors, 1)
 	assert.Contains(t, api.errors[0], "refresh_token_rotated")
 	assert.Contains(t, api.errors[0], user)
+	assert.Equal(t, []string{"rotated-rt"}, idp.revoked(), "the rotated token must not stay alive when it could not be stored")
 }
 
 // A request cancelled while the IdP rotates the refresh token must not lose the rotated one.
@@ -190,6 +192,7 @@ func TestAccessToken_DisconnectDuringRefreshIsNotUndone(t *testing.T) {
 
 	require.ErrorIs(t, err, ErrNotConnected)
 	assert.False(t, api.has(store.UserInfoKey(user)), "the refreshed tokens must not bring the record back")
+	assert.Equal(t, []string{"rotated-rt"}, idp.revoked())
 }
 
 func TestAccessToken_WaitsForAnotherNodesRefresh(t *testing.T) {
@@ -378,6 +381,235 @@ func TestCompleteConnect_WarnsWithoutOfflineAccess(t *testing.T) {
 	assert.Contains(t, api.warns[0], "offline_access")
 }
 
+func TestAccessToken_SaveConflictRevokesTheRotatedTokenUnlessStored(t *testing.T) {
+	t.Run("another token is stored", func(t *testing.T) {
+		api := newFakeAPI()
+		idp := newFakeIdP(t)
+		m := newManager(api, idp)
+		seed(t, m, user, "expired", "rt-1", -time.Minute)
+		idp.token = func(w http.ResponseWriter, rt string) {
+			require.NoError(t, m.Store.SaveUserInfo(encKey, &store.UserInfo{
+				MattermostUserID: user, Issuer: m.OIDC.Issuer(), ClientID: m.OIDC.ClientID(),
+				AccessToken: "other-at", RefreshToken: "other-rt", AccessExpiry: time.Now().Add(5 * time.Minute),
+			}))
+			issue("fresh", "rotated-rt")(w, rt)
+		}
+
+		var got string
+		require.NoError(t, m.WithAccessToken(context.Background(), user, func(tok string) error { got = tok; return nil }))
+
+		assert.Equal(t, "other-at", got)
+		assert.Equal(t, []string{"rotated-rt"}, idp.revoked())
+		assert.Equal(t, "other-rt", stored(t, m, user).RefreshToken)
+	})
+
+	t.Run("the same token is stored", func(t *testing.T) {
+		api := newFakeAPI()
+		idp := newFakeIdP(t)
+		m := newManager(api, idp)
+		seed(t, m, user, "expired", "rt-1", -time.Minute)
+		idp.token = func(w http.ResponseWriter, rt string) {
+			require.NoError(t, m.Store.SaveUserInfo(encKey, &store.UserInfo{
+				MattermostUserID: user, Issuer: m.OIDC.Issuer(), ClientID: m.OIDC.ClientID(),
+				AccessToken: "fresh", RefreshToken: "rotated-rt", AccessExpiry: time.Now().Add(5 * time.Minute),
+			}))
+			issue("fresh", "rotated-rt")(w, rt)
+		}
+
+		var got string
+		require.NoError(t, m.WithAccessToken(context.Background(), user, func(tok string) error { got = tok; return nil }))
+
+		assert.Equal(t, "fresh", got)
+		assert.Empty(t, idp.revoked(), "a token that is stored after all must not be revoked")
+	})
+}
+
+func TestDisconnect_WaitsForTheConnectionLock(t *testing.T) {
+	api := newFakeAPI()
+	idp := newFakeIdP(t)
+	m := newManager(api, idp)
+	seed(t, m, user, "at", "offline-rt", time.Hour)
+	lockKey := "mutex_" + store.UserInfoKey(user)
+	api.kv[lockKey] = []byte{1}
+
+	done := make(chan error, 1)
+	go func() { done <- m.Disconnect(context.Background(), user) }()
+	select {
+	case err := <-done:
+		t.Fatalf("disconnect ignored another node's connection lock: %v", err)
+	case <-time.After(200 * time.Millisecond):
+	}
+	assert.True(t, api.has(store.UserInfoKey(user)))
+	assert.Nil(t, api.KVDelete(lockKey))
+
+	select {
+	case err := <-done:
+		require.NoError(t, err)
+	case <-time.After(10 * time.Second):
+		t.Fatal("disconnect did not proceed after the lock was released")
+	}
+	assert.Equal(t, []string{"offline-rt"}, idp.revoked())
+	assert.False(t, api.has(store.UserInfoKey(user)))
+}
+
+func TestCompleteConnect_RejectsDeactivatedUserWithoutEmailCheck(t *testing.T) {
+	api := newFakeAPI()
+	idp := newFakeIdP(t)
+	ctl := newFakeController(t)
+	m := newConnectingManager(t, api, idp, ctl)
+	m.RequireMatchingEmail = false
+	api.users[user].DeleteAt = 123
+
+	err := m.CompleteConnect(context.Background(), user, signIn("rt"), alice)
+
+	require.ErrorIs(t, err, ErrUserDeactivated)
+	assert.False(t, api.has(store.UserInfoKey(user)))
+	assert.Equal(t, []string{"rt"}, idp.revoked())
+	assert.Empty(t, ctl.bearers)
+	assert.Empty(t, api.connectedEvents())
+}
+
+func TestCompleteConnect_RejectsDeactivationDuringControllerCheck(t *testing.T) {
+	api := newFakeAPI()
+	idp := newFakeIdP(t)
+	ctl := newFakeController(t)
+	m := newConnectingManager(t, api, idp, ctl)
+	release, entered := holdController(t, ctl)
+	result := make(chan error, 1)
+	go func() { result <- m.CompleteConnect(context.Background(), user, signIn("rt"), alice) }()
+	waitEntered(t, entered)
+
+	api.mu.Lock()
+	api.users[user].DeleteAt = 99
+	api.mu.Unlock()
+	release()
+
+	require.ErrorIs(t, <-result, ErrUserDeactivated)
+	assert.False(t, api.has(store.UserInfoKey(user)))
+	assert.Equal(t, []string{"rt"}, idp.revoked())
+	assert.Empty(t, api.connectedEvents())
+}
+
+func TestCompleteConnect_RefusesWhenDisconnectedDuringControllerCheck(t *testing.T) {
+	for _, seeded := range []bool{false, true} {
+		name := "no earlier connection"
+		if seeded {
+			name = "earlier connection exists"
+		}
+		t.Run(name, func(t *testing.T) {
+			api := newFakeAPI()
+			idp := newFakeIdP(t)
+			ctl := newFakeController(t)
+			m := newConnectingManager(t, api, idp, ctl)
+			if seeded {
+				seed(t, m, user, "old", "old-rt", time.Hour)
+			}
+			release, entered := holdController(t, ctl)
+			result := make(chan error, 1)
+			go func() { result <- m.CompleteConnect(context.Background(), user, signIn("new-rt"), alice) }()
+			waitEntered(t, entered)
+
+			require.NoError(t, m.Disconnect(context.Background(), user))
+			release()
+
+			require.ErrorIs(t, <-result, ErrConnectSuperseded)
+			assert.False(t, api.has(store.UserInfoKey(user)))
+			assert.Contains(t, idp.revoked(), "new-rt")
+			events := api.connectedEvents()
+			require.Len(t, events, 1)
+			assert.Equal(t, false, events[0].payload["connected"])
+		})
+	}
+}
+
+func TestCompleteConnect_RefusesWhenAnotherConnectStoredDuringCheck(t *testing.T) {
+	api := newFakeAPI()
+	idp := newFakeIdP(t)
+	ctl := newFakeController(t)
+	m := newConnectingManager(t, api, idp, ctl)
+	release, entered := holdController(t, ctl)
+	result := make(chan error, 1)
+	go func() { result <- m.CompleteConnect(context.Background(), user, signIn("new-rt"), alice) }()
+	waitEntered(t, entered)
+
+	require.NoError(t, m.Store.SaveUserInfo(encKey, &store.UserInfo{
+		MattermostUserID: user, Issuer: m.OIDC.Issuer(), ClientID: m.OIDC.ClientID(),
+		AccessToken: "other-at", RefreshToken: "other-rt", AccessExpiry: time.Now().Add(time.Hour),
+	}))
+	release()
+
+	require.ErrorIs(t, <-result, ErrConnectSuperseded)
+	assert.Equal(t, []string{"new-rt"}, idp.revoked())
+	assert.Equal(t, "other-rt", stored(t, m, user).RefreshToken)
+	assert.Empty(t, api.connectedEvents())
+}
+
+func TestCompleteConnect_RefusesAConfigurationChangeDuringCheck(t *testing.T) {
+	api := newFakeAPI()
+	idp := newFakeIdP(t)
+	ctl := newFakeController(t)
+	m := newConnectingManager(t, api, idp, ctl)
+	var changed atomic.Bool
+	m.ConfigChanged = changed.Load
+	release, entered := holdController(t, ctl)
+	result := make(chan error, 1)
+	go func() { result <- m.CompleteConnect(context.Background(), user, signIn("rt"), alice) }()
+	waitEntered(t, entered)
+
+	changed.Store(true)
+	release()
+
+	require.ErrorIs(t, <-result, errConfigChanged)
+	assert.False(t, api.has(store.UserInfoKey(user)))
+	assert.Equal(t, []string{"rt"}, idp.revoked())
+	assert.Empty(t, api.connectedEvents())
+}
+
+func TestCompleteConnect_ContextCancelAbortsAndRevokes(t *testing.T) {
+	api := newFakeAPI()
+	idp := newFakeIdP(t)
+	ctl := newFakeController(t)
+	m := newConnectingManager(t, api, idp, ctl)
+	_, entered := holdController(t, ctl)
+	ctx, cancel := context.WithCancel(context.Background())
+	result := make(chan error, 1)
+	go func() { result <- m.CompleteConnect(ctx, user, signIn("rt"), alice) }()
+	waitEntered(t, entered)
+
+	cancel()
+
+	require.ErrorIs(t, <-result, context.Canceled)
+	assert.False(t, api.has(store.UserInfoKey(user)))
+	assert.Equal(t, []string{"rt"}, idp.revoked())
+	assert.Empty(t, api.connectedEvents())
+}
+
+func TestCompleteConnect_WaitsForTheConnectionLock(t *testing.T) {
+	api := newFakeAPI()
+	idp := newFakeIdP(t)
+	m := newConnectingManager(t, api, idp, newFakeController(t))
+	lockKey := "mutex_" + store.UserInfoKey(user)
+	api.kv[lockKey] = []byte{1}
+
+	done := make(chan error, 1)
+	go func() { done <- m.CompleteConnect(context.Background(), user, signIn("rt"), alice) }()
+	select {
+	case err := <-done:
+		t.Fatalf("connect ignored another node's connection lock: %v", err)
+	case <-time.After(200 * time.Millisecond):
+	}
+	assert.False(t, api.has(store.UserInfoKey(user)))
+	assert.Nil(t, api.KVDelete(lockKey))
+
+	select {
+	case err := <-done:
+		require.NoError(t, err)
+	case <-time.After(10 * time.Second):
+		t.Fatal("connect did not proceed after the lock was released")
+	}
+	assert.True(t, api.has(store.UserInfoKey(user)))
+}
+
 func TestDisconnect(t *testing.T) {
 	t.Run("revokes the refresh token and removes the connection", func(t *testing.T) {
 		api := newFakeAPI()
@@ -421,4 +653,20 @@ func TestDisconnect(t *testing.T) {
 		require.Len(t, api.warns, 1)
 		assert.True(t, strings.Contains(api.warns[0], "revoking"))
 	})
+}
+
+func TestCompleteConnect_RefusedWithCancelledContextStillRevokes(t *testing.T) {
+	api := newFakeAPI()
+	idp := newFakeIdP(t)
+	ctl := newFakeController(t)
+	m := newConnectingManager(t, api, idp, ctl)
+	api.users[user].Email = "bob@example.com"
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	err := m.CompleteConnect(ctx, user, signIn("rt"), alice)
+
+	require.ErrorIs(t, err, ErrIdentityMismatch)
+	assert.Equal(t, []string{"rt"}, idp.revoked())
+	assert.False(t, api.has(store.UserInfoKey(user)))
 }
