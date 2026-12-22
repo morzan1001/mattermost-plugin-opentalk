@@ -1,4 +1,5 @@
-import {act, screen} from '@testing-library/react';
+import {act, fireEvent, screen} from '@testing-library/react';
+import type {ReactElement} from 'react';
 import {createStore} from 'redux';
 import type {Action, Store} from 'redux';
 
@@ -10,7 +11,7 @@ import {startMeetingAction} from './components/channel_header_button/action';
 import CallButton, {CallButtonDropdown, CallButtonIcon, CallButtonText} from './components/channel_header_button/component';
 import PostTypeMeeting from './components/post_type_meeting/component';
 import {mountSessionRoot, registerCallHostComponents} from './root';
-import type {PluginRegistry} from './types/mattermost-webapp';
+import type {PluginRegistry, WithTooltipProps} from './types/mattermost-webapp';
 
 jest.mock('./components/audio_renderer/component', () => {
     const React = require('react');
@@ -20,8 +21,17 @@ jest.mock('./components/audio_renderer/component', () => {
 });
 jest.mock('./components/meeting_mini_bar/component', () => {
     const React = require('react');
+    const {Tooltip} = require('./components/ui/tooltip');
     return function MeetingMiniBarStub() {
-        return React.createElement('div', {'data-testid': 'mini-bar'});
+        return React.createElement(
+            'div',
+            {'data-testid': 'mini-bar'},
+            React.createElement(
+                Tooltip,
+                {title: 'Mute'},
+                React.createElement('button', {type: 'button', 'data-testid': 'mini-bar-mic'}, 'Mic'),
+            ),
+        );
     };
 });
 jest.mock('./components/expanded_view/component', () => {
@@ -132,6 +142,8 @@ function makeStore(): Store<GlobalState, Action> {
 describe('mountSessionRoot', () => {
     afterEach(() => {
         document.getElementById('opentalk')?.remove();
+        delete window.WebappUtils;
+        jest.useRealTimers();
     });
 
     it('mounts every session surface once into div#opentalk', async () => {
@@ -152,6 +164,46 @@ describe('mountSessionRoot', () => {
         });
         expect(document.getElementById('opentalk')).toBeNull();
         expect(screen.queryByTestId('mini-bar')).toBeNull();
+    });
+
+    it('keeps the root mounted and uses the fallback tooltip when the host publishes WithTooltip', async () => {
+        const hostCalls: WithTooltipProps[] = [];
+        function HostWithTooltip(props: WithTooltipProps): ReactElement {
+            hostCalls.push(props);
+            throw new Error('[React Intl] Could not find required `intl` object');
+        }
+        window.WebappUtils = {components: {WithTooltip: HostWithTooltip}};
+        jest.useFakeTimers();
+
+        let unmount!: () => void;
+        await act(async () => {
+            unmount = mountSessionRoot(makeStore());
+        });
+
+        const root = document.getElementById('opentalk');
+        const mic = screen.getByTestId('mini-bar-mic');
+        expect(root).toContainElement(mic);
+
+        fireEvent.mouseEnter(mic);
+        await act(async () => {
+            jest.advanceTimersByTime(400);
+        });
+        expect(hostCalls).toHaveLength(0);
+        expect(screen.getByRole('tooltip')).toHaveTextContent('Mute');
+        expect(document.getElementById('opentalk')).toBe(root);
+        expect(root).toContainElement(screen.getByTestId('mini-bar'));
+
+        fireEvent.mouseLeave(mic);
+        expect(screen.queryByRole('tooltip')).toBeNull();
+
+        fireEvent.focus(mic);
+        expect(screen.getByRole('tooltip')).toHaveTextContent('Mute');
+        expect(hostCalls).toHaveLength(0);
+        expect(document.getElementById('opentalk')).toBe(root);
+
+        await act(async () => {
+            unmount();
+        });
     });
 
     it('mounts a single fresh root after a plugin is re-enabled', async () => {

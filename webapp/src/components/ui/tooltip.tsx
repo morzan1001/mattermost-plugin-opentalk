@@ -1,5 +1,5 @@
 import type {FocusEvent, MouseEvent, ReactElement, ReactNode} from 'react';
-import {cloneElement, useEffect, useId, useLayoutEffect, useRef, useState} from 'react';
+import {cloneElement, createContext, useContext, useEffect, useId, useLayoutEffect, useRef, useState} from 'react';
 import ReactDOM from 'react-dom';
 
 import './tooltip.css';
@@ -9,6 +9,17 @@ import {useFullscreenElement, useOverlayRoot} from '../../hooks/use_overlay_root
 const HOVER_DELAY = 400;
 const GAP = 8;
 const MARGIN = 8;
+
+// Mattermost's WithTooltip reads the host's IntlProvider, which the body-level session root renders outside.
+const HostTooltipAllowed = createContext(true);
+
+export function HostTooltipScope({allowHost, children}: {allowHost: boolean; children: ReactNode}): ReactElement {
+    return (
+        <HostTooltipAllowed.Provider value={allowHost}>
+            {children}
+        </HostTooltipAllowed.Provider>
+    );
+}
 
 export type TooltipShortcutKey = string | {id: string; defaultMessage?: string};
 
@@ -76,8 +87,6 @@ function FallbackTooltip({title, hint, shortcut, placement = 'top', disabled, ch
             setFocused(false);
             setHovered(false);
             setHoveredReady(false);
-            e.preventDefault();
-            e.stopPropagation();
         };
         document.addEventListener('keydown', onKeyDown, true);
         return () => document.removeEventListener('keydown', onKeyDown, true);
@@ -185,7 +194,8 @@ function FallbackTooltip({title, hint, shortcut, placement = 'top', disabled, ch
 
 export function Tooltip(props: TooltipProps): ReactElement {
     const fullscreenElement = useFullscreenElement();
-    const Host = window.WebappUtils?.components?.WithTooltip;
+    const hostAllowed = useContext(HostTooltipAllowed);
+    const Host = hostAllowed ? window.WebappUtils?.components?.WithTooltip : undefined;
 
     // The host tooltip portals into #root-portal on the body, which the fullscreen top layer hides.
     if (Host && !fullscreenElement) {

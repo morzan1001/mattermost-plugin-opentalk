@@ -20,6 +20,7 @@ import PostTypeMeeting from './components/post_type_meeting/component';
 import ScreenPickerModal from './components/screen_picker_modal/component';
 import SwitchCallModal from './components/switch_call_modal/component';
 import {LiveRegion} from './components/ui/live_region';
+import {HostTooltipScope} from './components/ui/tooltip';
 import WaitingRoomPanel from './components/waiting_room_panel/component';
 import type {PluginRegistry} from './types/mattermost-webapp';
 
@@ -81,7 +82,9 @@ export function mountSessionRoot(store: Store<GlobalState, Action>): () => void 
     const root = createRoot(el);
     root.render(
         <Provider store={store}>
-            <SessionSurfaces/>
+            <HostTooltipScope allowHost={false}>
+                <SessionSurfaces/>
+            </HostTooltipScope>
         </Provider>,
     );
     return () => {
