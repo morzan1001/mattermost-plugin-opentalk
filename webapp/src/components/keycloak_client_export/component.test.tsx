@@ -160,6 +160,14 @@ describe('KeycloakClientExport', () => {
         expect(checkbox).toHaveAccessibleDescription('Needed when Connect method is Device code or Both. Preset from the saved Connect method.');
     });
 
+    it('renders inside the plugin surface scope so contrast-safe button and form rules apply', () => {
+        const {container} = renderExport(adminConfig('https://chat.example.com'));
+        const root = container.querySelector('.ot-surface');
+        expect(root).toBeInTheDocument();
+        expect(root).toContainElement(downloadButton());
+        expect(screen.getByRole('textbox', {name: 'OpenTalk controller client ID'})).toHaveClass('form-control', 'ot-form-control');
+    });
+
     it('explains below the checkbox when device code login is needed', () => {
         renderExport(adminConfig('https://chat.example.com'));
 
