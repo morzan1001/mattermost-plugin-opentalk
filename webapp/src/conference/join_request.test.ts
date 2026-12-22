@@ -9,8 +9,8 @@ jest.mock('./controller', () => ({
 }));
 
 import {activeConferenceRoomID, startConferenceConnection, switchConference} from './controller';
-import {claimJoinRequest, joinClaimStorageKey, releaseJoinClaim} from './join_claim';
-import {handleCallJoinRequest, joinRequestedConference, type CallJoinRequest} from './join_request';
+import {releaseJoinClaim} from './join_claim';
+import {claimJoinRequest, joinClaimStorageKey, handleCallJoinRequest, joinRequestedConference, type CallJoinRequest} from './join_request';
 
 function makeStore(): Store<GlobalState, Action> {
     const fake = {

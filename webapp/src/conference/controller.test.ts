@@ -195,8 +195,8 @@ import {
     retryFailedConference,
     _reset,
 } from './controller';
-import {claimJoinRequest, joinClaimStorageKey, releaseJoinClaim} from './join_claim';
-import {joinRequestedConference} from './join_request';
+import {releaseJoinClaim} from './join_claim';
+import {claimJoinRequest, joinClaimStorageKey, joinRequestedConference} from './join_request';
 import {isElectron, getDesktopSources, captureDesktopStream} from './livekit/desktop_capturer';
 import {getMuteOnJoin} from './livekit/devices';
 import {pickScreenSource} from './livekit/screen_picker';
