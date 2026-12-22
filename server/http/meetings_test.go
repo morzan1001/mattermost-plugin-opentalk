@@ -197,6 +197,7 @@ func TestMeetingsJoin_MapsFailuresToContractCodes(t *testing.T) {
 	}{
 		{meeting.ErrForbidden, nethttp.StatusForbidden, "forbidden"},
 		{meeting.ErrNoMeeting, nethttp.StatusNotFound, "not_found"},
+		{connection.ErrNotConnected, nethttp.StatusUnauthorized, "reauth_required"},
 		{connection.ErrReauthRequired, nethttp.StatusUnauthorized, "reauth_required"},
 		{startRefusal(nethttp.StatusUnauthorized, ""), nethttp.StatusNotFound, "not_found"},
 		{startRefusal(nethttp.StatusForbidden, ""), nethttp.StatusNotFound, "not_found"},
@@ -243,6 +244,7 @@ func TestMeetingsEnd(t *testing.T) {
 		{"ended", nil, nethttp.StatusNoContent, ""},
 		{"no meeting", meeting.ErrNoMeeting, nethttp.StatusNotFound, `{"error":"not_found"}`},
 		{"not the host", meeting.ErrNotHost, nethttp.StatusForbidden, `{"error":"forbidden"}`},
+		{"not a member", meeting.ErrForbidden, nethttp.StatusForbidden, `{"error":"forbidden"}`},
 		{"OpenTalk unreachable", notTold(&opentalk.APIError{Status: nethttp.StatusServiceUnavailable}), nethttp.StatusBadGateway, `{"error":"opentalk_unavailable"}`},
 		{"OpenTalk refused", notTold(&opentalk.APIError{Status: nethttp.StatusInternalServerError}), nethttp.StatusBadGateway, `{"error":"opentalk_error"}`},
 		{"host not connected", notTold(connection.ErrNotConnected), nethttp.StatusBadGateway, `{"error":"opentalk_error"}`},
@@ -354,6 +356,17 @@ func TestMeetingsPostAction_StaleCardsComeFromTheCardLookup(t *testing.T) {
 			assert.Equal(t, "This call is no longer active.", resp.EphemeralText)
 		})
 	}
+}
+
+func TestMeetingsPostActionEnd_RejectsNonMembers(t *testing.T) {
+	h, _ := meetingHandlers(&stubMeetings{t: t, endByHost: func(string, string, string) (*model.Post, error) {
+		return nil, meeting.ErrForbidden
+	}})
+
+	rr := serve(h, "/api/v1/meetings/post-action/end", "outsider", postAction("ch-1", "room-1", "post-1"))
+
+	assert.Equal(t, nethttp.StatusForbidden, rr.Code)
+	assert.JSONEq(t, `{"error":"forbidden"}`, rr.Body.String())
 }
 
 func TestMeetingsPostAction_RequiresChannelAndRoom(t *testing.T) {

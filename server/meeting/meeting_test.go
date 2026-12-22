@@ -54,6 +54,8 @@ func TestCreate_RingsADirectCallAndStartsTheHost(t *testing.T) {
 	assert.True(t, rings[0].broadcast.OmitUsers["host"], "the host must not ring in its own other sessions")
 	assert.Equal(t, "bob", rings[1].broadcast.UserId)
 	assert.Equal(t, am.PostID, rings[1].payload["post_id"])
+	assert.Equal(t, am.RungAt.UnixMilli(), rings[0].payload["rung_at"])
+	assert.Equal(t, rings[0].payload["rung_at"], rings[1].payload["rung_at"], "both scopes carry the same ring id")
 	require.Len(t, e.api.pushes, 1)
 	assert.Equal(t, "bob", e.api.pushes[0].userID)
 	assert.Equal(t, "Anruf von Alice Tester", e.api.pushes[0].push.Message, "pushes use the recipient's locale")
@@ -246,6 +248,39 @@ func TestCreate_HostRingsAgainOncePerRingAndSkipsWhoAnswered(t *testing.T) {
 	assert.Len(t, e.api.eventsNamed("incoming_call"), 2, "no second ring while the first one still rings")
 }
 
+func TestCreate_RingAgainChangesRungAt(t *testing.T) {
+	e := newEnv(t)
+	seeded := e.seed(t, "dm", nil)
+
+	_, err := e.svc.Create(ctx, "dm", "host", deviceSecret)
+	require.ErrorIs(t, err, store.ErrMeetingAlreadyActive)
+
+	first := e.api.eventsNamed("incoming_call")
+	require.Len(t, first, 2)
+	firstRungAt := first[0].payload["rung_at"]
+	assert.Equal(t, e.stored(t, "dm").RungAt.UnixMilli(), firstRungAt)
+	assert.NotEqual(t, seeded.RungAt.UnixMilli(), firstRungAt)
+
+	am, raw, err := e.svc.Store.LoadActiveMeetingRaw(encKey, "dm")
+	require.NoError(t, err)
+	am.RungAt = time.Now().UTC().Add(-2 * ringDuration)
+	saved, err := e.svc.Store.SaveActiveMeetingCAS(encKey, am, raw)
+	require.NoError(t, err)
+	require.True(t, saved)
+	time.Sleep(2 * time.Millisecond)
+
+	_, err = e.svc.Create(ctx, "dm", "host", deviceSecret)
+	require.ErrorIs(t, err, store.ErrMeetingAlreadyActive)
+
+	all := e.api.eventsNamed("incoming_call")
+	require.Len(t, all, 4)
+	assert.Equal(t, all[0].payload["rung_at"], all[1].payload["rung_at"])
+	assert.Equal(t, all[2].payload["rung_at"], all[3].payload["rung_at"])
+	secondRungAt := all[2].payload["rung_at"]
+	assert.Equal(t, e.stored(t, "dm").RungAt.UnixMilli(), secondRungAt)
+	assert.NotEqual(t, firstRungAt, secondRungAt, "a genuine re-ring gets a new ring id")
+}
+
 func TestCreate_ReplacesARecordItCannotDecrypt(t *testing.T) {
 	e := newEnv(t)
 	foreign, err := crypto.Encrypt([]byte("another-key-of-at-least-32-bytes!"), []byte(`{}`), []byte("meeting_town"))
@@ -348,15 +383,40 @@ func TestWebsocketURL(t *testing.T) {
 	require.ErrorIs(t, err, opentalk.ErrUnexpectedResponse)
 }
 
-func TestJoin_HostWithoutConnectionJoinsAsGuest(t *testing.T) {
-	e := newEnv(t)
-	e.seed(t, "dm", nil)
-	e.svc.Connections = fakeConnections{errs: map[string]error{"host": connection.ErrNotConnected}}
+func TestJoin_HostWithoutConnectionIsNotDemotedToGuest(t *testing.T) {
+	connectionErrors := []struct {
+		name    string
+		connErr error
+		want    error
+	}{
+		{"not connected", connection.ErrNotConnected, connection.ErrNotConnected},
+		{"reauth required", fmt.Errorf("%w: invalid_grant", connection.ErrReauthRequired), connection.ErrReauthRequired},
+	}
+	for _, channelID := range []string{"town", "gm", "dm"} {
+		for _, tc := range connectionErrors {
+			t.Run(channelID+"/"+tc.name, func(t *testing.T) {
+				e := newEnv(t)
+				e.svc.WaitingRoom = true
+				e.seed(t, channelID, nil)
+				e.svc.Connections = fakeConnections{errs: map[string]error{"host": tc.connErr}}
 
-	_, err := e.svc.Join(ctx, "dm", roomID, "host", deviceSecret)
-	require.NoError(t, err)
+				_, err := e.svc.Join(ctx, channelID, roomID, "host", deviceSecret)
+				require.ErrorIs(t, err, tc.want)
+				assert.Zero(t, e.ctl.callCount(), "a disconnected host must not be started as a guest")
+				assert.NotNil(t, e.stored(t, channelID))
 
-	assert.Empty(t, e.ctl.callsTo(http.MethodPost, "/v1/rooms/"+roomID+"/start")[0].auth)
+				e.svc.Connections = fakeConnections{}
+				websocketURL, err := e.svc.Join(ctx, channelID, roomID, "host", deviceSecret)
+				require.NoError(t, err)
+				assert.Equal(t, "wss://controller.example/v1/signaling/"+token, websocketURL)
+				starts := e.ctl.callsTo(http.MethodPost, "/v1/rooms/"+roomID+"/start")
+				require.Len(t, starts, 1)
+				assert.Equal(t, "Bearer tok-host", starts[0].auth, "after reconnecting the host starts as owner and moderator")
+				assert.Equal(t, map[string]any{"device_secret": deviceSecret}, starts[0].body)
+				assert.Empty(t, e.stored(t, channelID).Joiners, "the host is never a joiner")
+			})
+		}
+	}
 }
 
 func TestJoin_NeedsTheRunningMeeting(t *testing.T) {
@@ -406,6 +466,42 @@ func TestEndByHost_OnlyTheHostEndsOnlyItsMeeting(t *testing.T) {
 
 	assert.NotNil(t, e.stored(t, "dm"))
 	assert.Zero(t, e.ctl.callCount())
+}
+
+func TestEndByHost_NonMembersAreForbiddenWithOrWithoutAMeeting(t *testing.T) {
+	t.Run("no meeting", func(t *testing.T) {
+		e := newEnv(t)
+
+		_, err := e.svc.EndByHost(ctx, "dm", "", "carol")
+		require.ErrorIs(t, err, ErrForbidden)
+		_, err = e.svc.EndByHost(ctx, "dm", roomID, "carol")
+		require.ErrorIs(t, err, ErrForbidden)
+		assert.Zero(t, e.ctl.callCount())
+	})
+
+	t.Run("running meeting", func(t *testing.T) {
+		e := newEnv(t)
+		e.seed(t, "dm", nil)
+
+		_, err := e.svc.EndByHost(ctx, "dm", "", "carol")
+		require.ErrorIs(t, err, ErrForbidden)
+		assert.NotErrorIs(t, err, ErrNoMeeting, "a non-member must not learn whether a meeting exists")
+
+		assert.NotNil(t, e.stored(t, "dm"))
+		assert.Zero(t, e.ctl.callCount())
+		assert.Empty(t, e.api.eventsNamed("meeting_ended"))
+	})
+
+	t.Run("host removed from the channel", func(t *testing.T) {
+		e := newEnv(t)
+		e.seed(t, "dm", nil)
+		e.api.members["dm"] = []model.ChannelMember{{ChannelId: "dm", UserId: "bob"}}
+
+		_, err := e.svc.EndByHost(ctx, "dm", roomID, "host")
+		require.ErrorIs(t, err, ErrForbidden)
+		assert.NotNil(t, e.stored(t, "dm"))
+		assert.Zero(t, e.ctl.callCount())
+	})
 }
 
 func TestEndByHost_EndsEvenWhenOpenTalkCannotBeTold(t *testing.T) {
@@ -570,6 +666,35 @@ func TestDismiss_GroupCallIsMissedOnceEveryPersonDeclined(t *testing.T) {
 	require.Len(t, ended, 1)
 	assert.Equal(t, "declined", ended[0].payload["outcome"])
 	assert.Equal(t, []string{"bob"}, ended[0].payload["declined_user_ids"], "only whoever declined is named, not who let it ring out")
+}
+
+func TestDismiss_LateExplicitDeclineAfterTimeoutIsRecorded(t *testing.T) {
+	e := newEnv(t)
+	e.seed(t, "gm", nil)
+
+	outcome, _, err := e.svc.Dismiss(ctx, "gm", roomID, "bob", DismissTimeout)
+	require.NoError(t, err)
+	assert.Equal(t, Declined, outcome)
+	stored := e.stored(t, "gm")
+	assert.Equal(t, []string{"bob"}, stored.Dismissed)
+	assert.Empty(t, stored.Declined)
+
+	outcome, _, err = e.svc.Dismiss(ctx, "gm", roomID, "bob", DismissDeclined)
+	require.NoError(t, err)
+	assert.Equal(t, Declined, outcome)
+	stored = e.stored(t, "gm")
+	assert.Equal(t, []string{"bob"}, stored.Dismissed, "the late decline must not duplicate the dismissal")
+	assert.Equal(t, []string{"bob"}, stored.Declined)
+
+	outcome, card, err := e.svc.Dismiss(ctx, "gm", roomID, "carol", DismissTimeout)
+	require.NoError(t, err)
+	assert.Equal(t, Missed, outcome)
+	require.NotNil(t, card)
+	assert.Equal(t, "MISSED", card.GetProp("status"))
+	ended := e.api.eventsNamed("meeting_ended")
+	require.Len(t, ended, 1)
+	assert.Equal(t, "declined", ended[0].payload["outcome"])
+	assert.Equal(t, []string{"bob"}, ended[0].payload["declined_user_ids"])
 }
 
 func TestDismiss_AnsweredCallIsNeverMissed(t *testing.T) {

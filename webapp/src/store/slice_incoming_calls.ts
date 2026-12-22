@@ -21,6 +21,7 @@ export interface IncomingCall {
     roomID: string;
     hostUserID: string;
     hostName: string;
+    rungAt: number;
     receivedAt: number;
     dismissed?: boolean;
 
@@ -61,6 +62,12 @@ export function incomingCallsReducer(state: IncomingCallsState = initial, action
     switch (action.type) {
     case ACTION_TYPES.RECEIVED: {
         const {call} = action.payload as {call: IncomingCall};
+        const existing = state.byChannelID[call.channelID];
+
+        // Both broadcast scopes deliver the same ring with one rungAt; keep the live entry and its timer/actions.
+        if (existing && existing.roomID === call.roomID && existing.rungAt === call.rungAt) {
+            return state;
+        }
         return {
             ...state,
             byChannelID: {

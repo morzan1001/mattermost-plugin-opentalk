@@ -8,7 +8,7 @@ import {useRingDeadlines} from './use_ring_deadline';
 import {INCOMING_CALL_FRESHNESS_MS, type IncomingCall} from '../store/slice_incoming_calls';
 
 function call(overrides: Partial<IncomingCall> = {}): IncomingCall {
-    return {channelID: 'ch-1', roomID: 'room-1', hostUserID: 'host', hostName: 'Bob', receivedAt: Date.now(), ...overrides};
+    return {channelID: 'ch-1', roomID: 'room-1', hostUserID: 'host', hostName: 'Bob', rungAt: 1000, receivedAt: Date.now(), ...overrides};
 }
 
 function setup() {

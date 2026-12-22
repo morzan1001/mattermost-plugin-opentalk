@@ -139,7 +139,7 @@ func (h *Handlers) MeetingsEnd(w nethttp.ResponseWriter, r *nethttp.Request) {
 	switch {
 	case errors.Is(err, meeting.ErrNoMeeting):
 		writeError(w, nethttp.StatusNotFound, codeNotFound)
-	case errors.Is(err, meeting.ErrNotHost):
+	case errors.Is(err, meeting.ErrNotHost), errors.Is(err, meeting.ErrForbidden):
 		writeError(w, nethttp.StatusForbidden, codeForbidden)
 	case errors.Is(err, meeting.ErrEventNotDeleted):
 		writeError(w, nethttp.StatusBadGateway, eventNotDeletedCode(err))
@@ -190,6 +190,8 @@ func (h *Handlers) MeetingsPostActionEnd(w nethttp.ResponseWriter, r *nethttp.Re
 	locale := h.LocaleOf(mmUserID)
 	card, err := h.Meetings.EndByHost(r.Context(), channelID, roomID, mmUserID)
 	switch {
+	case errors.Is(err, meeting.ErrForbidden):
+		writeError(w, nethttp.StatusForbidden, codeForbidden)
 	case errors.Is(err, meeting.ErrNoMeeting):
 		writePostActionResponse(w, h.staleMeetingResponse(channelID, body.PostId, mmUserID, i18n.T(locale, replyNoLongerActive)))
 	case errors.Is(err, meeting.ErrNotHost):

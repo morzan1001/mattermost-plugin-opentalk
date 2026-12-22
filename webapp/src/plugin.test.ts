@@ -117,6 +117,7 @@ describe('Plugin', () => {
                 room_id: 'room-1',
                 host_user_id: 'someone-else',
                 host_name: 'Alice',
+                rung_at: 1700000000000,
                 ...overrides,
             },
         };
@@ -495,6 +496,18 @@ describe('Plugin', () => {
         handler(foreignCallMsg({created_at_unix_ms: Date.now() - 60000}));
 
         expect(dispatchedReceived(s.dispatch)).toHaveLength(1);
+    });
+
+    it('incoming_call handler forwards rung_at so duplicate deliveries collapse in the reducer', () => {
+        const s = setup();
+        (s.store.getState as jest.Mock).mockReturnValue(stateWith());
+        const handler = incomingHandler(s);
+
+        handler(foreignCallMsg({rung_at: 1700000001234}));
+
+        const dispatched = dispatchedReceived(s.dispatch);
+        expect(dispatched).toHaveLength(1);
+        expect(dispatched[0][0].payload.call.rungAt).toBe(1700000001234);
     });
 
     it('incoming_call handler drops rings for calls hosted by myself', () => {

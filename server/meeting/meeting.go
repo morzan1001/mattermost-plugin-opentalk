@@ -222,10 +222,8 @@ func (s *Service) Join(ctx context.Context, channelID, roomID, userID, deviceSec
 	var start *opentalk.StartResponse
 	guest := opentalk.StartRequest{DeviceSecret: deviceSecret}
 	if userID == am.HostUserID {
+		// A guest start would lose owner and moderator rights, and in a waiting room lock the host out.
 		start, err = s.startWithToken(ctx, userID, roomID, deviceSecret)
-		if errors.Is(err, connection.ErrNotConnected) {
-			start, err = s.OpenTalk.StartRoom("", roomID, guest)
-		}
 	} else {
 		start, err = s.OpenTalk.StartRoom("", roomID, guest)
 	}
@@ -299,6 +297,9 @@ func (s *Service) startWithToken(ctx context.Context, userID, roomID, deviceSecr
 // EndByHost ends the channel's meeting for everyone. roomID, when set, must name that meeting. With
 // ErrEventNotDeleted the meeting has ended in Mattermost and the card is returned all the same.
 func (s *Service) EndByHost(ctx context.Context, channelID, roomID, userID string) (*model.Post, error) {
+	if !s.isMember(channelID, userID) {
+		return nil, ErrForbidden
+	}
 	for range casAttempts {
 		am, raw, err := s.load(channelID, roomID)
 		if err != nil {
@@ -429,12 +430,16 @@ func (s *Service) Dismiss(ctx context.Context, channelID, roomID, userID string,
 		if userID == am.HostUserID {
 			return HostDeclined, nil, nil
 		}
-		if slices.Contains(am.Dismissed, userID) {
+		alreadyDismissed := slices.Contains(am.Dismissed, userID)
+		explicitlyDeclined := reason != DismissTimeout
+		if alreadyDismissed && (!explicitlyDeclined || slices.Contains(am.Declined, userID)) {
 			s.stopRinging(am, userID)
 			return Declined, nil, nil
 		}
-		am.Dismissed = append(am.Dismissed, userID)
-		if reason != DismissTimeout {
+		if !alreadyDismissed {
+			am.Dismissed = append(am.Dismissed, userID)
+		}
+		if explicitlyDeclined {
 			am.Declined = append(am.Declined, userID)
 		}
 
@@ -651,6 +656,8 @@ func (s *Service) notifyStarted(ch *model.Channel, host *model.User, am *store.A
 		ringing = append(ringing, r)
 	}
 
+	// Same RungAt on both scopes and on duplicate deliveries, so clients can collapse one ring.
+	payload["rung_at"] = am.RungAt.UnixMilli()
 	// Both scopes, because either alone has cluster and cache cases in which Mattermost drops the event.
 	s.API.PublishWebSocketEvent("incoming_call", payload, &model.WebsocketBroadcast{ChannelId: am.ChannelID, OmitUsers: omit})
 	ids := make([]string, 0, len(ringing))
