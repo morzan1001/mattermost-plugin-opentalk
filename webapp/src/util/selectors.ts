@@ -1,6 +1,7 @@
 import {capturesVideo} from '../conference/signaling/modules/consent';
 import manifest from '../manifest';
 import {isConsentPending, type ConsentSliceState} from '../store/slice_consent';
+import {incomingCallDeadline, type IncomingCall} from '../store/slice_incoming_calls';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type AnyState = any;
@@ -145,16 +146,36 @@ export function selectVideoBlockedByConsent(state: AnyState): boolean {
 
 // Incoming calls slice
 
-export function selectIncomingCallsByChannelID(state: AnyState): Record<string, import('../store/slice_incoming_calls').IncomingCall> {
+export function selectIncomingCallsByChannelID(state: AnyState): Record<string, IncomingCall> {
     return state?.[stateKey]?.incomingCalls?.byChannelID ?? {};
 }
 
-export function selectRingingCall(state: AnyState): import('../store/slice_incoming_calls').IncomingCall | null {
-    const ringing = Object.values(selectIncomingCallsByChannelID(state)).filter((c) => !c.dismissed);
-    if (ringing.length === 0) {
-        return null;
-    }
-    return ringing.reduce((latest, c) => (c.receivedAt > latest.receivedAt ? c : latest));
+// Ringing calls, newest first; a later arrival wins a tie in the same millisecond.
+export function selectRingingCalls(state: AnyState): IncomingCall[] {
+    return Object.values(selectIncomingCallsByChannelID(state)).
+        map((call, index) => ({call, index})).
+        filter(({call}) => !call.dismissed).
+        sort((a, b) => (b.call.receivedAt - a.call.receivedAt) || (b.index - a.index)).
+        map(({call}) => call);
+}
+
+export interface RingingCallStackEntry {
+    call: IncomingCall;
+    deadlineAt: number;
+    condensed: boolean;
+}
+
+// The ring stack: the newest call shows full, older ringing calls condense behind it.
+export function selectRingingCallStack(state: AnyState): RingingCallStackEntry[] {
+    return selectRingingCalls(state).map((call, index) => ({
+        call,
+        deadlineAt: incomingCallDeadline(call),
+        condensed: index > 0,
+    }));
+}
+
+export function selectRingingCall(state: AnyState): IncomingCall | null {
+    return selectRingingCalls(state)[0] ?? null;
 }
 
 // The idle ring prompt or the switch prompt is up; a ring for the call being joined shows neither.

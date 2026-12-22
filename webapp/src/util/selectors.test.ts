@@ -23,8 +23,13 @@ import {
     selectCurrentChannelActiveMeeting,
     selectActiveMeetingChanges,
     selectCallEntry,
+    selectRingingCalls,
+    selectRingingCallStack,
+    selectRingingCall,
     PLUGIN_STATE_KEY,
 } from './selectors';
+
+import {INCOMING_CALL_FRESHNESS_MS} from '../store/slice_incoming_calls';
 
 const KEY = PLUGIN_STATE_KEY;
 
@@ -340,5 +345,50 @@ describe('active meetings and call entry selectors', () => {
     it('reads the pending header call entry', () => {
         expect(selectCallEntry({[KEY]: {callButton: {pending: {channelID: 'ch-1', joining: true}}}})).toEqual({channelID: 'ch-1', joining: true});
         expect(selectCallEntry({})).toBeUndefined();
+    });
+});
+
+describe('ringing call stack', () => {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    function ringState(calls: Array<Record<string, any>>) {
+        return {[KEY]: {incomingCalls: {byChannelID: Object.fromEntries(calls.map((c) => [c.channelID, c]))}}};
+    }
+    const ring = (channelID: string, receivedAt: number, extra: Record<string, unknown> = {}) => ({
+        channelID, roomID: `room-${channelID}`, hostUserID: 'host', hostName: channelID, receivedAt, ...extra,
+    });
+
+    it('orders ringing calls newest first and condenses older ones behind the full card', () => {
+        const state = ringState([ring('ch-old', 1000), ring('ch-new', 5000), ring('ch-mid', 3000)]);
+
+        const stack = selectRingingCallStack(state);
+        expect(stack.map((entry) => entry.call.channelID)).toEqual(['ch-new', 'ch-mid', 'ch-old']);
+        expect(stack.map((entry) => entry.condensed)).toEqual([false, true, true]);
+        expect(stack.map((entry) => entry.deadlineAt)).toEqual([
+            5000 + INCOMING_CALL_FRESHNESS_MS,
+            3000 + INCOMING_CALL_FRESHNESS_MS,
+            1000 + INCOMING_CALL_FRESHNESS_MS,
+        ]);
+        expect(selectRingingCall(state)?.channelID).toBe('ch-new');
+        expect(selectRingingCalls(state).map((c) => c.channelID)).toEqual(['ch-new', 'ch-mid', 'ch-old']);
+    });
+
+    it('skips dismissed calls so the next ring surfaces immediately', () => {
+        const state = ringState([
+            ring('ch-old', 1000),
+            ring('ch-new', 5000, {dismissed: true}),
+        ]);
+
+        expect(selectRingingCall(state)?.channelID).toBe('ch-old');
+        expect(selectRingingCallStack(state)).toHaveLength(1);
+    });
+
+    it('treats a later arrival in the same millisecond as newer', () => {
+        const state = ringState([ring('ch-first', 2000), ring('ch-second', 2000)]);
+        expect(selectRingingCall(state)?.channelID).toBe('ch-second');
+    });
+
+    it('returns an empty stack without rings', () => {
+        expect(selectRingingCallStack({})).toEqual([]);
+        expect(selectRingingCall({})).toBeNull();
     });
 });
