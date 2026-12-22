@@ -1,8 +1,6 @@
 package command
 
 import (
-	"fmt"
-
 	"github.com/mattermost/mattermost/server/public/model"
 
 	"github.com/morzan1001/mattermost-plugin-opentalk/server/i18n"
@@ -18,9 +16,6 @@ func (h *Handler) join(args *model.CommandArgs) (*model.CommandResponse, *model.
 	if resp != nil {
 		return resp, nil
 	}
-	url := fmt.Sprintf("%s/room/%s", h.FrontendURL, am.RoomID)
-	return ephemeral(fmt.Sprintf(i18n.T(locale, i18n.Translatable{
-		DE: "[Anruf beitreten](%s)",
-		EN: "[Join call](%s)",
-	}), url)), nil
+	h.publishCallJoinRequest(args.UserId, args.ChannelId, am.RoomID, "join")
+	return ephemeral(h.openingAnswer(locale, am.RoomID)), nil
 }

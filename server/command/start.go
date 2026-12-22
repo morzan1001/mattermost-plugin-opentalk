@@ -3,7 +3,6 @@ package command
 import (
 	"context"
 	"errors"
-	"fmt"
 
 	"github.com/mattermost/mattermost/server/public/model"
 
@@ -24,10 +23,8 @@ func (h *Handler) start(args *model.CommandArgs) (*model.CommandResponse, *model
 		}
 		return ephemeral(i18n.T(locale, startFailure(err))), nil
 	}
-	return ephemeral(fmt.Sprintf(i18n.T(locale, i18n.Translatable{
-		DE: "Anruf gestartet (Raum %s).",
-		EN: "Call started (room %s).",
-	}), started.Meeting.RoomID)), nil
+	h.publishCallJoinRequest(args.UserId, args.ChannelId, started.Meeting.RoomID, "start")
+	return ephemeral(h.openingAnswer(locale, started.Meeting.RoomID)), nil
 }
 
 // startFailure explains a failed start without the upstream error, which goes to the server log.

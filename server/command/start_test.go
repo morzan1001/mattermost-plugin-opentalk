@@ -19,6 +19,12 @@ import (
 
 func TestStart_CreatesMeeting(t *testing.T) {
 	api := &plugintest.API{}
+	api.On("PublishWebSocketEvent", callJoinRequestEvent,
+		map[string]any{"channel_id": "ch-7", "room_id": "room-1", "action": "start"},
+		mock.MatchedBy(func(b *model.WebsocketBroadcast) bool {
+			return b.UserId == "u1" && b.ChannelId == "" && b.TeamId == "" && b.ConnectionId == "" && len(b.OmitUsers) == 0
+		}),
+	).Return()
 
 	var capturedChannel, capturedHost, capturedSecret string
 	h := newHandler(api)
@@ -28,11 +34,11 @@ func TestStart_CreatesMeeting(t *testing.T) {
 	}}
 
 	resp, _ := h.Execute(&model.CommandArgs{UserId: "u1", ChannelId: "ch-7", Command: "/opentalk start"})
-	assert.Contains(t, resp.Text, "Call started")
-	assert.Contains(t, resp.Text, "room-1")
+	assert.Equal(t, "The call is opening in Mattermost. If nothing happens, [open it in the browser](https://opentalk.example/room/room-1) (for example on mobile).", resp.Text)
 	assert.Equal(t, "ch-7", capturedChannel)
 	assert.Equal(t, "u1", capturedHost)
 	assert.Empty(t, capturedSecret, "no client connects from a slash command, so the host is not started")
+	api.AssertExpectations(t)
 }
 
 func TestStart_ExplainsFailuresWithoutUpstreamDetails(t *testing.T) {
@@ -86,7 +92,7 @@ func TestStart_GermanReplies(t *testing.T) {
 		err  error
 		text string
 	}{
-		{"started", nil, "Anruf gestartet (Raum room-1)."},
+		{"started", nil, "Der Anruf wird in Mattermost geöffnet. Falls nichts passiert, [öffne ihn im Browser](https://opentalk.example/room/room-1) (zum Beispiel auf dem Handy)."},
 		{"already running", store.ErrMeetingAlreadyActive, "In diesem Kanal läuft schon ein Anruf. Mit /opentalk join trittst du bei."},
 		{"forbidden", meeting.ErrForbidden, "In diesem Kanal kannst du keinen Anruf starten."},
 		{"guests not allowed", &opentalk.APIError{Status: http.StatusForbidden, Code: "feature_disabled", Body: "x"}, "Dein OpenTalk-Tarif erlaubt keine Gäste. Anrufe aus Mattermost brauchen aber Gäste. Bitte wende dich an deine Systemadministration."},
@@ -97,6 +103,9 @@ func TestStart_GermanReplies(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			api := &plugintest.API{}
 			api.On("LogWarn", mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return().Maybe()
+			if tc.err == nil {
+				api.On("PublishWebSocketEvent", callJoinRequestEvent, mock.Anything, mock.Anything).Return()
+			}
 			h := newHandler(api)
 			h.LocaleOf = func(string) string { return "de" }
 			h.Meetings = stubMeetings{create: func(string, string, string) (*meeting.Started, error) {

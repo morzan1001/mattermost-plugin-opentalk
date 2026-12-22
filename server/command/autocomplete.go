@@ -20,7 +20,7 @@ func AutocompleteData(locale string) *model.AutocompleteData {
 	root.AddCommand(model.NewAutocompleteData("start", "", t("Starte einen OpenTalk-Anruf im aktuellen Kanal", "Start an OpenTalk call in this channel")))
 	root.AddCommand(model.NewAutocompleteData("dial-in", "", t("Zeige die Einwahldaten des aktiven Anrufs", "Show the dial-in details for the active call")))
 	root.AddCommand(model.NewAutocompleteData("end", "", t("Beende den aktiven Anruf (nur Gastgeber)", "End the active call (host only)")))
-	root.AddCommand(model.NewAutocompleteData("join", "", t("Tritt dem aktiven Anruf bei (öffnet den OpenTalk-Browser-Link im neuen Tab als Fallback)", "Join the active call (opens the OpenTalk browser link in a new tab as a fallback)")))
+	root.AddCommand(model.NewAutocompleteData("join", "", t("Tritt dem aktiven Anruf bei (öffnet ihn in Mattermost; Browser-Link als Fallback)", "Join the active call (opens it in Mattermost; browser link as a fallback)")))
 	root.AddCommand(model.NewAutocompleteData("help", "", t("Hilfe zu /opentalk", "Help for /opentalk")))
 	return root
 }

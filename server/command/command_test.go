@@ -191,6 +191,7 @@ func TestAutocomplete_UsesCallWordingAndExplainsFallback(t *testing.T) {
 		case "info":
 			assert.Contains(t, sc.HelpText, "alias: status")
 		case "join":
+			assert.Contains(t, sc.HelpText, "Mattermost")
 			assert.Contains(t, sc.HelpText, "browser")
 			assert.Contains(t, sc.HelpText, "fallback")
 		}

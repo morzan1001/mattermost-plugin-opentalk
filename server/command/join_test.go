@@ -32,14 +32,21 @@ func TestJoin_PrintsRoomURL(t *testing.T) {
 		CreatedAt: time.Now(),
 	}
 	api.On("KVGet", mock.AnythingOfType("string")).Return(storedMeeting(t, am), nil)
+	api.On("PublishWebSocketEvent", callJoinRequestEvent,
+		map[string]any{"channel_id": "ch", "room_id": "room-9", "action": "join"},
+		mock.MatchedBy(func(b *model.WebsocketBroadcast) bool {
+			return b.UserId == "u" && b.ChannelId == "" && b.TeamId == "" && b.ConnectionId == "" && len(b.OmitUsers) == 0
+		}),
+	).Return()
 
 	h := newHandler(api)
 	h.FrontendURL = "https://opentalk.example"
 
 	resp, _ := h.Execute(&model.CommandArgs{UserId: "u", ChannelId: "ch", Command: "/opentalk join"})
-	assert.Equal(t, "[Join call](https://opentalk.example/room/room-9)", resp.Text)
+	assert.Equal(t, "The call is opening in Mattermost. If nothing happens, [open it in the browser](https://opentalk.example/room/room-9) (for example on mobile).", resp.Text)
 
 	h.LocaleOf = func(string) string { return "de" }
 	resp, _ = h.Execute(&model.CommandArgs{UserId: "u", ChannelId: "ch", Command: "/opentalk join"})
-	assert.Equal(t, "[Anruf beitreten](https://opentalk.example/room/room-9)", resp.Text)
+	assert.Equal(t, "Der Anruf wird in Mattermost geöffnet. Falls nichts passiert, [öffne ihn im Browser](https://opentalk.example/room/room-9) (zum Beispiel auf dem Handy).", resp.Text)
+	api.AssertExpectations(t)
 }

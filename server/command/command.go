@@ -16,7 +16,11 @@ import (
 	"github.com/morzan1001/mattermost-plugin-opentalk/server/store"
 )
 
-const Trigger = "opentalk"
+const (
+	Trigger = "opentalk"
+
+	callJoinRequestEvent = "call_join_request"
+)
 
 // Connections is the users' OpenTalk connections, implemented by connection.Manager.
 type Connections interface {
@@ -100,6 +104,25 @@ func ephemeral(msg string) *model.CommandResponse {
 		ResponseType: model.CommandResponseTypeEphemeral,
 		Text:         msg,
 	}
+}
+
+// publishCallJoinRequest asks one of the user's open tabs to join through the in-app path;
+// no signaling URL goes along because it is single-use and must come from the claiming tab.
+func (h *Handler) publishCallJoinRequest(userID, channelID, roomID, action string) {
+	h.API.PublishWebSocketEvent(callJoinRequestEvent, map[string]any{
+		"channel_id": channelID,
+		"room_id":    roomID,
+		"action":     action,
+	}, &model.WebsocketBroadcast{UserId: userID})
+}
+
+// openingAnswer carries the browser link for mobile apps and browsers with no open tab.
+func (h *Handler) openingAnswer(locale, roomID string) string {
+	url := fmt.Sprintf("%s/room/%s", h.FrontendURL, roomID)
+	return fmt.Sprintf(i18n.T(locale, i18n.Translatable{
+		DE: "Der Anruf wird in Mattermost geöffnet. Falls nichts passiert, [öffne ihn im Browser](%s) (zum Beispiel auf dem Handy).",
+		EN: "The call is opening in Mattermost. If nothing happens, [open it in the browser](%s) (for example on mobile).",
+	}), url)
 }
 
 // requireActiveMeeting loads the channel's active meeting, or returns an ephemeral
