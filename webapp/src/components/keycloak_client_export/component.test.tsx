@@ -155,5 +155,15 @@ describe('KeycloakClientExport', () => {
         renderExport(adminConfig('https://chat.example.com'), 'de');
 
         expect(screen.getByRole('button', {name: 'Keycloak-Client herunterladen'})).toBeInTheDocument();
+        expect(screen.getByText(/ot-setup verwendet OtBackend, opentalk-compose verwendet Controller\./)).toBeInTheDocument();
+        const checkbox = screen.getByRole('checkbox', {name: 'Anmeldung per Gerätecode aktivieren'});
+        expect(checkbox).toHaveAccessibleDescription('Wird für die Verbindungsart Device code oder Both gebraucht.');
+    });
+
+    it('explains below the checkbox when device code login is needed', () => {
+        renderExport(adminConfig('https://chat.example.com'));
+
+        const checkbox = screen.getByRole('checkbox', {name: 'Enable device code login'});
+        expect(checkbox).toHaveAccessibleDescription('Needed when the connect method is Device code or Both.');
     });
 });

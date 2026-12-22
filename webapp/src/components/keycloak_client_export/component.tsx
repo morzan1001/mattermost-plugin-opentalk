@@ -85,19 +85,28 @@ const KeycloakClientExport: React.FC<AdminConsoleCustomSettingProps> = ({id, con
                     className='help-text'
                 >
                     {t({
-                        de: 'Der Client, mit dem der Controller Tokens prüft: client_id unter [oidc.controller] in controller.toml. ot-setup verwendet OtBackend, opentalk-compose Controller.',
+                        de: 'Der Client, mit dem der Controller Tokens prüft: client_id unter [oidc.controller] in controller.toml. ot-setup verwendet OtBackend, opentalk-compose verwendet Controller.',
                         en: 'The client the controller checks tokens with: client_id under [oidc.controller] in controller.toml. ot-setup uses OtBackend, opentalk-compose uses Controller.',
                     })}
                 </div>
             </div>
-            <label style={{display: 'flex', alignItems: 'center', gap: 8, fontWeight: 'normal', cursor: 'pointer'}}>
-                <input
-                    type='checkbox'
-                    checked={deviceGrant}
-                    onChange={(e) => setDeviceGrantChoice(e.target.checked)}
-                />
-                <span>{t({de: 'Anmeldung per Gerätecode aktivieren (für die Verbindungsart Device code oder Both)', en: 'Enable device code login (for the connect method Device code or Both)'})}</span>
-            </label>
+            <div style={{display: 'flex', flexDirection: 'column', gap: 4}}>
+                <label style={{display: 'flex', alignItems: 'center', gap: 8, fontWeight: 'normal', cursor: 'pointer'}}>
+                    <input
+                        type='checkbox'
+                        checked={deviceGrant}
+                        onChange={(e) => setDeviceGrantChoice(e.target.checked)}
+                        aria-describedby={`${id}-device-grant-hint`}
+                    />
+                    <span>{t({de: 'Anmeldung per Gerätecode aktivieren', en: 'Enable device code login'})}</span>
+                </label>
+                <div
+                    id={`${id}-device-grant-hint`}
+                    className='help-text'
+                >
+                    {t({de: 'Wird für die Verbindungsart Device code oder Both gebraucht.', en: 'Needed when the connect method is Device code or Both.'})}
+                </div>
+            </div>
             <button
                 type='button'
                 className='btn btn-tertiary'
