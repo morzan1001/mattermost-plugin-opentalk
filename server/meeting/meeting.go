@@ -394,9 +394,19 @@ const (
 	Missed
 )
 
-// Dismiss records that userID declined the call roomID. Once every recipient declined and nobody
+// DismissReason is how a recipient dismissed the incoming call.
+type DismissReason string
+
+const (
+	// DismissDeclined: the recipient declined the call.
+	DismissDeclined DismissReason = "declined"
+	// DismissTimeout: the ring ran out without an answer.
+	DismissTimeout DismissReason = "timeout"
+)
+
+// Dismiss records that userID dismissed the call roomID. Once every recipient dismissed and nobody
 // answered, the call ends as missed; the returned card is then the updated meeting card.
-func (s *Service) Dismiss(ctx context.Context, channelID, roomID, userID string) (Dismissal, *model.Post, error) {
+func (s *Service) Dismiss(ctx context.Context, channelID, roomID, userID string, reason DismissReason) (Dismissal, *model.Post, error) {
 	if !s.isMember(channelID, userID) {
 		return NothingToDecline, nil, ErrForbidden
 	}
@@ -423,6 +433,9 @@ func (s *Service) Dismiss(ctx context.Context, channelID, roomID, userID string)
 			return Declined, nil, nil
 		}
 		am.Dismissed = append(am.Dismissed, userID)
+		if reason != DismissTimeout {
+			am.Declined = append(am.Declined, userID)
+		}
 
 		if s.allDeclined(am) {
 			card, ended, endErr := s.end(ctx, am, raw, true, time.Now().UTC())
@@ -525,10 +538,19 @@ func (s *Service) end(ctx context.Context, am *store.ActiveMeeting, raw []byte, 
 	}
 	eventErr := s.deleteEvent(ctx, am.HostUserID, am.EventID)
 	card := s.markCard(am, missed, at)
-	s.API.PublishWebSocketEvent("meeting_ended", map[string]any{
+	event := map[string]any{
 		"channel_id": am.ChannelID,
 		"room_id":    am.RoomID,
-	}, &model.WebsocketBroadcast{ChannelId: am.ChannelID})
+	}
+	if missed {
+		if len(am.Declined) > 0 {
+			event["outcome"] = "declined"
+			event["declined_user_ids"] = am.Declined
+		} else {
+			event["outcome"] = "no_answer"
+		}
+	}
+	s.API.PublishWebSocketEvent("meeting_ended", event, &model.WebsocketBroadcast{ChannelId: am.ChannelID})
 	return card, true, eventErr
 }
 

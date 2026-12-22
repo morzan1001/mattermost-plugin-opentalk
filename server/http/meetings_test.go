@@ -27,7 +27,7 @@ type stubMeetings struct {
 	create    func(channelID, hostID, deviceSecret string) (*meeting.Started, error)
 	join      func(channelID, roomID, userID, deviceSecret string) (string, error)
 	endByHost func(channelID, roomID, userID string) (*model.Post, error)
-	dismiss   func(channelID, roomID, userID string) (meeting.Dismissal, *model.Post, error)
+	dismiss   func(channelID, roomID, userID string, reason meeting.DismissReason) (meeting.Dismissal, *model.Post, error)
 	heartbeat func(channelID, roomID, userID string) error
 	card      func(channelID, postID, userID string) *model.Post
 	active    func(channelID, userID string) (*meeting.ActiveSnapshot, error)
@@ -48,9 +48,9 @@ func (s *stubMeetings) EndByHost(_ context.Context, channelID, roomID, userID st
 	return s.endByHost(channelID, roomID, userID)
 }
 
-func (s *stubMeetings) Dismiss(_ context.Context, channelID, roomID, userID string) (meeting.Dismissal, *model.Post, error) {
+func (s *stubMeetings) Dismiss(_ context.Context, channelID, roomID, userID string, reason meeting.DismissReason) (meeting.Dismissal, *model.Post, error) {
 	require.NotNil(s.t, s.dismiss, "unexpected Dismiss")
-	return s.dismiss(channelID, roomID, userID)
+	return s.dismiss(channelID, roomID, userID, reason)
 }
 
 func (s *stubMeetings) Heartbeat(channelID, roomID, userID string) error {
@@ -338,7 +338,7 @@ func TestMeetingsPostAction_StaleCardsComeFromTheCardLookup(t *testing.T) {
 			h, _ := meetingHandlers(&stubMeetings{
 				t:         t,
 				endByHost: func(string, string, string) (*model.Post, error) { return nil, meeting.ErrNoMeeting },
-				dismiss: func(string, string, string) (meeting.Dismissal, *model.Post, error) {
+				dismiss: func(string, string, string, meeting.DismissReason) (meeting.Dismissal, *model.Post, error) {
 					return meeting.NothingToDecline, nil, nil
 				},
 				card: func(channelID, postID, userID string) *model.Post {
@@ -391,8 +391,9 @@ func TestMeetingsPostActionDismiss(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			h, _ := meetingHandlers(&stubMeetings{t: t, dismiss: func(channelID, roomID, userID string) (meeting.Dismissal, *model.Post, error) {
+			h, _ := meetingHandlers(&stubMeetings{t: t, dismiss: func(channelID, roomID, userID string, reason meeting.DismissReason) (meeting.Dismissal, *model.Post, error) {
 				assert.Equal(t, []string{"ch-1", "room-1", "u1"}, []string{channelID, roomID, userID})
+				assert.Equal(t, meeting.DismissDeclined, reason)
 				return tc.outcome, tc.card, nil
 			}})
 
@@ -423,12 +424,12 @@ func TestMeetingsPostAction_RepliesInTheUsersLanguage(t *testing.T) {
 			card:      func(string, string, string) *model.Post { return nil },
 		}, "Dieses Meeting ist nicht mehr aktiv."},
 		{"/api/v1/meetings/post-action/dismiss", &stubMeetings{
-			dismiss: func(string, string, string) (meeting.Dismissal, *model.Post, error) {
+			dismiss: func(string, string, string, meeting.DismissReason) (meeting.Dismissal, *model.Post, error) {
 				return meeting.Declined, nil, nil
 			},
 		}, "Anruf abgelehnt."},
 		{"/api/v1/meetings/post-action/dismiss", &stubMeetings{
-			dismiss: func(string, string, string) (meeting.Dismissal, *model.Post, error) {
+			dismiss: func(string, string, string, meeting.DismissReason) (meeting.Dismissal, *model.Post, error) {
 				return meeting.HostDeclined, nil, nil
 			},
 		}, "Du bist der Host dieses Meetings."},
@@ -450,7 +451,7 @@ func TestMeetingsPostAction_RepliesInTheUsersLanguage(t *testing.T) {
 }
 
 func TestMeetingsPostActionDismiss_RejectsNonMembers(t *testing.T) {
-	h, _ := meetingHandlers(&stubMeetings{t: t, dismiss: func(string, string, string) (meeting.Dismissal, *model.Post, error) {
+	h, _ := meetingHandlers(&stubMeetings{t: t, dismiss: func(string, string, string, meeting.DismissReason) (meeting.Dismissal, *model.Post, error) {
 		return meeting.NothingToDecline, nil, meeting.ErrForbidden
 	}})
 
@@ -461,22 +462,27 @@ func TestMeetingsPostActionDismiss_RejectsNonMembers(t *testing.T) {
 
 func TestMeetingsDismiss(t *testing.T) {
 	cases := []struct {
-		name   string
-		err    error
-		status int
+		name       string
+		body       map[string]string
+		wantReason meeting.DismissReason
+		err        error
+		status     int
 	}{
-		{"recorded", nil, nethttp.StatusNoContent},
-		{"not a member", meeting.ErrForbidden, nethttp.StatusForbidden},
-		{"store failure", errors.New("pq: connection to db-7.corp refused"), nethttp.StatusInternalServerError},
+		{"recorded", map[string]string{"channel_id": "ch-1", "room_id": "room-1"}, meeting.DismissDeclined, nil, nethttp.StatusNoContent},
+		{"timed out", map[string]string{"channel_id": "ch-1", "room_id": "room-1", "reason": "timeout"}, meeting.DismissTimeout, nil, nethttp.StatusNoContent},
+		{"unknown reason counts as declined", map[string]string{"channel_id": "ch-1", "room_id": "room-1", "reason": "other"}, meeting.DismissDeclined, nil, nethttp.StatusNoContent},
+		{"not a member", map[string]string{"channel_id": "ch-1", "room_id": "room-1"}, meeting.DismissDeclined, meeting.ErrForbidden, nethttp.StatusForbidden},
+		{"store failure", map[string]string{"channel_id": "ch-1", "room_id": "room-1"}, meeting.DismissDeclined, errors.New("pq: connection to db-7.corp refused"), nethttp.StatusInternalServerError},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			h, _ := meetingHandlers(&stubMeetings{t: t, dismiss: func(channelID, roomID, userID string) (meeting.Dismissal, *model.Post, error) {
+			h, _ := meetingHandlers(&stubMeetings{t: t, dismiss: func(channelID, roomID, userID string, reason meeting.DismissReason) (meeting.Dismissal, *model.Post, error) {
 				assert.Equal(t, []string{"ch-1", "room-1", "u1"}, []string{channelID, roomID, userID})
+				assert.Equal(t, tc.wantReason, reason)
 				return meeting.Declined, nil, tc.err
 			}})
 
-			rr := serve(h, "/api/v1/meetings/dismiss", "u1", map[string]string{"channel_id": "ch-1", "room_id": "room-1"})
+			rr := serve(h, "/api/v1/meetings/dismiss", "u1", tc.body)
 
 			assert.Equal(t, tc.status, rr.Code)
 			assert.NotContains(t, rr.Body.String(), "db-7.corp")
