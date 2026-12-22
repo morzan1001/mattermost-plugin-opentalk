@@ -10,7 +10,6 @@ import type {LayoutMode} from '../../hooks/use_layout_mode';
 import {useMeetingDuration} from '../../hooks/use_meeting_duration';
 import {useT} from '../../util/i18n';
 import {selectSessionChannelDisplayName, selectJoinedAt, selectParticipantsById, selectScreenSharerId, selectSession} from '../../util/selectors';
-import {mutedButtonStyle} from '../controls_bar/component';
 import {Icon} from '../ui/icon';
 import {Tooltip} from '../ui/tooltip';
 
@@ -73,7 +72,6 @@ export const ExpandedHeader: React.FC<ExpandedHeaderProps> = ({mode, onModeChang
                     type='button'
                     data-testid='expanded-header-panel-toggle'
                     className='ot-expanded-header__button'
-                    style={mutedButtonStyle}
                     onClick={onTogglePanel}
                     aria-label={panelLabel}
                     aria-expanded={panelOpen}
@@ -94,7 +92,6 @@ export const ExpandedHeader: React.FC<ExpandedHeaderProps> = ({mode, onModeChang
                     type='button'
                     data-testid='expanded-header-fullscreen-toggle'
                     className='ot-expanded-header__button'
-                    style={mutedButtonStyle}
                     onClick={onToggleFullscreen}
                     aria-label={fullscreenLabel}
                 >

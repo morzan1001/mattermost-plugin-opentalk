@@ -94,6 +94,15 @@ describe('ExpandedHeader', () => {
         expect(screen.getByTestId('expanded-header-fullscreen-toggle').querySelector('i')).toHaveClass('icon-arrow-collapse');
     });
 
+    it('styles the header toggles through the header button class without inline styles', () => {
+        renderHeader({});
+        for (const id of ['expanded-header-panel-toggle', 'expanded-header-fullscreen-toggle']) {
+            const button = screen.getByTestId(id);
+            expect(button).toHaveClass('ot-expanded-header__button');
+            expect(button).not.toHaveAttribute('style');
+        }
+    });
+
     it('labels browser fullscreen distinctly from the expanded view', () => {
         const {unmount} = renderHeader({isFullscreen: false});
         expect(screen.getByTestId('expanded-header-fullscreen-toggle')).toHaveAttribute('aria-label', 'Full screen');

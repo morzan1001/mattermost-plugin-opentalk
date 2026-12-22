@@ -84,7 +84,42 @@
 }
 
 .ot-expanded-header__button {
+    --ot-icon-color: rgba(var(--button-color-rgb), 0.64);
+    --ot-icon-color-hover: var(--button-color);
+    --ot-hover-bg: rgba(var(--button-color-rgb), 0.12);
+    --ot-active-bg: rgba(var(--button-color-rgb), 0.16);
+    --ot-accent-text: var(--button-color);
     flex-shrink: 0;
+    box-sizing: border-box;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 40px;
+    height: 40px;
+    padding: 0;
+    border: none;
+    border-radius: var(--ot-radius-s);
+    background: rgba(var(--button-color-rgb), 0.08);
+    color: var(--ot-icon-color);
+    cursor: pointer;
+    transition: background-color var(--ot-duration-quick) var(--ot-ease-transition), color var(--ot-duration-quick) var(--ot-ease-transition);
+}
+
+.ot-expanded-header__button:hover {
+    background: var(--ot-hover-bg);
+    color: var(--ot-icon-color-hover);
+}
+
+.ot-expanded-header__button:active {
+    background: var(--ot-active-bg);
+    color: var(--ot-accent-text);
+}
+
+.ot-expanded-header__button:focus-visible {
+    outline-style: solid !important;
+    outline-width: var(--ot-focus-width) !important;
+    outline-color: var(--ot-focus-color) !important;
+    outline-offset: var(--ot-focus-offset);
 }
 
 @media (max-width: 700px) {
