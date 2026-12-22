@@ -1,29 +1,29 @@
-import {useState, useRef, useCallback, useEffect} from 'react';
+import {useState, useRef, useCallback, useEffect, useLayoutEffect} from 'react';
 import type React from 'react';
+
+import {lockPointerInteraction} from './use_draggable';
 
 export interface ResizeHandle {
     onPointerDown: (e: React.PointerEvent) => void;
+    onKeyDown: (e: React.KeyboardEvent) => void;
 }
 
 export interface UseResizableResult {
-    style: React.CSSProperties;
+    width: number;
     handleProps: ResizeHandle;
     isResizing: boolean;
 }
 
-interface Size {
-    width: number;
-    height: number;
-}
-
-interface ResizeOpts {
+export interface ResizeOpts {
     storageKey: string;
-    defaultSize: Size;
-    minSize: Size;
-    maxSize?: Size;
+    defaultWidth: number;
+    minWidth: number;
+    maxWidth: number | (() => number);
 }
 
-function readStoredSize(storageKey: string): Size | null {
+const RESIZE_STEP = 16;
+
+function readStoredWidth(storageKey: string): number | null {
     try {
         const raw = localStorage.getItem(storageKey);
         if (raw === null) {
@@ -34,16 +34,11 @@ function readStoredSize(storageKey: string): Size | null {
             parsed !== null &&
             typeof parsed === 'object' &&
             'width' in parsed &&
-            'height' in parsed &&
-            typeof (parsed as Record<string, unknown>).width === 'number' &&
-            typeof (parsed as Record<string, unknown>).height === 'number' &&
-            isFinite((parsed as {width: number; height: number}).width) &&
-            isFinite((parsed as {width: number; height: number}).height)
+            typeof (parsed as {width: unknown}).width === 'number' &&
+            isFinite((parsed as {width: number}).width) &&
+            (parsed as {width: number}).width > 0
         ) {
-            return {
-                width: (parsed as {width: number; height: number}).width,
-                height: (parsed as {width: number; height: number}).height,
-            };
+            return (parsed as {width: number}).width;
         }
         return null;
     } catch {
@@ -51,51 +46,72 @@ function readStoredSize(storageKey: string): Size | null {
     }
 }
 
-const VIEWPORT_MARGIN = 32;
+function persistWidth(storageKey: string, width: number): void {
+    try {
+        localStorage.setItem(storageKey, JSON.stringify({width}));
+    } catch {
+        // Storage may be unavailable — silently ignore
+    }
+}
 
-function clampSize(width: number, height: number, opts: ResizeOpts): Size {
-    const minW = opts.minSize.width;
-    const minH = opts.minSize.height;
-    const maxW = opts.maxSize ? opts.maxSize.width : window.innerWidth - VIEWPORT_MARGIN;
-    const maxH = opts.maxSize ? opts.maxSize.height : window.innerHeight - VIEWPORT_MARGIN;
-
-    // Math.max outermost, so a viewport too small for the widget resolves to the
-    // minimum — the measured natural content width — instead of inverting the
-    // range into a negative size.
-    return {
-        width: Math.max(minW, Math.min(width, maxW)),
-        height: Math.max(minH, Math.min(height, maxH)),
-    };
+// Math.max outermost, so a viewport narrower than the content minimum keeps
+// the minimum instead of inverting the range into a negative width.
+function clampWidth(opts: ResizeOpts, width: number): number {
+    const {minWidth, maxWidth} = opts;
+    const max = typeof maxWidth === 'function' ? maxWidth() : maxWidth;
+    return Math.max(minWidth, Math.min(width, max));
 }
 
 export function useResizable(opts: ResizeOpts): UseResizableResult {
-    const {storageKey, defaultSize} = opts;
+    const {storageKey} = opts;
 
-    const [size, setSize] = useState<Size>(() => {
-        const stored = readStoredSize(storageKey);
-        const base = stored ?? defaultSize;
-        return {width: Math.max(base.width, opts.minSize.width), height: base.height};
+    const optsRef = useRef(opts);
+    useLayoutEffect(() => {
+        optsRef.current = opts;
     });
 
-    // minSize.width is measured after first layout (0 until then). Raise the
-    // stored width up to it once it lands, otherwise the size stays pinned at
-    // the pre-measurement 0 and the first resize gesture starts from 0.
+    const [rawWidth, setRawWidth] = useState<number>(() => {
+        const initial = readStoredWidth(storageKey) ?? opts.defaultWidth;
+        return clampWidth(opts, initial);
+    });
+
+    // Derived so a content minimum growing after a measurement clamps on the same render.
+    const width = clampWidth(opts, rawWidth);
+
+    const widthRef = useRef(width);
+    useLayoutEffect(() => {
+        widthRef.current = width;
+    });
+
+    // A stored or dragged width can outgrow the channel column after a viewport
+    // shrink or the RHS opening; reapplying the clamp keeps the widget inside.
+    const reclaim = useCallback(() => {
+        setRawWidth((cur) => {
+            const next = clampWidth(optsRef.current, cur);
+            return next === cur ? cur : next;
+        });
+    }, []);
+
     useEffect(() => {
-        // eslint-disable-next-line react-hooks/set-state-in-effect
-        setSize((cur) => (cur.width < opts.minSize.width ? {...cur, width: opts.minSize.width} : cur));
-    }, [opts.minSize.width]);
+        window.addEventListener('resize', reclaim);
+        const channelView = document.querySelector('#channel_view');
+        let observer: ResizeObserver | undefined;
+        if (channelView && typeof ResizeObserver !== 'undefined') {
+            observer = new ResizeObserver(reclaim);
+            observer.observe(channelView);
+        }
+        return () => {
+            window.removeEventListener('resize', reclaim);
+            observer?.disconnect();
+        };
+    }, [reclaim]);
 
     const [isResizing, setIsResizing] = useState(false);
 
-    const resizeStartRef = useRef<{
-        pointerX: number;
-        pointerY: number;
-        startWidth: number;
-        startHeight: number;
-    } | null>(null);
-
+    const resizeStartRef = useRef<{pointerX: number; startWidth: number} | null>(null);
     const onPointerMoveRef = useRef<((e: MouseEvent) => void) | null>(null);
     const onPointerUpRef = useRef<((e: MouseEvent) => void) | null>(null);
+    const unlockRef = useRef<(() => void) | null>(null);
 
     const removeWindowListeners = useCallback(() => {
         if (onPointerMoveRef.current) {
@@ -107,6 +123,8 @@ export function useResizable(opts: ResizeOpts): UseResizableResult {
             window.removeEventListener('pointercancel', onPointerUpRef.current);
             onPointerUpRef.current = null;
         }
+        unlockRef.current?.();
+        unlockRef.current = null;
     }, []);
 
     useEffect(() => {
@@ -117,41 +135,30 @@ export function useResizable(opts: ResizeOpts): UseResizableResult {
 
     const onPointerDown = useCallback(
         (e: React.PointerEvent) => {
+            if (e.button !== 0) {
+                return;
+            }
+            e.preventDefault();
             const startPointerX = e.pageX;
-            const startPointerY = e.pageY;
-
-            // Functional update lets us read the current size without
-            // adding it to the useCallback dep list.
-            setSize((current) => {
-                resizeStartRef.current = {
-                    pointerX: startPointerX,
-                    pointerY: startPointerY,
-                    startWidth: current.width,
-                    startHeight: current.height,
-                };
-                return current; // no change
-            });
-
+            resizeStartRef.current = {pointerX: startPointerX, startWidth: widthRef.current};
             setIsResizing(true);
+            unlockRef.current = lockPointerInteraction('ew-resize');
+
+            const widthAt = (ev: MouseEvent) => {
+                const start = resizeStartRef.current;
+                return start ? clampWidth(optsRef.current, start.startWidth + (ev.pageX - start.pointerX)) : widthRef.current;
+            };
 
             const handlePointerUp = (ev: MouseEvent) => {
                 if (!resizeStartRef.current) {
                     return;
                 }
-                const {pointerX, pointerY, startWidth, startHeight} = resizeStartRef.current;
-                const newWidth = startWidth + (ev.pageX - pointerX);
-                const newHeight = startHeight + (ev.pageY - pointerY);
-                const clamped = clampSize(newWidth, newHeight, opts);
-                setSize(clamped);
+                const finalWidth = widthAt(ev);
+                setRawWidth(finalWidth);
+                widthRef.current = finalWidth;
+                persistWidth(storageKey, finalWidth);
                 setIsResizing(false);
                 resizeStartRef.current = null;
-
-                try {
-                    localStorage.setItem(storageKey, JSON.stringify(clamped));
-                } catch {
-                    // Storage may be unavailable — silently ignore
-                }
-
                 removeWindowListeners();
             };
 
@@ -166,11 +173,7 @@ export function useResizable(opts: ResizeOpts): UseResizableResult {
                     handlePointerUp(ev);
                     return;
                 }
-                const {pointerX, pointerY, startWidth, startHeight} = resizeStartRef.current;
-                const newWidth = startWidth + (ev.pageX - pointerX);
-                const newHeight = startHeight + (ev.pageY - pointerY);
-                const clamped = clampSize(newWidth, newHeight, opts);
-                setSize(clamped);
+                setRawWidth(widthAt(ev));
             };
 
             onPointerMoveRef.current = handlePointerMove;
@@ -180,15 +183,36 @@ export function useResizable(opts: ResizeOpts): UseResizableResult {
             window.addEventListener('pointerup', handlePointerUp);
             window.addEventListener('pointercancel', handlePointerUp);
         },
-        [storageKey, opts, removeWindowListeners],
+        [storageKey, removeWindowListeners],
     );
 
-    const style: React.CSSProperties = {
-        width: size.width,
-        height: size.height,
-    };
+    const onKeyDown = useCallback(
+        (e: React.KeyboardEvent) => {
+            const cur = widthRef.current;
+            let next: number;
+            switch (e.key) {
+            case 'ArrowLeft':
+                next = clampWidth(optsRef.current, cur - RESIZE_STEP);
+                break;
+            case 'ArrowRight':
+                next = clampWidth(optsRef.current, cur + RESIZE_STEP);
+                break;
+            case 'Home':
+                next = clampWidth(optsRef.current, optsRef.current.defaultWidth);
+                break;
+            default:
+                return;
+            }
+            e.preventDefault();
+            e.stopPropagation();
+            setRawWidth(next);
+            widthRef.current = next;
+            persistWidth(storageKey, next);
+        },
+        [storageKey],
+    );
 
-    const handleProps: ResizeHandle = {onPointerDown};
+    const handleProps: ResizeHandle = {onPointerDown, onKeyDown};
 
-    return {style, handleProps, isResizing};
+    return {width, handleProps, isResizing};
 }

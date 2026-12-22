@@ -3,226 +3,311 @@ import type React from 'react';
 
 import {useResizable} from './use_resizable';
 
+type ResizableResult = ReturnType<typeof renderHook<ReturnType<typeof useResizable>, unknown>>['result'];
+
 function setViewport(width: number, height: number) {
     Object.defineProperty(window, 'innerWidth', {value: width, configurable: true});
     Object.defineProperty(window, 'innerHeight', {value: height, configurable: true});
+}
+
+function firePointerDown(result: ResizableResult, pageX: number, pageY: number, button = 0) {
+    const preventDefault = jest.fn();
+    act(() => {
+        result.current.handleProps.onPointerDown({
+            pageX,
+            pageY,
+            button,
+            preventDefault,
+            stopPropagation: () => {},
+        } as unknown as React.PointerEvent);
+    });
+    return preventDefault;
+}
+
+function fireWindowPointerEvent(name: 'pointermove' | 'pointerup', pageX: number, pageY: number, buttons = 1) {
+    act(() => {
+        const ev = new MouseEvent(name, {bubbles: true});
+        Object.defineProperty(ev, 'pageX', {value: pageX, configurable: true});
+        Object.defineProperty(ev, 'pageY', {value: pageY, configurable: true});
+        Object.defineProperty(ev, 'buttons', {value: buttons, configurable: true});
+        window.dispatchEvent(ev);
+    });
+}
+
+function fireKeyDown(result: ResizableResult, key: string) {
+    const preventDefault = jest.fn();
+    act(() => {
+        result.current.handleProps.onKeyDown({
+            key,
+            preventDefault,
+            stopPropagation: () => {},
+        } as unknown as React.KeyboardEvent);
+    });
+    return preventDefault;
+}
+
+function renderResizable(overrides: Partial<Parameters<typeof useResizable>[0]> = {}) {
+    return renderHook(() => useResizable({
+        storageKey: 'k',
+        defaultWidth: 360,
+        minWidth: 280,
+        maxWidth: 1000,
+        ...overrides,
+    }));
 }
 
 beforeEach(() => {
     localStorage.clear();
     jest.restoreAllMocks();
     setViewport(1024, 768);
+    document.body.style.userSelect = '';
+    document.body.style.cursor = '';
+    document.querySelector('#channel_view')?.remove();
 });
 
-// Helper: simulate a pointer-down on the handle
-function firePointerDown(
-    result: ReturnType<typeof renderHook<ReturnType<typeof useResizable>, unknown>>['result'],
-    pageX: number,
-    pageY: number,
-) {
-    act(() => {
-        result.current.handleProps.onPointerDown({
-            pageX,
-            pageY,
-            preventDefault: () => {},
-            stopPropagation: () => {},
-        } as unknown as React.PointerEvent);
-    });
-}
-
-// Helper: dispatch a pointermove or pointerup on window
-function fireWindowPointerEvent(name: 'pointermove' | 'pointerup', pageX: number, pageY: number) {
-    act(() => {
-        // jsdom does not honour pageX/pageY in the MouseEvent constructor,
-        // so we build the event and override those properties manually.
-        const ev = new MouseEvent(name, {bubbles: true});
-        Object.defineProperty(ev, 'pageX', {value: pageX, configurable: true});
-        Object.defineProperty(ev, 'pageY', {value: pageY, configurable: true});
-        window.dispatchEvent(ev);
-    });
-}
-
 describe('useResizable', () => {
-    it('uses default size when localStorage is empty', () => {
-        const {result} = renderHook(() =>
-            useResizable({
-                storageKey: 'k',
-                defaultSize: {width: 340, height: 88},
-                minSize: {width: 280, height: 80},
-            }),
-        );
+    it('uses the default width when localStorage is empty', () => {
+        const {result} = renderResizable();
 
-        expect(result.current.style).toEqual({width: 340, height: 88});
+        expect(result.current.width).toBe(360);
         expect(result.current.isResizing).toBe(false);
     });
 
-    it('uses stored size when localStorage has valid JSON', () => {
-        localStorage.setItem('k', JSON.stringify({width: 400, height: 120}));
+    it('uses a stored width when localStorage has valid JSON', () => {
+        localStorage.setItem('k', JSON.stringify({width: 400}));
 
-        const {result} = renderHook(() =>
-            useResizable({
-                storageKey: 'k',
-                defaultSize: {width: 340, height: 88},
-                minSize: {width: 280, height: 80},
-            }),
-        );
+        const {result} = renderResizable();
 
-        expect(result.current.style).toEqual({width: 400, height: 120});
+        expect(result.current.width).toBe(400);
     });
 
-    it('falls back to default when localStorage has invalid JSON', () => {
+    it('falls back to the default when localStorage has invalid JSON', () => {
         localStorage.setItem('k', 'not-json');
 
-        const {result} = renderHook(() =>
-            useResizable({
-                storageKey: 'k',
-                defaultSize: {width: 340, height: 88},
-                minSize: {width: 280, height: 80},
-            }),
-        );
+        const {result} = renderResizable();
 
-        expect(result.current.style).toEqual({width: 340, height: 88});
+        expect(result.current.width).toBe(360);
     });
 
-    it('resize updates size and persists to localStorage on pointer-up', () => {
-        const {result} = renderHook(() =>
-            useResizable({
-                storageKey: 'resize-key',
-                defaultSize: {width: 340, height: 88},
-                minSize: {width: 280, height: 80},
-            }),
-        );
+    it('ignores a stored height from the previous size schema', () => {
+        localStorage.setItem('k', JSON.stringify({width: 420, height: 999}));
 
-        // Start resize at pointer position (100, 100); widget is at default size
+        const {result} = renderResizable();
+
+        expect(result.current.width).toBe(420);
+    });
+
+    it('clamps a stored width of 743 to 568 at a 600 px viewport', () => {
+        setViewport(600, 460);
+        localStorage.setItem('k', JSON.stringify({width: 743}));
+
+        const {result} = renderResizable({minWidth: 0, maxWidth: () => window.innerWidth - 32});
+
+        expect(result.current.width).toBe(568);
+        expect(result.current.width).toBeLessThanOrEqual(568);
+    });
+
+    it('re-clamps on window resize', () => {
+        localStorage.setItem('k', JSON.stringify({width: 1200}));
+        const maxWidth = () => window.innerWidth - 32;
+        const {result} = renderResizable({minWidth: 0, maxWidth});
+
+        expect(result.current.width).toBe(992);
+
+        setViewport(600, 460);
+        act(() => {
+            window.dispatchEvent(new Event('resize'));
+        });
+
+        expect(result.current.width).toBe(568);
+    });
+
+    it('re-clamps when the channel column shrinks (RHS open)', () => {
+        const view = document.createElement('div');
+        view.id = 'channel_view';
+        document.body.appendChild(view);
+        let right = 1024;
+        jest.spyOn(view, 'getBoundingClientRect').mockImplementation(() => ({
+            width: right - 305,
+            height: 700,
+            top: 44,
+            left: 305,
+            right,
+            bottom: 744,
+            x: 305,
+            y: 44,
+            toJSON: () => ({}),
+        }) as DOMRect);
+        const callbacks: Array<() => void> = [];
+        class FakeResizeObserver {
+            private cb: () => void;
+            constructor(cb: () => void) {
+                this.cb = cb;
+                callbacks.push(cb);
+            }
+            observe() {}
+            disconnect() {}
+        }
+        const previous = globalThis.ResizeObserver;
+        globalThis.ResizeObserver = FakeResizeObserver as unknown as typeof ResizeObserver;
+
+        try {
+            localStorage.setItem('k', JSON.stringify({width: 600}));
+            const {result} = renderResizable({minWidth: 200, maxWidth: () => right - 305 - 32});
+
+            expect(result.current.width).toBe(600);
+
+            right = 624;
+            act(() => {
+                callbacks.forEach((cb) => cb());
+            });
+
+            expect(result.current.width).toBe(287);
+        } finally {
+            globalThis.ResizeObserver = previous;
+            view.remove();
+        }
+    });
+
+    it('raises the width to the measured minimum when it grows', () => {
+        const {result, rerender} = renderHook(({minWidth}) => useResizable({
+            storageKey: 'k',
+            defaultWidth: 360,
+            minWidth,
+            maxWidth: 1000,
+        }), {initialProps: {minWidth: 280}});
+
+        expect(result.current.width).toBe(360);
+
+        rerender({minWidth: 420});
+        expect(result.current.width).toBe(420);
+    });
+
+    it('resize updates width and persists to localStorage on pointer-up', () => {
+        const {result} = renderResizable();
+
         firePointerDown(result, 100, 100);
-
         expect(result.current.isResizing).toBe(true);
 
-        // Move pointer to (150, 130) — delta: +50, +30
         fireWindowPointerEvent('pointermove', 150, 130);
-
-        // End resize
         fireWindowPointerEvent('pointerup', 150, 130);
 
         expect(result.current.isResizing).toBe(false);
-
-        // Widget started at (340, 88); delta is (+50, +30) → new size (390, 118)
-        expect(result.current.style.width).toBe(390);
-        expect(result.current.style.height).toBe(118);
-
-        // localStorage should be persisted
-        const stored = JSON.parse(localStorage.getItem('resize-key') ?? 'null') as {
-            width: number;
-            height: number;
-        } | null;
-        expect(stored).not.toBeNull();
-        expect(stored?.width).toBe(390);
-        expect(stored?.height).toBe(118);
+        expect(result.current.width).toBe(410);
+        expect(JSON.parse(localStorage.getItem('k') ?? 'null')).toEqual({width: 410});
     });
 
-    it('clamps to minSize when resize would shrink below minimum', () => {
-        const {result} = renderHook(() =>
-            useResizable({
-                storageKey: 'clamp-min-key',
-                defaultSize: {width: 340, height: 88},
-                minSize: {width: 280, height: 80},
-            }),
-        );
+    it('clamps to minWidth when resize would shrink below minimum', () => {
+        const {result} = renderResizable({minWidth: 280});
 
-        // Start resize at (100, 100)
         firePointerDown(result, 100, 100);
+        fireWindowPointerEvent('pointerup', 0, 100);
 
-        // Move to (40, 100) — delta: -60, 0 → would place width at 280, below min
-        fireWindowPointerEvent('pointerup', 40, 100);
-
-        // width should be clamped to minSize.width (280)
-        expect(result.current.style.width).toBeGreaterThanOrEqual(280);
-        expect(result.current.style.width).toBe(280);
+        expect(result.current.width).toBe(280);
     });
 
-    it('clamps to provided maxSize when resize exceeds it', () => {
-        const {result} = renderHook(() =>
-            useResizable({
-                storageKey: 'clamp-max-key',
-                defaultSize: {width: 340, height: 88},
-                minSize: {width: 280, height: 80},
-                maxSize: {width: 600, height: 200},
-            }),
-        );
+    it('clamps to maxWidth when resize exceeds it', () => {
+        const {result} = renderResizable({maxWidth: 600});
 
-        // Start resize at (100, 100)
         firePointerDown(result, 100, 100);
-
-        // Move far right/down — delta: +1000, +500
         fireWindowPointerEvent('pointerup', 1100, 600);
 
-        // Should be clamped to maxSize
-        expect(result.current.style.width).toBe(600);
-        expect(result.current.style.height).toBe(200);
+        expect(result.current.width).toBe(600);
     });
 
-    it('clamps to viewport minus 32 when no maxSize is provided', () => {
-        setViewport(500, 400);
+    // A viewport narrower than minWidth inverts the clamp range; the minimum has
+    // to win, because minWidth is the measured natural content width.
+    it('keeps minWidth when the viewport leaves no room for it', () => {
+        localStorage.setItem('k', JSON.stringify({width: 340}));
+        const {result} = renderResizable({minWidth: 400, maxWidth: 200});
 
-        const {result} = renderHook(() =>
-            useResizable({
-                storageKey: 'clamp-viewport-key',
-                defaultSize: {width: 340, height: 88},
-                minSize: {width: 280, height: 80},
-            }),
-        );
-
-        // Start resize at (100, 100)
-        firePointerDown(result, 100, 100);
-
-        // Move far right/down — would produce width > 1000, height > 1000
-        fireWindowPointerEvent('pointerup', 1100, 1100);
-
-        // Should be clamped to viewport - 32
-        expect(result.current.style.width).toBe(500 - 32); // 468
-        expect(result.current.style.height).toBe(400 - 32); // 368
-    });
-
-    // A viewport narrower than minSize inverts the clamp range; the minimum has
-    // to win, because minSize.width is the measured natural content width.
-    it('keeps minSize when the viewport leaves no room for it', () => {
-        setViewport(0, 0);
-
-        const {result} = renderHook(() =>
-            useResizable({
-                storageKey: 'inverted-range-key',
-                defaultSize: {width: 340, height: 88},
-                minSize: {width: 400, height: 0},
-            }),
-        );
+        expect(result.current.width).toBe(400);
 
         firePointerDown(result, 100, 100);
         fireWindowPointerEvent('pointerup', 100, 100);
+        expect(result.current.width).toBe(400);
+    });
 
-        expect(result.current.style.width).toBe(400);
-        expect(result.current.style.height).toBe(0);
+    it('prevents text selection during a resize and restores the body styles', () => {
+        const {result} = renderResizable();
+
+        const preventDefault = firePointerDown(result, 100, 100);
+        expect(preventDefault).toHaveBeenCalled();
+        expect(document.body.style.userSelect).toBe('none');
+        expect(document.body.style.cursor).toBe('ew-resize');
+
+        fireWindowPointerEvent('pointerup', 130, 100);
+        expect(document.body.style.userSelect).toBe('');
+        expect(document.body.style.cursor).toBe('');
+        expect(result.current.width).toBe(390);
+    });
+
+    it('restores the body styles when unmounted mid-resize', () => {
+        const {result, unmount} = renderResizable();
+
+        firePointerDown(result, 100, 100);
+        expect(document.body.style.userSelect).toBe('none');
+
+        act(() => {
+            unmount();
+        });
+        expect(document.body.style.userSelect).toBe('');
+        expect(document.body.style.cursor).toBe('');
+    });
+
+    it('ignores non-primary pointer buttons', () => {
+        const {result} = renderResizable();
+
+        const preventDefault = firePointerDown(result, 100, 100, 2);
+        expect(preventDefault).not.toHaveBeenCalled();
+        expect(result.current.isResizing).toBe(false);
+        expect(document.body.style.userSelect).toBe('');
+    });
+
+    it('resizes with the arrow keys, clamps, and resets to the default width on Home', () => {
+        localStorage.setItem('k', JSON.stringify({width: 400}));
+        const {result} = renderResizable();
+
+        fireKeyDown(result, 'ArrowRight');
+        expect(result.current.width).toBe(416);
+        expect(JSON.parse(localStorage.getItem('k') ?? 'null')).toEqual({width: 416});
+
+        fireKeyDown(result, 'ArrowLeft');
+        fireKeyDown(result, 'ArrowLeft');
+        expect(result.current.width).toBe(384);
+
+        fireKeyDown(result, 'ArrowLeft');
+        fireKeyDown(result, 'ArrowLeft');
+        fireKeyDown(result, 'ArrowLeft');
+        fireKeyDown(result, 'ArrowLeft');
+        fireKeyDown(result, 'ArrowLeft');
+        fireKeyDown(result, 'ArrowLeft');
+        fireKeyDown(result, 'ArrowLeft');
+        expect(result.current.width).toBe(280);
+
+        fireKeyDown(result, 'ArrowRight');
+        fireKeyDown(result, 'Home');
+        expect(result.current.width).toBe(360);
+    });
+
+    it('ignores unrelated keys on the resize handle', () => {
+        const {result} = renderResizable();
+
+        const preventDefault = fireKeyDown(result, 'Enter');
+        expect(preventDefault).not.toHaveBeenCalled();
     });
 
     it('removes window listeners on unmount even if mid-resize', () => {
         const removeEventListenerSpy = jest.spyOn(window, 'removeEventListener');
 
-        const {result, unmount} = renderHook(() =>
-            useResizable({
-                storageKey: 'unmount-key',
-                defaultSize: {width: 340, height: 88},
-                minSize: {width: 280, height: 80},
-            }),
-        );
+        const {result, unmount} = renderResizable();
 
-        // Trigger pointer-down to attach window listeners
         firePointerDown(result, 100, 100);
 
-        // Unmount while resizing
         act(() => {
             unmount();
         });
 
-        // Both pointermove and pointerup listeners should have been removed
         const removedEvents = removeEventListenerSpy.mock.calls.map((c) => c[0]);
         expect(removedEvents).toContain('pointermove');
         expect(removedEvents).toContain('pointerup');

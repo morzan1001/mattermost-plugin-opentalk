@@ -1,54 +1,42 @@
 import type React from 'react';
-import {useRef} from 'react';
+import {useCallback, useRef, useState} from 'react';
 import {useSelector} from 'react-redux';
 
 import type {GlobalState} from '@mattermost/types/store';
 
 import * as trackRegistry from '../../conference/livekit/track_registry';
 import {useAttachTrack} from '../../hooks/use_attach_track';
+import {WIDGET_DEFAULT_WIDTH} from '../../hooks/use_draggable';
 import type {ParticipantInfo} from '../../store/slice_participants';
 import {initialsOf} from '../../util/initials';
 import {selectIsSpeaking, selectParticipantOrder, selectParticipantsById, selectTracksPerParticipant, selectLocalParticipantId} from '../../util/selectors';
+import type {ControlsTone} from '../controls_bar/component';
 
-const MAX_VISIBLE = 4;
+export const TILE_WIDTH = 128;
+export const TILE_GAP = 4;
+export const OVERFLOW_TILE_WIDTH = 56;
+const MAX_VISIBLE_TILES = 4;
+const WIDGET_ROW_PADDING = 12;
+export const DEFAULT_STRIP_WIDTH = WIDGET_DEFAULT_WIDTH - (2 * WIDGET_ROW_PADDING);
 
-const tileStyle: React.CSSProperties = {
-    width: 128,
-    height: 72,
-    borderRadius: 6,
-    overflow: 'hidden',
-    background: 'rgba(255,255,255,0.08)',
-    position: 'relative',
-    display: 'flex',
-    alignItems: 'center',
-    justifyContent: 'center',
-    flexShrink: 0,
-    fontSize: 18,
-    fontWeight: 600,
-    color: 'white',
-};
+export interface TileStripLayout {
+    visibleTiles: number;
+    overflowCount: number;
+}
 
-const tileLabelStyle: React.CSSProperties = {
-    position: 'absolute',
-    bottom: 2,
-    left: 4,
-    right: 4,
-    fontSize: 11,
-    fontWeight: 500,
-    color: 'white',
-    background: 'rgba(0,0,0,0.5)',
-    padding: '1px 5px',
-    borderRadius: 3,
-    overflow: 'hidden',
-    textOverflow: 'ellipsis',
-    whiteSpace: 'nowrap',
-    textAlign: 'center',
-};
-
-const badgeStyle: React.CSSProperties = {
-    ...tileStyle,
-    background: 'rgba(255,255,255,0.16)',
-};
+// Fits as many full tiles as the strip leaves room for; an overflow tile takes the last slot.
+export function tileStripLayout(availableWidth: number, total: number): TileStripLayout {
+    if (total <= 0) {
+        return {visibleTiles: 0, overflowCount: 0};
+    }
+    const avail = Math.max(0, Math.floor(availableWidth));
+    const fit = Math.min(MAX_VISIBLE_TILES, Math.max(0, Math.floor((avail + TILE_GAP) / (TILE_WIDTH + TILE_GAP))));
+    if (total <= fit) {
+        return {visibleTiles: total, overflowCount: 0};
+    }
+    const withBadge = Math.min(MAX_VISIBLE_TILES - 1, Math.max(0, Math.floor((avail - OVERFLOW_TILE_WIDTH) / (TILE_WIDTH + TILE_GAP))));
+    return {visibleTiles: withBadge, overflowCount: total - withBadge};
+}
 
 const VideoTile: React.FC<{trackId: string; participantId: string}> = ({trackId, participantId}) => {
     const elRef = useRef<HTMLVideoElement | null>(null);
@@ -61,7 +49,7 @@ const VideoTile: React.FC<{trackId: string; participantId: string}> = ({trackId,
             playsInline={true}
             muted={true}
             data-testid={`tile-video-${participantId}`}
-            style={{width: '100%', height: '100%', objectFit: 'cover'}}
+            className='ot-tile__video'
         />
     );
 };
@@ -72,14 +60,13 @@ const Tile: React.FC<{participant: ParticipantInfo; videoTrackId?: string}> = ({
     // A muted camera keeps its subscribed track (LiveKit's default camera-off), which renders black.
     const hasRegistryTrack = videoTrackId != null && trackRegistry.get(videoTrackId) != null;
     const showVideo = videoTrackId != null && hasRegistryTrack && participant.cameraOff !== true;
-
-    const speakingStyle: React.CSSProperties = isSpeaking ? {outline: '2px solid #00B59C', outlineOffset: 1} : {};
+    const name = participant.displayName || participant.id.slice(0, 8);
 
     return (
         <div
             data-testid={`tile-${participant.id}`}
             data-speaking={isSpeaking ? 'true' : undefined}
-            style={{...tileStyle, ...speakingStyle}}
+            className='ot-tile'
         >
             {showVideo ? (
                 <VideoTile
@@ -87,18 +74,38 @@ const Tile: React.FC<{participant: ParticipantInfo; videoTrackId?: string}> = ({
                     participantId={participant.id}
                 />
             ) : (
-                initialsOf(participant.displayName)
+                <span className='ot-tile__initials'>{initialsOf(participant.displayName)}</span>
             )}
-            <span style={tileLabelStyle}>{participant.displayName || participant.id.slice(0, 8)}</span>
+            <span className='ot-tile__name'>{name}</span>
         </div>
     );
 };
 
-export const TileStrip: React.FC = () => {
+export interface TileStripProps {
+    tone?: ControlsTone;
+}
+
+export const TileStrip: React.FC<TileStripProps> = ({tone = 'widget'}) => {
     const allOrder = useSelector(selectParticipantOrder);
     const byId = useSelector(selectParticipantsById);
     const perParticipant = useSelector(selectTracksPerParticipant);
     const localId = useSelector(selectLocalParticipantId);
+    const [measuredWidth, setMeasuredWidth] = useState(0);
+
+    const stripRef = useCallback((node: HTMLDivElement | null) => {
+        if (!node) {
+            return undefined;
+        }
+        const measure = () => {
+            if (node.clientWidth > 0) {
+                setMeasuredWidth(node.clientWidth);
+            }
+        };
+        measure();
+        const observer = new ResizeObserver(measure);
+        observer.observe(node);
+        return () => observer.disconnect();
+    }, []);
 
     const order: string[] = localId ? allOrder.filter((id: string) => id !== localId) : allOrder;
     const total = order.length;
@@ -107,15 +114,14 @@ export const TileStrip: React.FC = () => {
         return null;
     }
 
-    const overflow = total > MAX_VISIBLE;
-
-    const visibleIds: string[] = overflow ? order.slice(0, MAX_VISIBLE - 1) : order.slice(0, MAX_VISIBLE);
-    const overflowCount = overflow ? total - (MAX_VISIBLE - 1) : 0;
+    const available = measuredWidth > 0 ? measuredWidth : DEFAULT_STRIP_WIDTH;
+    const {visibleTiles, overflowCount} = tileStripLayout(available, total);
+    const visibleIds = order.slice(0, visibleTiles);
 
     return (
         <div
-            className='opentalk-tile-strip'
-            style={{display: 'flex', gap: 4, alignItems: 'center'}}
+            ref={stripRef}
+            className={`opentalk-tile-strip ot-tile-strip--${tone}`}
         >
             {visibleIds.map((id) => {
                 const participant: ParticipantInfo = byId[id];
@@ -131,10 +137,10 @@ export const TileStrip: React.FC = () => {
                     />
                 );
             })}
-            {overflow && (
+            {overflowCount > 0 && (
                 <div
                     data-testid='tile-strip-overflow'
-                    style={badgeStyle}
+                    className='ot-tile ot-tile--overflow'
                 >
                     {`+${overflowCount}`}
                 </div>

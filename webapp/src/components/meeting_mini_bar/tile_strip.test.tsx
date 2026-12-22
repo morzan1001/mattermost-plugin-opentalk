@@ -2,7 +2,7 @@ import {render, screen} from '@testing-library/react';
 import {Provider} from 'react-redux';
 import {createStore} from 'redux';
 
-import {TileStrip} from './tile_strip';
+import {DEFAULT_STRIP_WIDTH, OVERFLOW_TILE_WIDTH, TILE_WIDTH, TileStrip, tileStripLayout} from './tile_strip';
 
 import * as trackRegistry from '../../conference/livekit/track_registry';
 import {PLUGIN_STATE_KEY} from '../../util/selectors';
@@ -35,6 +35,23 @@ function makeParticipants(ids: string[]) {
     return {byId, order: ids};
 }
 
+function renderStrip(store: ReturnType<typeof makeStore>, props: {tone?: 'widget' | 'expanded'} = {}) {
+    return render(
+        <Provider store={store}>
+            <TileStrip {...props}/>
+        </Provider>,
+    );
+}
+
+// Width a rendered strip needs: tiles, the gaps between all children, and the overflow tile when present.
+function renderedWidth(tiles: number, overflow: boolean): number {
+    const children = tiles + (overflow ? 1 : 0);
+    if (children === 0) {
+        return 0;
+    }
+    return (tiles * TILE_WIDTH) + (overflow ? OVERFLOW_TILE_WIDTH : 0) + ((children - 1) * 4);
+}
+
 beforeEach(() => {
     mockAttach.mockReset();
     mockDetach.mockReset();
@@ -45,27 +62,48 @@ beforeEach(() => {
     }));
 });
 
+describe('tileStripLayout', () => {
+    it('fits two tiles at the default widget width', () => {
+        expect(tileStripLayout(DEFAULT_STRIP_WIDTH, 1)).toEqual({visibleTiles: 1, overflowCount: 0});
+        expect(tileStripLayout(DEFAULT_STRIP_WIDTH, 2)).toEqual({visibleTiles: 2, overflowCount: 0});
+        expect(tileStripLayout(DEFAULT_STRIP_WIDTH, 4)).toEqual({visibleTiles: 2, overflowCount: 2});
+        expect(tileStripLayout(DEFAULT_STRIP_WIDTH, 5)).toEqual({visibleTiles: 2, overflowCount: 3});
+        expect(tileStripLayout(DEFAULT_STRIP_WIDTH, 9)).toEqual({visibleTiles: 2, overflowCount: 7});
+    });
+
+    it('shows four tiles without overflow when the widget is wide enough', () => {
+        expect(tileStripLayout(600, 4)).toEqual({visibleTiles: 4, overflowCount: 0});
+        expect(tileStripLayout(600, 5)).toEqual({visibleTiles: 3, overflowCount: 2});
+        expect(tileStripLayout(600, 7)).toEqual({visibleTiles: 3, overflowCount: 4});
+    });
+
+    it('never allocates more width than the strip has', () => {
+        for (const available of [240, 300, DEFAULT_STRIP_WIDTH, 400, 500, 600, 800]) {
+            for (const total of [1, 2, 3, 4, 5, 7, 9]) {
+                const {visibleTiles, overflowCount} = tileStripLayout(available, total);
+                expect(visibleTiles + overflowCount).toBe(total);
+                expect(overflowCount > 0 || visibleTiles <= 4).toBe(true);
+                if (total > 0 && overflowCount > 0 && visibleTiles === 0) {
+                    // The overflow marker still has to fit on its own.
+                    expect(OVERFLOW_TILE_WIDTH).toBeLessThanOrEqual(available);
+                } else if (total > 0) {
+                    expect(renderedWidth(visibleTiles, overflowCount > 0)).toBeLessThanOrEqual(available);
+                }
+            }
+        }
+    });
+});
+
 describe('TileStrip', () => {
     it('renders nothing when the participants slice is empty', () => {
-        // Self gets a dedicated SelfPreview, so an empty (or self-only)
-        // participants slice means "no remote tiles to show" — the
-        // strip cleanly returns null.
         const store = makeStore({byId: {}, order: []});
-        const {container} = render(
-            <Provider store={store}>
-                <TileStrip/>
-            </Provider>,
-        );
+        const {container} = renderStrip(store);
         expect(container).toBeEmptyDOMElement();
     });
 
     it('renders 2 initials tiles and no overflow badge for 2 participants', () => {
         const store = makeStore(makeParticipants(['p1', 'p2']));
-        render(
-            <Provider store={store}>
-                <TileStrip/>
-            </Provider>,
-        );
+        renderStrip(store);
         expect(screen.getByTestId('tile-p1')).toBeInTheDocument();
         expect(screen.getByTestId('tile-p2')).toBeInTheDocument();
         expect(screen.queryByTestId('tile-strip-overflow')).not.toBeInTheDocument();
@@ -74,51 +112,60 @@ describe('TileStrip', () => {
         expect(screen.getAllByText('UP').length).toBeGreaterThanOrEqual(1);
     });
 
-    it('renders 4 tiles and no overflow badge for exactly 4 participants', () => {
+    it('fits 4 remote participants at the default width without clipping any tile', () => {
         const store = makeStore(makeParticipants(['p1', 'p2', 'p3', 'p4']));
-        render(
-            <Provider store={store}>
-                <TileStrip/>
-            </Provider>,
-        );
+        renderStrip(store);
         expect(screen.getByTestId('tile-p1')).toBeInTheDocument();
         expect(screen.getByTestId('tile-p2')).toBeInTheDocument();
-        expect(screen.getByTestId('tile-p3')).toBeInTheDocument();
-        expect(screen.getByTestId('tile-p4')).toBeInTheDocument();
-        expect(screen.queryByTestId('tile-strip-overflow')).not.toBeInTheDocument();
-    });
-
-    it('renders 3 tiles and +4 badge for 7 participants', () => {
-        const store = makeStore(makeParticipants(['p1', 'p2', 'p3', 'p4', 'p5', 'p6', 'p7']));
-        render(
-            <Provider store={store}>
-                <TileStrip/>
-            </Provider>,
-        );
-        expect(screen.getByTestId('tile-p1')).toBeInTheDocument();
-        expect(screen.getByTestId('tile-p2')).toBeInTheDocument();
-        expect(screen.getByTestId('tile-p3')).toBeInTheDocument();
-
-        // p4 should NOT be visible (replaced by badge)
-        expect(screen.queryByTestId('tile-p4')).not.toBeInTheDocument();
-        const badge = screen.getByTestId('tile-strip-overflow');
-        expect(badge).toBeInTheDocument();
-        expect(badge.textContent).toBe('+4');
-    });
-
-    it('shows 3 tiles and +2 badge for 5 participants', () => {
-        const store = makeStore(makeParticipants(['p1', 'p2', 'p3', 'p4', 'p5']));
-        render(
-            <Provider store={store}>
-                <TileStrip/>
-            </Provider>,
-        );
-        expect(screen.getByTestId('tile-p1')).toBeInTheDocument();
-        expect(screen.getByTestId('tile-p2')).toBeInTheDocument();
-        expect(screen.getByTestId('tile-p3')).toBeInTheDocument();
+        expect(screen.queryByTestId('tile-p3')).not.toBeInTheDocument();
         expect(screen.queryByTestId('tile-p4')).not.toBeInTheDocument();
         const badge = screen.getByTestId('tile-strip-overflow');
         expect(badge.textContent).toBe('+2');
+        expect(renderedWidth(2, true)).toBeLessThanOrEqual(DEFAULT_STRIP_WIDTH);
+    });
+
+    it('fits 5 remote participants at the default width with a fully visible overflow tile', () => {
+        const store = makeStore(makeParticipants(['p1', 'p2', 'p3', 'p4', 'p5']));
+        renderStrip(store);
+        expect(screen.getByTestId('tile-p1')).toBeInTheDocument();
+        expect(screen.getByTestId('tile-p2')).toBeInTheDocument();
+        expect(screen.queryByTestId('tile-p3')).not.toBeInTheDocument();
+        const badge = screen.getByTestId('tile-strip-overflow');
+        expect(badge.textContent).toBe('+3');
+        expect(renderedWidth(2, true)).toBeLessThanOrEqual(DEFAULT_STRIP_WIDTH);
+    });
+
+    it('shows all 4 tiles when the strip is wide enough, and overflow beyond 4', () => {
+        const clientWidth = jest.spyOn(Element.prototype, 'clientWidth', 'get').mockReturnValue(600);
+        try {
+            const {unmount} = renderStrip(makeStore(makeParticipants(['p1', 'p2', 'p3', 'p4'])));
+            expect(screen.getByTestId('tile-p1')).toBeInTheDocument();
+            expect(screen.getByTestId('tile-p2')).toBeInTheDocument();
+            expect(screen.getByTestId('tile-p3')).toBeInTheDocument();
+            expect(screen.getByTestId('tile-p4')).toBeInTheDocument();
+            expect(screen.queryByTestId('tile-strip-overflow')).not.toBeInTheDocument();
+            unmount();
+
+            renderStrip(makeStore(makeParticipants(['p1', 'p2', 'p3', 'p4', 'p5', 'p6', 'p7'])));
+            expect(screen.getByTestId('tile-p1')).toBeInTheDocument();
+            expect(screen.getByTestId('tile-p2')).toBeInTheDocument();
+            expect(screen.getByTestId('tile-p3')).toBeInTheDocument();
+            expect(screen.queryByTestId('tile-p4')).not.toBeInTheDocument();
+            const badge = screen.getByTestId('tile-strip-overflow');
+            expect(badge.textContent).toBe('+4');
+        } finally {
+            clientWidth.mockRestore();
+        }
+    });
+
+    it('applies the tone class', () => {
+        const store = makeStore(makeParticipants(['p1']));
+        const {unmount} = renderStrip(store);
+        expect(document.querySelector('.opentalk-tile-strip')).toHaveClass('ot-tile-strip--widget');
+        unmount();
+
+        renderStrip(store, {tone: 'expanded'});
+        expect(document.querySelector('.opentalk-tile-strip')).toHaveClass('ot-tile-strip--expanded');
     });
 
     it('applies data-speaking="true" for a speaking participant', () => {
@@ -127,11 +174,7 @@ describe('TileStrip', () => {
             sp2: {id: 'sp2', displayName: 'Charlie Doe'},
         };
         const store = makeStore({byId, order: ['sp1', 'sp2']}, {activeSpeakers: ['sp1']});
-        render(
-            <Provider store={store}>
-                <TileStrip/>
-            </Provider>,
-        );
+        renderStrip(store);
         const speakingTile = screen.getByTestId('tile-sp1');
         expect(speakingTile).toHaveAttribute('data-speaking', 'true');
         const quietTile = screen.getByTestId('tile-sp2');
@@ -144,11 +187,7 @@ describe('TileStrip', () => {
             {byId, order: ['v1']},
             {perParticipant: {v1: {videoTrackId: 'track-v1'}}},
         );
-        render(
-            <Provider store={store}>
-                <TileStrip/>
-            </Provider>,
-        );
+        renderStrip(store);
         expect(screen.getByTestId('tile-video-v1')).toBeInTheDocument();
     });
 
@@ -158,11 +197,7 @@ describe('TileStrip', () => {
             {byId, order: ['v1']},
             {perParticipant: {v1: {videoTrackId: 'track-v1'}}},
         );
-        render(
-            <Provider store={store}>
-                <TileStrip/>
-            </Provider>,
-        );
+        renderStrip(store);
         expect(screen.queryByTestId('tile-video-v1')).not.toBeInTheDocument();
         expect(screen.getByText('VU')).toBeInTheDocument();
     });
@@ -175,16 +210,9 @@ describe('TileStrip', () => {
             {byId, order: ['nv1']},
             {perParticipant: {nv1: {videoTrackId: 'missing-track'}}},
         );
-        render(
-            <Provider store={store}>
-                <TileStrip/>
-            </Provider>,
-        );
+        renderStrip(store);
 
-        // No video element
         expect(screen.queryByTestId('tile-video-nv1')).not.toBeInTheDocument();
-
-        // Shows initials instead: "No Video" -> NV
         expect(screen.getByText('NV')).toBeInTheDocument();
     });
 });

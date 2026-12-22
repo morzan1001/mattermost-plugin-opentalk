@@ -4,6 +4,7 @@ import {useSelector} from 'react-redux';
 
 import {useAttachTrack} from '../../hooks/use_attach_track';
 import {selectLocalParticipantId, selectCamEnabled, selectTracksPerParticipant} from '../../util/selectors';
+import type {ControlsTone} from '../controls_bar/component';
 
 const SelfPreviewInner: React.FC<{trackId: string}> = ({trackId}) => {
     const elRef = useRef<HTMLVideoElement | null>(null);
@@ -15,17 +16,16 @@ const SelfPreviewInner: React.FC<{trackId: string}> = ({trackId}) => {
             autoPlay={true}
             playsInline={true}
             muted={true}
-            style={{
-                width: '100%',
-                height: '100%',
-                objectFit: 'cover',
-                transform: 'scaleX(-1)',
-            }}
+            className='ot-self-preview__video'
         />
     );
 };
 
-export const SelfPreview: React.FC = () => {
+export interface SelfPreviewProps {
+    tone?: ControlsTone;
+}
+
+export const SelfPreview: React.FC<SelfPreviewProps> = ({tone = 'widget'}) => {
     const localId = useSelector(selectLocalParticipantId);
     const camEnabled = useSelector(selectCamEnabled);
     const perParticipant = useSelector(selectTracksPerParticipant);
@@ -38,15 +38,7 @@ export const SelfPreview: React.FC = () => {
     return (
         <div
             data-testid='self-preview'
-            style={{
-                width: 64,
-                height: 40,
-                borderRadius: 6,
-                overflow: 'hidden',
-                background: 'rgba(255,255,255,0.08)',
-                border: '1px solid rgba(255,255,255,0.18)',
-                flexShrink: 0,
-            }}
+            className={`ot-self-preview ot-self-preview--${tone}`}
         >
             <SelfPreviewInner trackId={trackId}/>
         </div>

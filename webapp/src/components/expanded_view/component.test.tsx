@@ -284,7 +284,7 @@ describe('ExpandedView', () => {
 
         it('collapses through the Minimize button', () => {
             const store = renderExpanded({});
-            fireEvent.click(screen.getByTitle('Minimize'));
+            fireEvent.click(screen.getByRole('button', {name: 'Exit expanded view'}));
             expect(store.dispatch).toHaveBeenCalledWith(setExpanded(false));
         });
 
@@ -296,7 +296,7 @@ describe('ExpandedView', () => {
                     <ExpandedView/>
                 </Provider>,
             );
-            fireEvent.click(screen.getByRole('button', {name: /Leave or end meeting/}));
+            fireEvent.click(screen.getByRole('button', {name: /Leave or end call/}));
             expect(screen.getByRole('button', {name: 'End meeting for everyone'})).toBeInTheDocument();
 
             fireEvent.keyDown(window, {key: 'Escape'});
@@ -408,13 +408,13 @@ describe('ExpandedView', () => {
         it('mounts the leave prompt inside the fullscreen element', () => {
             const overlay = renderAsHost();
             setFullscreenElement(overlay);
-            fireEvent.click(screen.getByRole('button', {name: /Leave or end meeting/}));
+            fireEvent.click(screen.getByRole('button', {name: /Leave or end call/}));
             expect(overlay).toContainElement(screen.getByRole('button', {name: 'End meeting for everyone'}));
         });
 
         it('mounts the leave prompt outside the overlay when not in fullscreen', () => {
             const overlay = renderAsHost();
-            fireEvent.click(screen.getByRole('button', {name: /Leave or end meeting/}));
+            fireEvent.click(screen.getByRole('button', {name: /Leave or end call/}));
             expect(overlay).not.toContainElement(screen.getByRole('button', {name: 'End meeting for everyone'}));
         });
 
@@ -440,7 +440,7 @@ describe('ExpandedView', () => {
                     <ExpandedView/>
                 </Provider>,
             );
-            fireEvent.click(screen.getByRole('button', {name: /Leave or end meeting/}));
+            fireEvent.click(screen.getByRole('button', {name: /Leave or end call/}));
             expect(screen.getByRole('button', {name: 'End meeting for everyone'})).toBeInTheDocument();
 
             rerender(
@@ -470,7 +470,7 @@ describe('ExpandedView', () => {
                     <ExpandedView/>
                 </Provider>,
             );
-            fireEvent.click(screen.getByRole('button', {name: /Leave or end meeting/}));
+            fireEvent.click(screen.getByRole('button', {name: /Leave or end call/}));
             fireEvent.click(screen.getByRole('button', {name: 'End meeting for everyone'}));
             expect(endActiveMeeting).toHaveBeenCalled();
         });
