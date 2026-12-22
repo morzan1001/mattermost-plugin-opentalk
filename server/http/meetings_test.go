@@ -30,6 +30,7 @@ type stubMeetings struct {
 	dismiss   func(channelID, roomID, userID string) (meeting.Dismissal, *model.Post, error)
 	heartbeat func(channelID, roomID, userID string) error
 	card      func(channelID, postID, userID string) *model.Post
+	active    func(channelID, userID string) (*meeting.ActiveSnapshot, error)
 }
 
 func (s *stubMeetings) Create(_ context.Context, channelID, hostID, deviceSecret string) (*meeting.Started, error) {
@@ -60,6 +61,11 @@ func (s *stubMeetings) Heartbeat(channelID, roomID, userID string) error {
 func (s *stubMeetings) Card(channelID, postID, userID string) *model.Post {
 	require.NotNil(s.t, s.card, "unexpected Card")
 	return s.card(channelID, postID, userID)
+}
+
+func (s *stubMeetings) Active(channelID, userID string) (*meeting.ActiveSnapshot, error) {
+	require.NotNil(s.t, s.active, "unexpected Active")
+	return s.active(channelID, userID)
 }
 
 func meetingHandlers(m *stubMeetings) (*Handlers, *[]string) {

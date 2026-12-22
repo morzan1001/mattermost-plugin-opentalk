@@ -319,6 +319,47 @@ func (s *Service) ListActive() ([]*store.ActiveMeeting, error) {
 	return s.Store.ListActiveMeetings(s.EncryptionKey)
 }
 
+// ActiveSnapshot is the running meeting of a channel as the webapp seeds it after a reload or reconnect.
+type ActiveSnapshot struct {
+	ChannelID  string `json:"channel_id"`
+	RoomID     string `json:"room_id"`
+	HostUserID string `json:"host_user_id"`
+	HostName   string `json:"host_name"`
+	PostID     string `json:"post_id"`
+}
+
+// Active returns the channel's running meeting for a member of the channel, or nil when there is none.
+func (s *Service) Active(channelID, userID string) (*ActiveSnapshot, error) {
+	if !s.isMember(channelID, userID) {
+		return nil, ErrForbidden
+	}
+	am, raw, err := s.Store.LoadActiveMeetingRaw(s.EncryptionKey, channelID)
+	if errors.Is(err, store.ErrUndecryptable) {
+		// Written under an earlier encryption key: nothing can read, join or end it any more.
+		if _, delErr := s.Store.DeleteActiveMeetingCAS(channelID, raw); delErr != nil {
+			return nil, delErr
+		}
+		return nil, nil
+	}
+	if errors.Is(err, store.ErrNotFound) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	host, appErr := s.API.GetUser(am.HostUserID)
+	if appErr != nil {
+		return nil, fmt.Errorf("load host: %w", appErr)
+	}
+	return &ActiveSnapshot{
+		ChannelID:  am.ChannelID,
+		RoomID:     am.RoomID,
+		HostUserID: am.HostUserID,
+		HostName:   displayName(host),
+		PostID:     am.PostID,
+	}, nil
+}
+
 // EndIfStale ends the channel's meeting if stale holds for its stored state, and returns it. The
 // card's end time is the last sign of life, not the moment the reaper noticed.
 func (s *Service) EndIfStale(ctx context.Context, channelID string, stale func(*store.ActiveMeeting) bool) (*store.ActiveMeeting, error) {

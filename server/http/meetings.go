@@ -22,6 +22,7 @@ type Meetings interface {
 	Dismiss(ctx context.Context, channelID, roomID, userID string) (meeting.Dismissal, *model.Post, error)
 	Heartbeat(channelID, roomID, userID string) error
 	Card(channelID, postID, userID string) *model.Post
+	Active(channelID, userID string) (*meeting.ActiveSnapshot, error)
 }
 
 type createMeetingRequest struct {

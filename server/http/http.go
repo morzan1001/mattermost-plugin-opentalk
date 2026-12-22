@@ -20,6 +20,7 @@ func NewRouter(handlers *Handlers) *mux.Router {
 	r.HandleFunc("/api/v1/connect/device", handlers.DeviceConnectCancel).Methods(nethttp.MethodDelete)
 	r.HandleFunc("/api/v1/ringtone", handlers.Ringtone).Methods(nethttp.MethodPost)
 	r.HandleFunc("/api/v1/meetings", handlers.MeetingsCreate).Methods(nethttp.MethodPost)
+	r.HandleFunc("/api/v1/meetings/active", handlers.MeetingsActive).Methods(nethttp.MethodGet)
 	r.HandleFunc("/api/v1/meetings/{room_id}/join", handlers.MeetingsJoin).Methods(nethttp.MethodPost)
 	r.HandleFunc("/api/v1/meetings/end", handlers.MeetingsEnd).Methods(nethttp.MethodPost)
 	r.HandleFunc("/api/v1/meetings/dismiss", handlers.MeetingsDismiss).Methods(nethttp.MethodPost)
