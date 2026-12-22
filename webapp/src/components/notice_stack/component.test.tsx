@@ -164,7 +164,7 @@ describe('NoticeStack', () => {
 
     it('moves beside the widget at 600x460 when the hosted toast leaves less than one banner above it', () => {
         setViewport(600, 460);
-        setWidgetVars({left: 17, bottom: 127, width: 362, height: 209, gap: 8});
+        setWidgetVars({left: 17, bottom: 127, width: 330, height: 209, gap: 8});
         setChannelToastHosted(true);
         addColumnElement('channel_view', rect(0, 600));
         renderStack();
@@ -174,8 +174,22 @@ describe('NoticeStack', () => {
         const width = parseFloat(stack.style.width);
         expect(stack.style.top).toBe('94px');
         expect(stack.style.bottom).toBe('8px');
-        expect(left).toBeGreaterThanOrEqual(17 + 362 + 8);
+        expect(left).toBeGreaterThanOrEqual(17 + 330 + 8);
         expect(left + width).toBeLessThanOrEqual(600);
+    });
+
+    it('moves the full column below a widened widget at 600x460', () => {
+        setViewport(600, 460);
+        setWidgetVars({left: 16, bottom: 127, width: 500, height: 209, gap: 8});
+        setChannelToastHosted(true);
+        addColumnElement('channel_view', rect(0, 600));
+        renderStack();
+
+        const stack = screen.getByTestId('opentalk-notice-stack');
+        expect(stack.style.left).toBe('0px');
+        expect(stack.style.width).toBe('600px');
+        expect(stack.style.top).toBe('341px');
+        expect(stack.style.bottom).toBe('8px');
     });
 
     it('follows the published widget box when it changes', async () => {

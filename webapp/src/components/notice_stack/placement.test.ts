@@ -1,6 +1,6 @@
 import {noticeStackPlacement, type NoticeStackInput} from './placement';
 
-import type {WidgetAnchor} from '../incoming_call_modal/floating';
+import {WIDGET_HEADER_HEIGHT, type WidgetAnchor} from '../incoming_call_modal/floating';
 
 const DESKTOP_COLUMN = {left: 329, width: 251, host: 'channel' as const};
 const MOBILE_COLUMN = {left: 0, width: 600, host: 'channel' as const};
@@ -53,7 +53,7 @@ describe('noticeStackPlacement', () => {
         expect(messageWidth(placement.width)).toBeGreaterThanOrEqual(200);
     });
 
-    it('moves beside the widget at 600x460 when the hosted toast leaves less than one banner above it', () => {
+    it('moves below the widget at 600x460 when neither side fits a readable message', () => {
         const placement = noticeStackPlacement(input({
             viewportWidth: 600,
             viewportHeight: 460,
@@ -62,16 +62,64 @@ describe('noticeStackPlacement', () => {
             toastHosted: true,
         }));
 
-        expect(placement.mode).toBe('side');
-        expect(placement.top).toBe(94);
-        expect(placement.bottom).toBe(8);
-        expect(placement.left).toBeGreaterThanOrEqual(MOBILE_WIDGET.left + MOBILE_WIDGET.width + MOBILE_WIDGET.gap);
-        expect(placement.left + placement.width).toBeLessThanOrEqual(600);
-        expect(placement.width).toBeGreaterThan(0);
+        const widgetBottomEdge = 460 - MOBILE_WIDGET.bottom;
+        const stackBottom = 460 - placement.bottom;
+        expect(placement.mode).toBe('below');
+        expect(placement.left).toBe(0);
+        expect(placement.width).toBe(600);
+        expect(messageWidth(placement.width)).toBeGreaterThanOrEqual(200);
+        expect(placement.top).toBe(widgetBottomEdge + MOBILE_WIDGET.gap);
+        expect(placement.top).toBeLessThanOrEqual(stackBottom);
+        expect(stackBottom).toBeLessThanOrEqual(460);
     });
 
-    it('uses the left side of the widget when it leaves more room than the right', () => {
-        const widget: WidgetAnchor = {left: 223, bottom: 127, width: 360, height: 209, gap: 8};
+    it.each([
+        {
+            case: 'dragged to the top at 1024x700 with the RHS open',
+            viewportWidth: 1024,
+            viewportHeight: 700,
+            column: DESKTOP_COLUMN,
+            toastHosted: false,
+            widget: {left: 345, bottom: 372, width: 219, height: 220, gap: 8},
+        },
+        {
+            case: 'widened to 500px at 600x460',
+            viewportWidth: 600,
+            viewportHeight: 460,
+            column: MOBILE_COLUMN,
+            toastHosted: true,
+            widget: {left: 16, bottom: 127, width: 500, height: 209, gap: 8},
+        },
+        {
+            case: 'widened to 568px at 600x460',
+            viewportWidth: 600,
+            viewportHeight: 460,
+            column: MOBILE_COLUMN,
+            toastHosted: true,
+            widget: {left: 16, bottom: 127, width: 568, height: 209, gap: 8},
+        },
+    ])('places the full column below the widget when $case', ({viewportWidth, viewportHeight, column, toastHosted, widget}) => {
+        const placement = noticeStackPlacement(input({
+            viewportWidth,
+            viewportHeight,
+            column,
+            widget,
+            toastHosted,
+        }));
+
+        const widgetBottomEdge = viewportHeight - widget.bottom;
+        const stackBottom = viewportHeight - placement.bottom;
+        expect(placement.mode).toBe('below');
+        expect(placement.left).toBe(column.left);
+        expect(placement.width).toBe(column.width);
+        expect(messageWidth(placement.width)).toBeGreaterThanOrEqual(200);
+        expect(placement.top).toBeGreaterThanOrEqual(widgetBottomEdge + widget.gap);
+        expect(placement.top).toBeLessThanOrEqual(stackBottom);
+        expect(stackBottom).toBeLessThanOrEqual(viewportHeight);
+    });
+
+    it('uses a side of the widget only when it leaves a readable message width', () => {
+        const widget: WidgetAnchor = {left: 17, bottom: 127, width: 330, height: 209, gap: 8};
         const placement = noticeStackPlacement(input({
             viewportWidth: 600,
             viewportHeight: 460,
@@ -81,11 +129,30 @@ describe('noticeStackPlacement', () => {
         }));
 
         expect(placement.mode).toBe('side');
-        expect(placement.left).toBe(0);
-        expect(placement.width).toBe(widget.left - widget.gap);
+        expect(placement.top).toBe(94);
+        expect(placement.bottom).toBe(8);
+        expect(placement.left).toBe(widget.left + widget.width + widget.gap);
+        expect(placement.left + placement.width).toBeLessThanOrEqual(600);
+        expect(messageWidth(placement.width)).toBeGreaterThanOrEqual(200);
     });
 
-    it('falls back to the column when the widget leaves no side room either', () => {
+    it('uses the left side of the widget when it leaves more room than the right', () => {
+        const widget: WidgetAnchor = {left: 340, bottom: 127, width: 300, height: 209, gap: 8};
+        const placement = noticeStackPlacement(input({
+            viewportWidth: 800,
+            viewportHeight: 460,
+            column: {left: 0, width: 800, host: 'channel'},
+            widget,
+            toastHosted: true,
+        }));
+
+        expect(placement.mode).toBe('side');
+        expect(placement.left).toBe(0);
+        expect(placement.width).toBe(widget.left - widget.gap);
+        expect(messageWidth(placement.width)).toBeGreaterThanOrEqual(200);
+    });
+
+    it('falls back to the column below the widget when no side has room', () => {
         const widget: WidgetAnchor = {left: 0, bottom: 70, width: 600, height: 300, gap: 8};
         const placement = noticeStackPlacement(input({
             viewportWidth: 600,
@@ -95,9 +162,43 @@ describe('noticeStackPlacement', () => {
             toastHosted: true,
         }));
 
+        expect(placement.mode).toBe('below');
         expect(placement.left).toBe(0);
         expect(placement.width).toBe(600);
-        expect(placement.top).toBe(94);
+        expect(placement.top).toBe((460 - widget.bottom) + widget.gap);
+        expect(placement.top).toBeLessThanOrEqual(460 - placement.bottom);
+    });
+
+    it('overlays the widget body below its header row when no free band fits', () => {
+        const widget: WidgetAnchor = {left: 0, bottom: 30, width: 600, height: 350, gap: 8};
+        const placement = noticeStackPlacement(input({
+            viewportWidth: 600,
+            viewportHeight: 460,
+            column: MOBILE_COLUMN,
+            widget,
+            toastHosted: true,
+        }));
+
+        const widgetTop = 460 - widget.bottom - widget.height;
+        expect(placement.mode).toBe('over');
+        expect(placement.left).toBe(0);
+        expect(placement.width).toBe(600);
+        expect(placement.top).toBe(widgetTop + WIDGET_HEADER_HEIGHT);
+        expect(placement.top).toBeGreaterThanOrEqual(94);
+        expect(placement.top).toBeLessThanOrEqual(460 - placement.bottom);
+    });
+
+    it('never returns an inverted box when the viewport is shorter than the header', () => {
+        const widget: WidgetAnchor = {left: 0, bottom: 16, width: 600, height: 60, gap: 8};
+        const placement = noticeStackPlacement(input({
+            viewportWidth: 600,
+            viewportHeight: 130,
+            column: MOBILE_COLUMN,
+            widget,
+            toastHosted: true,
+        }));
+
+        expect(placement.top).toBeLessThanOrEqual(130 - placement.bottom);
     });
 
     it.each([

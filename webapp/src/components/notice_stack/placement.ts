@@ -1,5 +1,6 @@
 import type {ChannelColumn} from '../../hooks/use_channel_column';
 import type {WidgetAnchor} from '../incoming_call_modal/floating';
+import {WIDGET_HEADER_HEIGHT} from '../incoming_call_modal/floating';
 
 const GLOBAL_HEADER_HEIGHT = 44;
 const CHANNEL_HEADER_MAX_HEIGHT = 56;
@@ -13,9 +14,12 @@ const TOAST_BAND = TOAST_MARGIN + TOAST_HEIGHT;
 // One single-line banner: a 20px line, 12px padding above and below, and a 1px border.
 const MIN_BANNER_HEIGHT = 46;
 
-export type NoticeStackMode = 'above' | 'side';
+// A 200px message needs the stack's 16px padding, the banner's 24px padding and its 2px borders.
+const MIN_SIDE_WIDTH = 242;
 
-export interface NoticeStackPlacement {
+type NoticeStackMode = 'above' | 'side' | 'below' | 'over';
+
+interface NoticeStackPlacement {
     mode: NoticeStackMode;
     top: number;
     bottom: number;
@@ -41,11 +45,11 @@ function topInset({viewportWidth, column, toastHosted}: NoticeStackInput): numbe
 
 export function noticeStackPlacement(input: NoticeStackInput): NoticeStackPlacement {
     const {viewportHeight, column, widget} = input;
-    const top = topInset(input);
+    const bottom = GAP;
+    const top = Math.min(topInset(input), viewportHeight - bottom);
     const boundsLeft = column ? column.left : 0;
     const boundsWidth = column ? column.width : input.viewportWidth;
     const boundsRight = boundsLeft + boundsWidth;
-    const bottom = GAP;
 
     if (!widget) {
         return {mode: 'above', top, bottom, left: boundsLeft, width: boundsWidth};
@@ -66,17 +70,35 @@ export function noticeStackPlacement(input: NoticeStackInput): NoticeStackPlacem
     // Too little room above the widget for one banner: move beside it, where the full height stays usable.
     const rightWidth = boundsRight - widgetRight - widget.gap;
     const leftWidth = widget.left - widget.gap - boundsLeft;
-    if (rightWidth >= leftWidth && rightWidth > 0) {
-        return {mode: 'side', top, bottom, left: widgetRight + widget.gap, width: rightWidth};
-    }
-    if (leftWidth > 0) {
-        return {mode: 'side', top, bottom, left: boundsLeft, width: leftWidth};
+    const flatHeight = viewportHeight - bottom - top;
+    if (Math.max(rightWidth, leftWidth) >= MIN_SIDE_WIDTH && flatHeight >= MIN_BANNER_HEIGHT) {
+        const onRight = rightWidth >= leftWidth;
+        return {
+            mode: 'side',
+            top,
+            bottom,
+            left: onRight ? widgetRight + widget.gap : boundsLeft,
+            width: onRight ? rightWidth : leftWidth,
+        };
     }
 
+    const belowHeight = widget.bottom - widget.gap - bottom;
+    if (belowHeight >= MIN_BANNER_HEIGHT) {
+        return {
+            mode: 'below',
+            top: (viewportHeight - widget.bottom) + widget.gap,
+            bottom,
+            left: boundsLeft,
+            width: boundsWidth,
+        };
+    }
+
+    // No usable free band: overlay the widget body while keeping its drag and status row visible.
+    const bodyTop = Math.max(top, widgetTop + WIDGET_HEADER_HEIGHT);
     return {
-        mode: 'above',
-        top,
-        bottom: widget.bottom + widget.height + widget.gap,
+        mode: 'over',
+        top: Math.min(bodyTop, viewportHeight - bottom),
+        bottom,
         left: boundsLeft,
         width: boundsWidth,
     };

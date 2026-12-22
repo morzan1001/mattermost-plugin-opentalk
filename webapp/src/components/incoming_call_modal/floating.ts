@@ -11,7 +11,7 @@ const FLOATING_HEADER_CLEARANCE = 88;
 const RING_VIEWPORT_MARGIN = 8;
 
 // Drag handle 24px plus the widget info/status row 52px.
-const WIDGET_HEADER_HEIGHT = 76;
+export const WIDGET_HEADER_HEIGHT = 76;
 const WAITING_PANEL_WIDTH = 320;
 const WAITING_PANEL_MIN_SIDE_WIDTH = 180;
 
