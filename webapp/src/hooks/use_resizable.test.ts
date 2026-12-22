@@ -264,6 +264,29 @@ describe('useResizable', () => {
         expect(document.body.style.userSelect).toBe('');
     });
 
+    it('ignores a second pointerdown while a resize is already active', () => {
+        const addSpy = jest.spyOn(window, 'addEventListener');
+        const removeSpy = jest.spyOn(window, 'removeEventListener');
+        const {result} = renderResizable();
+
+        firePointerDown(result, 100, 100);
+        const secondPreventDefault = firePointerDown(result, 150, 100);
+        expect(secondPreventDefault).not.toHaveBeenCalled();
+
+        fireWindowPointerEvent('pointermove', 130, 100);
+        fireWindowPointerEvent('pointerup', 130, 100);
+
+        const windowListenerCalls = (spy: jest.SpyInstance, type: string) =>
+            spy.mock.calls.filter(([name]) => name === type).length;
+        expect(windowListenerCalls(addSpy, 'pointermove')).toBe(1);
+        expect(windowListenerCalls(removeSpy, 'pointermove')).toBe(1);
+        expect(windowListenerCalls(addSpy, 'pointerup')).toBe(1);
+        expect(windowListenerCalls(removeSpy, 'pointerup')).toBe(1);
+        expect(result.current.width).toBe(390);
+        expect(document.body.style.userSelect).toBe('');
+        expect(document.body.style.cursor).toBe('');
+    });
+
     it('resizes with the arrow keys, clamps, and resets to the default width on Home', () => {
         localStorage.setItem('k', JSON.stringify({width: 400}));
         const {result} = renderResizable();

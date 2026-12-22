@@ -172,17 +172,15 @@ export const ControlsBar: React.FC<ControlsBarProps> = ({
     const screenPermissionNeeded = t({de: 'Bildschirmfreigabe braucht die Erlaubnis eines Moderators', en: 'Screen sharing needs a moderator’s permission'});
     const handsOff = t({de: 'Handheben ist in diesem Anruf ausgeschaltet', en: 'Raising hands is turned off in this call'});
 
-    let unavailableReason: string | undefined;
-    if (busy) {
-        unavailableReason = busyReason ?? noMedia;
-    } else if (!livekitConnected) {
-        unavailableReason = noMedia;
-    }
-    const mediaDisabled = Boolean(unavailableReason);
+    const busyText = busy ? busyReason ?? noMedia : undefined;
+    const mediaReason = busyText ?? (livekitConnected ? undefined : noMedia);
+    const mediaDisabled = Boolean(mediaReason);
     const screenWithoutGrant = !screenShareEnabled && !screenSharePermitted;
     const screenDisabled = mediaDisabled || screenWithoutGrant;
-    const handDisabled = mediaDisabled || (!raiseHandsEnabled && !isRaised);
-    const muteAllDisabled = mediaDisabled;
+
+    // Hand raise and mute-all only use the signaling socket, so a missing media connection does not block them.
+    const handTurnedOff = !raiseHandsEnabled && !isRaised;
+    const handDisabled = busy || handTurnedOff;
 
     const micLabel = micEnabled ? t({de: 'Mikrofon stummschalten', en: 'Mute microphone'}) : t({de: 'Mikrofon einschalten', en: 'Unmute microphone'});
     const camLabel = camEnabled ? t({de: 'Kamera ausschalten', en: 'Turn off camera'}) : t({de: 'Kamera einschalten', en: 'Turn on camera'});
@@ -193,11 +191,10 @@ export const ControlsBar: React.FC<ControlsBarProps> = ({
     const expandLabel = t({de: 'Ansicht erweitern', en: 'Expand view'});
     const leaveText = leaveLabel ?? (isRoomOwner ? t({de: 'Anruf verlassen oder beenden', en: 'Leave or end call'}) : t({de: 'Anruf verlassen', en: 'Leave call'}));
 
-    const micReason = unavailableReason ?? (micBlocked ? consentNeeded : undefined);
-    const camReason = unavailableReason ?? (camBlocked ? consentNeeded : undefined);
-    const screenReason = unavailableReason ?? (screenWithoutGrant ? screenPermissionNeeded : undefined) ?? (screenBlocked ? consentNeeded : undefined);
-    const handReason = unavailableReason ?? ((!raiseHandsEnabled && !isRaised) ? handsOff : undefined);
-    const muteAllReason = muteAllDisabled ? noMedia : undefined;
+    const micReason = mediaReason ?? (micBlocked ? consentNeeded : undefined);
+    const camReason = mediaReason ?? (camBlocked ? consentNeeded : undefined);
+    const screenReason = mediaReason ?? (screenWithoutGrant ? screenPermissionNeeded : undefined) ?? (screenBlocked ? consentNeeded : undefined);
+    const handReason = busyText ?? (handTurnedOff ? handsOff : undefined);
 
     const classes = ['ot-controls-bar', `ot-controls-bar--${tone}`];
     if (isCompact) {
@@ -277,8 +274,6 @@ export const ControlsBar: React.FC<ControlsBarProps> = ({
                 <ControlButton
                     testId='controls-mute-all'
                     label={muteAllLabel}
-                    reason={muteAllReason}
-                    disabled={muteAllDisabled}
                     shortcut={shortcuts?.muteAll}
                     onClick={() => muteAll()}
                 >

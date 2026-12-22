@@ -161,6 +161,10 @@ describe('MeetingMiniBar', () => {
         expect(resize).toHaveAttribute('role', 'separator');
         expect(resize).toHaveAttribute('aria-orientation', 'vertical');
         expect(resize).toHaveAttribute('aria-label', 'Resize call widget');
+        expect(resize).toHaveAttribute('aria-valuenow', '360');
+        expect(resize).toHaveAttribute('aria-valuemin', '0');
+        expect(resize).toHaveAttribute('aria-valuemax', '643');
+        expect(resize).toHaveAttribute('aria-valuetext', '360 px');
         expect(resize).toHaveAttribute('tabindex', '0');
     });
 
@@ -258,8 +262,11 @@ describe('MeetingMiniBar', () => {
         const resize = screen.getByTestId('mini-bar-resize-handle');
         fireEvent.keyDown(resize, {key: 'ArrowRight'});
         expect(bar.style.width).toBe('376px');
+        expect(resize).toHaveAttribute('aria-valuenow', '376');
+        expect(resize).toHaveAttribute('aria-valuetext', '376 px');
         fireEvent.keyDown(resize, {key: 'Home'});
         expect(bar.style.width).toBe('360px');
+        expect(resize).toHaveAttribute('aria-valuenow', '360');
     });
 
     it('lists the widget corner geometry as CSS custom properties for stacked panels', () => {

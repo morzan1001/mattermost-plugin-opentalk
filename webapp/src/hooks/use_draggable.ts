@@ -217,6 +217,11 @@ export function useDraggable(opts: {storageKey: string}): UseDraggableResult {
     // Unmeasured placeholder until the first layout pass resolves the default corner.
     const [offsets, setOffsets] = useState<Offsets>(() => stored ?? {left: MARGIN, bottom: DEFAULT_COMPOSER_INSET});
 
+    const offsetsRef = useRef(offsets);
+    useLayoutEffect(() => {
+        offsetsRef.current = offsets;
+    });
+
     // A stored position is already final, so it skips the default placement pass.
     const placedRef = useRef(stored !== null);
 
@@ -295,7 +300,7 @@ export function useDraggable(opts: {storageKey: string}): UseDraggableResult {
 
     const onPointerDown = useCallback(
         (e: React.PointerEvent) => {
-            if (e.button !== 0) {
+            if (e.button !== 0 || dragStartRef.current) {
                 return;
             }
             e.preventDefault();
@@ -306,18 +311,13 @@ export function useDraggable(opts: {storageKey: string}): UseDraggableResult {
             // forcing a layout on every pointermove.
             const box = currentBox();
 
-            // Functional update lets us read the current offsets without
-            // adding them to the useCallback dep list.
-            setOffsets((current) => {
-                dragStartRef.current = {
-                    pointerX: startPointerX,
-                    pointerY: startPointerY,
-                    startLeft: current.left,
-                    startBottom: current.bottom,
-                    box,
-                };
-                return current; // no change
-            });
+            dragStartRef.current = {
+                pointerX: startPointerX,
+                pointerY: startPointerY,
+                startLeft: offsetsRef.current.left,
+                startBottom: offsetsRef.current.bottom,
+                box,
+            };
 
             placedRef.current = true;
             setIsDragging(true);

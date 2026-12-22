@@ -416,6 +416,30 @@ describe('useDraggable', () => {
         expect(document.body.style.userSelect).toBe('');
     });
 
+    it('ignores a second pointerdown while a drag is already active', () => {
+        localStorage.setItem('drag-second-pointer-key', JSON.stringify({left: 400, bottom: 100}));
+        const addSpy = jest.spyOn(window, 'addEventListener');
+        const removeSpy = jest.spyOn(window, 'removeEventListener');
+        const {result} = renderHook(() => useDraggable({storageKey: 'drag-second-pointer-key'}));
+
+        firePointerDown(result, 100, 100);
+        const secondPreventDefault = firePointerDown(result, 150, 150);
+        expect(secondPreventDefault).not.toHaveBeenCalled();
+
+        fireWindowPointerEvent('pointermove', 170, 100);
+        fireWindowPointerEvent('pointerup', 170, 100);
+
+        const windowListenerCalls = (spy: jest.SpyInstance, type: string) =>
+            spy.mock.calls.filter(([name]) => name === type).length;
+        expect(windowListenerCalls(addSpy, 'pointermove')).toBe(1);
+        expect(windowListenerCalls(removeSpy, 'pointermove')).toBe(1);
+        expect(windowListenerCalls(addSpy, 'pointerup')).toBe(1);
+        expect(windowListenerCalls(removeSpy, 'pointerup')).toBe(1);
+        expect(result.current.style.left).toBe(470);
+        expect(document.body.style.userSelect).toBe('');
+        expect(document.body.style.cursor).toBe('');
+    });
+
     it('moves with the arrow keys, clamps, and resets to the default corner on Home', () => {
         localStorage.setItem('drag-keys-key', JSON.stringify({left: 400, bottom: 200}));
 

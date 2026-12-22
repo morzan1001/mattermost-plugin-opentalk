@@ -135,7 +135,7 @@ export function useResizable(opts: ResizeOpts): UseResizableResult {
 
     const onPointerDown = useCallback(
         (e: React.PointerEvent) => {
-            if (e.button !== 0) {
+            if (e.button !== 0 || resizeStartRef.current) {
                 return;
             }
             e.preventDefault();

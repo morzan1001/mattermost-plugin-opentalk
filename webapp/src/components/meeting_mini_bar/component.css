@@ -57,7 +57,7 @@
     align-items: center;
     gap: var(--ot-space-2);
     min-width: 0;
-    padding: var(--ot-space-1) 12px var(--ot-space-2);
+    padding: var(--ot-space-1) 36px var(--ot-space-2) 12px;
 }
 
 .ot-mini-bar__heading {
@@ -92,14 +92,14 @@
 .ot-mini-bar__controls-row {
     display: inline-flex;
     align-items: center;
-    padding: 0 12px;
+    padding: 0 36px 0 12px;
 }
 
 .ot-mini-bar__status-row {
     display: flex;
     align-items: center;
     gap: var(--ot-space-2);
-    padding: var(--ot-space-2) 12px 12px;
+    padding: var(--ot-space-2) 36px 12px 12px;
 }
 
 .ot-mini-bar__status-text {
@@ -111,7 +111,7 @@
 }
 
 .ot-mini-bar__reconnect {
-    padding: 0 12px var(--ot-space-2);
+    padding: 0 36px var(--ot-space-2) 12px;
     font-size: var(--ot-font-size-12);
     line-height: var(--ot-line-height-16);
     color: var(--ot-text-secondary);
@@ -139,12 +139,13 @@
     padding: var(--ot-space-2) 12px 12px;
 }
 
+/* 24px wide for WCAG 2.5.8; content rows reserve the gutter so controls never sit under it. */
 .ot-mini-bar__resize-handle {
     position: absolute;
     top: 24px;
     right: 0;
     bottom: 0;
-    width: 8px;
+    width: 24px;
     cursor: ew-resize;
     touch-action: none;
     user-select: none;

@@ -251,6 +251,22 @@ describe('ControlsBar', () => {
         expect(toggleScreenShare).not.toHaveBeenCalled();
     });
 
+    it('keeps hand raise and mute-all usable without a media connection', () => {
+        renderBar(makeStore({livekitConnected: false, isHost: true}));
+
+        const hand = screen.getByTestId('controls-hand');
+        expect(hand).toBeEnabled();
+        expect(hand).toHaveAttribute('aria-label', 'Raise hand');
+        fireEvent.click(hand);
+        expect(raiseLocalHand).toHaveBeenCalled();
+
+        const muteAllButton = screen.getByTestId('controls-mute-all');
+        expect(muteAllButton).toBeEnabled();
+        expect(muteAllButton).toHaveAttribute('aria-label', 'Mute everyone else');
+        fireEvent.click(muteAllButton);
+        expect(muteAll).toHaveBeenCalled();
+    });
+
     it('disables screen share until a moderator grants it, with the reason in the accessible name', () => {
         renderBar(makeStore({screenSharePermitted: false}));
         const button = screen.getByTestId('controls-screen');

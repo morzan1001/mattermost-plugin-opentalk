@@ -388,6 +388,10 @@ const MeetingMiniBar: React.FC = () => {
                     role='separator'
                     aria-orientation='vertical'
                     aria-label={t({de: 'Anruf-Widget skalieren', en: 'Resize call widget'})}
+                    aria-valuenow={resize.width}
+                    aria-valuemin={measuredMinWidth}
+                    aria-valuemax={maxWidgetWidth()}
+                    aria-valuetext={`${resize.width} px`}
                     tabIndex={0}
                     data-testid='mini-bar-resize-handle'
                     className='ot-mini-bar__resize-handle'
