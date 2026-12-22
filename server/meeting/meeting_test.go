@@ -383,15 +383,40 @@ func TestWebsocketURL(t *testing.T) {
 	require.ErrorIs(t, err, opentalk.ErrUnexpectedResponse)
 }
 
-func TestJoin_HostWithoutConnectionJoinsAsGuest(t *testing.T) {
-	e := newEnv(t)
-	e.seed(t, "dm", nil)
-	e.svc.Connections = fakeConnections{errs: map[string]error{"host": connection.ErrNotConnected}}
+func TestJoin_HostWithoutConnectionIsNotDemotedToGuest(t *testing.T) {
+	connectionErrors := []struct {
+		name    string
+		connErr error
+		want    error
+	}{
+		{"not connected", connection.ErrNotConnected, connection.ErrNotConnected},
+		{"reauth required", fmt.Errorf("%w: invalid_grant", connection.ErrReauthRequired), connection.ErrReauthRequired},
+	}
+	for _, channelID := range []string{"town", "gm", "dm"} {
+		for _, tc := range connectionErrors {
+			t.Run(channelID+"/"+tc.name, func(t *testing.T) {
+				e := newEnv(t)
+				e.svc.WaitingRoom = true
+				e.seed(t, channelID, nil)
+				e.svc.Connections = fakeConnections{errs: map[string]error{"host": tc.connErr}}
 
-	_, err := e.svc.Join(ctx, "dm", roomID, "host", deviceSecret)
-	require.NoError(t, err)
+				_, err := e.svc.Join(ctx, channelID, roomID, "host", deviceSecret)
+				require.ErrorIs(t, err, tc.want)
+				assert.Zero(t, e.ctl.callCount(), "a disconnected host must not be started as a guest")
+				assert.NotNil(t, e.stored(t, channelID))
 
-	assert.Empty(t, e.ctl.callsTo(http.MethodPost, "/v1/rooms/"+roomID+"/start")[0].auth)
+				e.svc.Connections = fakeConnections{}
+				websocketURL, err := e.svc.Join(ctx, channelID, roomID, "host", deviceSecret)
+				require.NoError(t, err)
+				assert.Equal(t, "wss://controller.example/v1/signaling/"+token, websocketURL)
+				starts := e.ctl.callsTo(http.MethodPost, "/v1/rooms/"+roomID+"/start")
+				require.Len(t, starts, 1)
+				assert.Equal(t, "Bearer tok-host", starts[0].auth, "after reconnecting the host starts as owner and moderator")
+				assert.Equal(t, map[string]any{"device_secret": deviceSecret}, starts[0].body)
+				assert.Empty(t, e.stored(t, channelID).Joiners, "the host is never a joiner")
+			})
+		}
+	}
 }
 
 func TestJoin_NeedsTheRunningMeeting(t *testing.T) {

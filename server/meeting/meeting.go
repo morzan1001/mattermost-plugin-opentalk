@@ -222,10 +222,8 @@ func (s *Service) Join(ctx context.Context, channelID, roomID, userID, deviceSec
 	var start *opentalk.StartResponse
 	guest := opentalk.StartRequest{DeviceSecret: deviceSecret}
 	if userID == am.HostUserID {
+		// A guest start would lose owner and moderator rights, and in a waiting room lock the host out.
 		start, err = s.startWithToken(ctx, userID, roomID, deviceSecret)
-		if errors.Is(err, connection.ErrNotConnected) {
-			start, err = s.OpenTalk.StartRoom("", roomID, guest)
-		}
 	} else {
 		start, err = s.OpenTalk.StartRoom("", roomID, guest)
 	}

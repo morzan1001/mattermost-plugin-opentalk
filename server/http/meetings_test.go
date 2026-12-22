@@ -197,6 +197,7 @@ func TestMeetingsJoin_MapsFailuresToContractCodes(t *testing.T) {
 	}{
 		{meeting.ErrForbidden, nethttp.StatusForbidden, "forbidden"},
 		{meeting.ErrNoMeeting, nethttp.StatusNotFound, "not_found"},
+		{connection.ErrNotConnected, nethttp.StatusUnauthorized, "reauth_required"},
 		{connection.ErrReauthRequired, nethttp.StatusUnauthorized, "reauth_required"},
 		{startRefusal(nethttp.StatusUnauthorized, ""), nethttp.StatusNotFound, "not_found"},
 		{startRefusal(nethttp.StatusForbidden, ""), nethttp.StatusNotFound, "not_found"},
