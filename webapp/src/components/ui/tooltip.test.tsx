@@ -1,5 +1,5 @@
 import {act, fireEvent, render, screen} from '@testing-library/react';
-import type {ReactElement} from 'react';
+import {useEffect, useState, type ReactElement} from 'react';
 
 import {HostTooltipScope, Tooltip} from './tooltip';
 
@@ -201,6 +201,105 @@ describe('Tooltip', () => {
         expect(screen.getByRole('tooltip')).toHaveTextContent('Camera');
 
         fireEvent.mouseLeave(button);
+        expect(screen.queryByRole('tooltip')).not.toBeInTheDocument();
+    });
+
+    it('clears focus state when disabled so no stale tooltip appears after re-enabling', () => {
+        const {rerender} = render(
+            <Tooltip title='More options'>
+                <button type='button'>{'More'}</button>
+            </Tooltip>,
+        );
+        const button = screen.getByRole('button', {name: 'More'});
+        fireEvent.focus(button);
+        expect(screen.getByRole('tooltip')).toBeInTheDocument();
+
+        rerender(
+            <Tooltip
+                title='More options'
+                disabled={true}
+            >
+                <button type='button'>{'More'}</button>
+            </Tooltip>,
+        );
+        expect(screen.queryByRole('tooltip')).not.toBeInTheDocument();
+
+        rerender(
+            <Tooltip title='More options'>
+                <button type='button'>{'More'}</button>
+            </Tooltip>,
+        );
+        expect(screen.queryByRole('tooltip')).not.toBeInTheDocument();
+    });
+
+    it('cancels a pending hover timer when disabled', () => {
+        jest.useFakeTimers();
+        const {rerender} = render(
+            <Tooltip title='Camera'>
+                <button type='button'>{'Camera'}</button>
+            </Tooltip>,
+        );
+        const button = screen.getByRole('button', {name: 'Camera'});
+        fireEvent.mouseEnter(button);
+        act(() => {
+            jest.advanceTimersByTime(200);
+        });
+
+        rerender(
+            <Tooltip
+                title='Camera'
+                disabled={true}
+            >
+                <button type='button'>{'Camera'}</button>
+            </Tooltip>,
+        );
+        act(() => {
+            jest.advanceTimersByTime(500);
+        });
+
+        rerender(
+            <Tooltip title='Camera'>
+                <button type='button'>{'Camera'}</button>
+            </Tooltip>,
+        );
+        expect(screen.queryByRole('tooltip')).not.toBeInTheDocument();
+    });
+
+    it('does not show a stale tooltip after an outside click closes a menu that disabled it', () => {
+        function MenuHarness(): ReactElement {
+            const [open, setOpen] = useState(false);
+            useEffect(() => {
+                if (!open) {
+                    return undefined;
+                }
+                const close = () => setOpen(false);
+                window.addEventListener('mousedown', close);
+                return () => window.removeEventListener('mousedown', close);
+            }, [open]);
+
+            return (
+                <Tooltip
+                    title='More options'
+                    disabled={open}
+                >
+                    <button
+                        type='button'
+                        data-testid='trigger'
+                        onClick={() => setOpen(true)}
+                    >{'More'}</button>
+                </Tooltip>
+            );
+        }
+        render(<MenuHarness/>);
+        const trigger = screen.getByTestId('trigger');
+        fireEvent.focus(trigger);
+        expect(screen.getByRole('tooltip')).toHaveTextContent('More options');
+
+        fireEvent.click(trigger);
+        expect(screen.queryByRole('tooltip')).not.toBeInTheDocument();
+
+        fireEvent.blur(trigger);
+        fireEvent.mouseDown(document.body);
         expect(screen.queryByRole('tooltip')).not.toBeInTheDocument();
     });
 
