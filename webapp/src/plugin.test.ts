@@ -18,6 +18,7 @@ jest.mock('./conference/join_request', () => ({
 
 jest.mock('./root', () => ({
     mountSessionRoot: jest.fn(),
+    mountPopoutNoticeRoot: jest.fn(),
     registerCallHostComponents: jest.fn(),
 }));
 
@@ -32,7 +33,7 @@ import {activeConferenceChannelID, activeConferenceRoomID, leaveActiveConference
 import {handleCallJoinRequest} from './conference/join_request';
 import manifest from './manifest';
 import Plugin from './plugin';
-import {mountSessionRoot, registerCallHostComponents} from './root';
+import {mountPopoutNoticeRoot, mountSessionRoot, registerCallHostComponents} from './root';
 import type {PluginRegistry} from './types/mattermost-webapp';
 import {setModuleLocale, t} from './util/i18n';
 import {PLUGIN_STATE_KEY} from './util/selectors';
@@ -57,6 +58,11 @@ describe('Plugin', () => {
         jest.mocked(getConnectionStatus).mockResolvedValue({connected: false});
         jest.mocked(getActiveMeeting).mockResolvedValue(null);
         jest.mocked(mountSessionRoot).mockReset().mockImplementation(() => {
+            const unmount = jest.fn();
+            unmounts.push(unmount);
+            return unmount;
+        });
+        jest.mocked(mountPopoutNoticeRoot).mockReset().mockImplementation(() => {
             const unmount = jest.fn();
             unmounts.push(unmount);
             return unmount;
@@ -249,6 +255,7 @@ describe('Plugin', () => {
             expect(registerCallHostComponents).toHaveBeenCalledWith(s.registry, s.store);
             expect(mountSessionRoot).toHaveBeenCalledTimes(1);
             expect(mountSessionRoot).toHaveBeenCalledWith(s.store);
+            expect(mountPopoutNoticeRoot).not.toHaveBeenCalled();
             expect(unmounts).toHaveLength(1);
 
             s.plugin.uninitialize();
@@ -267,13 +274,19 @@ describe('Plugin', () => {
             expect(unmounts[1]).not.toHaveBeenCalled();
         });
 
-        it('does not mount the session root in a popout window', () => {
+        it('mounts only the notice root in a popout window and unmounts it on uninitialize', () => {
             window.WebappUtils = {popouts: {isPopoutWindow: () => true}};
             const s = setup();
             s.plugin.initialize(s.registry, s.store);
 
             expect(mountSessionRoot).not.toHaveBeenCalled();
+            expect(mountPopoutNoticeRoot).toHaveBeenCalledTimes(1);
+            expect(mountPopoutNoticeRoot).toHaveBeenCalledWith(s.store);
             expect(registerCallHostComponents).toHaveBeenCalledTimes(1);
+            expect(unmounts).toHaveLength(1);
+
+            s.plugin.uninitialize();
+            expect(unmounts[0]).toHaveBeenCalledTimes(1);
         });
     });
 

@@ -25,6 +25,7 @@ import WaitingRoomPanel from './components/waiting_room_panel/component';
 import type {PluginRegistry} from './types/mattermost-webapp';
 
 const ROOT_ID = 'opentalk';
+const POPOUT_NOTICE_ROOT_ID = 'opentalk-notices';
 
 // Host slots that render inside channel views; every other call surface is mounted by mountSessionRoot.
 export function registerCallHostComponents(registry: PluginRegistry, store: Store<GlobalState, Action>): void {
@@ -72,18 +73,17 @@ function SessionSurfaces(): ReactElement {
     );
 }
 
-// One body-level root stays mounted across product switches, so a call keeps its audio and controls.
-export function mountSessionRoot(store: Store<GlobalState, Action>): () => void {
-    document.getElementById(ROOT_ID)?.remove();
+function mountBodyRoot(id: string, store: Store<GlobalState, Action>, surfaces: ReactElement): () => void {
+    document.getElementById(id)?.remove();
     const el = document.createElement('div');
-    el.id = ROOT_ID;
+    el.id = id;
     el.className = 'ot-root';
     document.body.appendChild(el);
     const root = createRoot(el);
     root.render(
         <Provider store={store}>
             <HostTooltipScope allowHost={false}>
-                <SessionSurfaces/>
+                {surfaces}
             </HostTooltipScope>
         </Provider>,
     );
@@ -91,4 +91,14 @@ export function mountSessionRoot(store: Store<GlobalState, Action>): () => void 
         root.unmount();
         el.remove();
     };
+}
+
+// One body-level root stays mounted across product switches, so a call keeps its audio and controls.
+export function mountSessionRoot(store: Store<GlobalState, Action>): () => void {
+    return mountBodyRoot(ROOT_ID, store, <SessionSurfaces/>);
+}
+
+// A popout has its own store and JS realm; it renders notices only, never the call surfaces.
+export function mountPopoutNoticeRoot(store: Store<GlobalState, Action>): () => void {
+    return mountBodyRoot(POPOUT_NOTICE_ROOT_ID, store, <NoticeStack/>);
 }
