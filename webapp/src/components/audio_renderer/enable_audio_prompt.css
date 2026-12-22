@@ -1,0 +1,31 @@
+/* Same Compass SectionNotice info surface as the notice banner. */
+.ot-enable-audio {
+    display: flex;
+    align-items: center;
+    gap: var(--ot-space-3);
+    box-sizing: border-box;
+    width: 100%;
+    padding: var(--ot-space-3);
+    border: 1px solid rgba(var(--semantic-color-info, 93, 137, 234), 0.16);
+    border-radius: var(--ot-radius-s);
+    background-color: var(--ot-surface);
+    background-image: linear-gradient(rgba(var(--semantic-color-info, 93, 137, 234), 0.04), rgba(var(--semantic-color-info, 93, 137, 234), 0.04));
+    color: var(--ot-text);
+    box-shadow: var(--ot-shadow-widget);
+    font-family: var(--ot-font-family-body);
+    font-size: var(--ot-font-size-14);
+    line-height: var(--ot-line-height-20);
+    pointer-events: auto;
+}
+
+.ot-enable-audio__text {
+    flex: 1 1 auto;
+    min-width: 0;
+    font-weight: 600;
+    overflow-wrap: anywhere;
+}
+
+.ot-enable-audio .btn {
+    flex-shrink: 0;
+    white-space: nowrap;
+}
