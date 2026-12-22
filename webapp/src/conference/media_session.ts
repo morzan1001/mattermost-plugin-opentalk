@@ -39,7 +39,7 @@ interface LiveKitHandlers {
 export function bringUpLiveKit(access: LivekitAccess, store: AnyStore, opts: LiveKitHandlers): void {
     const lk = new LiveKitRoom();
     opts.activate(lk);
-    let connected = false;
+    let intentApplied = false;
 
     // Teardown or a media recovery replaces the room while device prompts and publishes are pending.
     const isCurrent = () => opts.isCurrent(lk);
@@ -48,7 +48,6 @@ export function bringUpLiveKit(access: LivekitAccess, store: AnyStore, opts: Liv
         if (!isCurrent()) {
             return;
         }
-        connected = true;
         store.dispatch(setScreenSharePermitted(lk.canShareScreen()));
 
         // Restore the pre-drop camera; the mic only if mute-on-join permits.
@@ -103,6 +102,7 @@ export function bringUpLiveKit(access: LivekitAccess, store: AnyStore, opts: Liv
 
         const applied = () => {
             if (isCurrent()) {
+                intentApplied = true;
                 opts.onIntentApplied();
             }
         };
@@ -125,9 +125,9 @@ export function bringUpLiveKit(access: LivekitAccess, store: AnyStore, opts: Liv
             return;
         }
         if ((data as DisconnectedEvent).recoverable) {
-            // A failed connect emits disconnected before rejecting: keep the intent this attempt
-            // started with rather than snapshotting the already-released media state.
-            opts.onDrop(connected ? {joinMuted: false, restore: readLocalMediaState(store)} : opts.intent);
+            // A failed connect emits disconnected before rejecting, and pending device prompts leave Redux
+            // stale; only an applied intent makes live state authoritative.
+            opts.onDrop(intentApplied ? {joinMuted: false, restore: readLocalMediaState(store)} : opts.intent);
             return;
         }
 
