@@ -66,10 +66,6 @@
     z-index: var(--ot-z-tooltip);
 }
 
-.ot-z-switch-dialog {
-    z-index: var(--ot-z-switch-dialog);
-}
-
 :is(.ot-root, .ot-surface, .ot-dialog) .btn.btn-primary:not(:disabled) {
     background-color: var(--ot-accent-primary-bg);
 }
