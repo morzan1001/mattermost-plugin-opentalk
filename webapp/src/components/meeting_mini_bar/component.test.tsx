@@ -220,14 +220,14 @@ describe('MeetingMiniBar', () => {
         expect(leaveActiveConference).toHaveBeenCalled();
     });
 
-    it('room owner leaving a non-DM channel is offered "End meeting for everyone"', () => {
+    it('room owner leaving a non-DM channel is offered "End call for everyone"', () => {
         render(
             <Provider store={makeStore({status: 'connected', participantCount: 2, isHost: true, isRoomOwner: true, micEnabled: false, camEnabled: false, screenShareEnabled: false})}>
                 <MeetingMiniBar/>
             </Provider>,
         );
         fireEvent.click(screen.getByRole('button', {name: /Leave or end meeting/}));
-        fireEvent.click(screen.getByRole('button', {name: 'End meeting for everyone'}));
+        fireEvent.click(screen.getByRole('button', {name: 'End call for everyone'}));
         expect(endActiveMeeting).toHaveBeenCalled();
     });
 
@@ -240,6 +240,6 @@ describe('MeetingMiniBar', () => {
         fireEvent.click(screen.getByRole('button', {name: /Leave/}));
         expect(leaveActiveConference).toHaveBeenCalled();
         expect(endActiveMeeting).not.toHaveBeenCalled();
-        expect(screen.queryByRole('button', {name: 'End meeting for everyone'})).not.toBeInTheDocument();
+        expect(screen.queryByRole('button', {name: 'End call for everyone'})).not.toBeInTheDocument();
     });
 });
