@@ -512,6 +512,11 @@
     font-weight: 600;
 }
 
+/* Pseudo-element keeps the decorative initials out of textContent so the accessible name matches the visible name. */
+.ot-participant-panel__avatar::before {
+    content: attr(data-initials);
+}
+
 .ot-participant-panel__name {
     flex: 1;
     min-width: 0;

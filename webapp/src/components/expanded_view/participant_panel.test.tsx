@@ -1,3 +1,6 @@
+import {readFileSync} from 'fs';
+import {resolve} from 'path';
+
 import {fireEvent, render, screen} from '@testing-library/react';
 import {Provider} from 'react-redux';
 import {createStore} from 'redux';
@@ -127,27 +130,43 @@ describe('ParticipantPanel', () => {
         expect(screen.getByTestId('participant-row-speaking-p2')).toBeInTheDocument();
     });
 
-    it('names the row with the visible initials, participant, states and pin action', () => {
+    it('names the row with the participant, states and pin action while the initials stay decorative', () => {
         renderPanel({
             order: ['p1'],
             byId: {p1: {id: 'p1', displayName: 'Alice Adams', muted: true, handRaised: true, role: 'moderator'}},
             activeSpeakers: ['p1'],
         });
-        expect(screen.getByRole('button', {name: 'AA, Alice Adams, stummgeschaltet, Hand gehoben, Moderator, spricht, für mich anheften'})).toBeInTheDocument();
-        const avatar = screen.getByText('AA');
+        const row = screen.getByRole('button', {name: 'AA, Alice Adams, stummgeschaltet, Hand gehoben, Moderator, spricht, für mich anheften'});
+        const avatar = row.querySelector('.ot-participant-panel__avatar') as HTMLElement;
+        expect(avatar).toHaveAttribute('data-initials', 'AA');
         expect(avatar).toHaveAttribute('aria-hidden', 'true');
+        expect(avatar).toBeEmptyDOMElement();
+        expect(row.querySelector('.ot-participant-panel__name')).toHaveTextContent('Alice Adams');
+        expect(row.textContent).toBe('Alice Adams');
+        expect(row).toHaveAttribute('aria-label', 'AA, Alice Adams, stummgeschaltet, Hand gehoben, Moderator, spricht, für mich anheften');
+        const label = row.getAttribute('aria-label') ?? '';
+        const ordered = ['Alice Adams', 'stummgeschaltet', 'Hand gehoben', 'Moderator', 'spricht', 'für mich anheften'].map((word) => label.indexOf(word));
+        expect(ordered.every((index) => index >= 0)).toBe(true);
+        expect(ordered).toEqual([...ordered].sort((a, b) => a - b));
         expect(screen.getByTestId('participant-row-speaking-p1')).toHaveAttribute('aria-hidden', 'true');
         for (const id of ['muted', 'hand', 'moderator']) {
             expect(screen.getByTestId(`participant-row-${id}-p1`)).toHaveAttribute('aria-hidden', 'true');
         }
     });
 
+    it('draws the avatar initials through CSS so they are not DOM text', () => {
+        const css = readFileSync(resolve(__dirname, 'component.css'), 'utf8');
+        expect(css).toMatch(/\.ot-participant-panel__avatar::before\s*\{\s*content:\s*attr\(data-initials\);/);
+        expect(css).not.toMatch(/\.ot-participant-panel__avatar\s*\{[^}]*(?<![\w-])content\s*:/);
+    });
+
     it('announces the unpin action while a row is pinned', () => {
         renderPanel({order: ['p1'], byId: {p1: {id: 'p1', displayName: 'Anna'}}, pinnedParticipantId: 'p1'});
         const pin = screen.getByRole('button', {name: 'AN, Anna, Anheftung lösen'});
         expect(pin).toHaveAttribute('aria-pressed', 'true');
-        expect(pin).toHaveTextContent('AN');
-        expect(pin).toHaveTextContent('Anna');
+        expect(pin.querySelector('.ot-participant-panel__avatar')).toHaveAttribute('data-initials', 'AN');
+        expect(pin.querySelector('.ot-participant-panel__avatar')).toBeEmptyDOMElement();
+        expect(pin.textContent).toBe('Anna');
     });
 
     it('labels the panel as a region and supports the narrow drawer variant', () => {
