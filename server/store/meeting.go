@@ -4,8 +4,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"slices"
-	"strings"
 	"time"
 
 	"github.com/mattermost/mattermost/server/public/model"
@@ -13,51 +11,53 @@ import (
 	"github.com/morzan1001/mattermost-plugin-opentalk/server/crypto"
 )
 
-// ErrMeetingAlreadyActive is returned by callers that detect a live meeting
-// already persisted for a channel. The caller should treat the accompanying
-// *ActiveMeeting return value as the existing meeting rather than creating a
-// new one. Use errors.Is(err, store.ErrMeetingAlreadyActive) to branch.
+// ErrMeetingAlreadyActive means the channel already has a meeting; the caller gets that meeting instead.
 var ErrMeetingAlreadyActive = errors.New("meeting already active in this channel")
 
-// ActiveMeeting is per-channel state for a running OpenTalk meeting.
-// Tokens are NOT stored here – ticket/resumption are short-lived and live
-// only in the originating webapp tab. EnableSIP plus DialIn-Info are cached
-// so the custom-post can show dial-in details without re-querying OpenTalk.
+// ActiveMeeting is the state of a channel's running meeting. Every write after the first is a
+// compare-and-set, so concurrent joins, declines, heartbeats and ends never overwrite each other.
 type ActiveMeeting struct {
 	ChannelID     string    `json:"channel_id"`
+	EventID       string    `json:"event_id"`
 	RoomID        string    `json:"room_id"`
-	InviteCode    string    `json:"invite_code"`
 	HostUserID    string    `json:"host_user_id"`
 	PostID        string    `json:"post_id"`
 	CreatedAt     time.Time `json:"created_at"`
 	LastHeartbeat time.Time `json:"last_heartbeat"`
-	EnableSIP     bool      `json:"enable_sip"`
-	DialInNumber  string    `json:"dial_in_number,omitempty"`
-	DialInPIN     string    `json:"dial_in_pin,omitempty"`
+	// RungAt is when the channel was last rung (DM, GM) or shown the toast.
+	RungAt time.Time `json:"rung_at"`
+	// Joiners are the users other than the host who asked to join. A call someone answered can no longer be missed.
+	Joiners []string `json:"joiners,omitempty"`
+	// Dismissed are the recipients who dismissed the call, by declining or by letting it ring out.
+	Dismissed []string `json:"dismissed,omitempty"`
+	// Declined are the recipients of Dismissed who explicitly declined the call.
+	Declined []string `json:"declined,omitempty"`
+	// DialInNumber, DialInID and DialInPIN are the event's call-in details, set only when they are shown.
+	DialInNumber string `json:"dial_in_number,omitempty"`
+	DialInID     string `json:"dial_in_id,omitempty"`
+	DialInPIN    string `json:"dial_in_pin,omitempty"`
 
-	// HostHeartbeatReceived flips to true the first time any participant's
-	// webapp reports a heartbeat against this meeting. Until then (e.g. a
-	// mobile-only host) the reaper grants a longer initial grace before reaping.
+	// HostHeartbeatReceived is set by the first heartbeat of the host or a joiner; until then
+	// (a mobile-only host, say) the reaper grants a longer grace.
 	HostHeartbeatReceived bool `json:"host_heartbeat_received,omitempty"`
 }
 
+const meetingKeyPrefix = "meeting_"
+
 func meetingKey(channelID string) string {
-	return "meeting_" + channelID
+	return meetingKeyPrefix + channelID
 }
 
-// decodeActiveMeeting decrypts then unmarshals, falling back to treating raw
-// as plaintext JSON when decryption fails. This keeps unencrypted records
-// (tests store with a nil key) readable. Production records are always
-// AES-GCM, so a record that fails BOTH paths -- e.g. ciphertext under a
-// rotated TokenEncryptionKey -- surfaces as an error the caller treats as an
-// orphan. It is NOT a key-rotation recovery path: rotating the key makes live
-// records undecodable, not plaintext-readable.
-func decodeActiveMeeting(encKey, raw []byte) (*ActiveMeeting, error) {
-	if plain, dErr := crypto.Decrypt(encKey, raw); dErr == nil {
-		raw = plain
+func decodeActiveMeeting(encKey []byte, key string, raw []byte) (*ActiveMeeting, error) {
+	plain, err := crypto.Decrypt(encKey, raw, []byte(key))
+	if errors.Is(err, crypto.ErrDecrypt) {
+		return nil, ErrUndecryptable
+	}
+	if err != nil {
+		return nil, fmt.Errorf("decrypt ActiveMeeting: %w", err)
 	}
 	var am ActiveMeeting
-	if err := json.Unmarshal(raw, &am); err != nil {
+	if err := json.Unmarshal(plain, &am); err != nil {
 		return nil, fmt.Errorf("unmarshal ActiveMeeting: %w", err)
 	}
 	return &am, nil
@@ -68,15 +68,7 @@ func encodeActiveMeeting(encKey []byte, am *ActiveMeeting) ([]byte, error) {
 	if err != nil {
 		return nil, fmt.Errorf("marshal ActiveMeeting: %w", err)
 	}
-	return crypto.Encrypt(encKey, raw)
-}
-
-func (s *Store) SaveActiveMeeting(encKey []byte, am *ActiveMeeting) error {
-	value, err := encodeActiveMeeting(encKey, am)
-	if err != nil {
-		return err
-	}
-	return s.Set(meetingKey(am.ChannelID), value, 0)
+	return crypto.Encrypt(encKey, raw, []byte(meetingKey(am.ChannelID)))
 }
 
 // CreateActiveMeetingAtomic persists am only if no meeting exists for the
@@ -101,31 +93,30 @@ func (s *Store) CreateActiveMeetingAtomic(encKey []byte, am *ActiveMeeting) erro
 }
 
 func (s *Store) LoadActiveMeeting(encKey []byte, channelID string) (*ActiveMeeting, error) {
-	raw, err := s.Get(meetingKey(channelID))
-	if err != nil {
-		return nil, err
-	}
-	return decodeActiveMeeting(encKey, raw)
+	am, _, err := s.LoadActiveMeetingRaw(encKey, channelID)
+	return am, err
 }
 
-// LoadActiveMeetingRaw also returns the stored ciphertext, for callers that
-// need it as the compare-and-set precondition of a later conditional write.
+// LoadActiveMeetingRaw also returns the stored value as the precondition for the CAS writes. It is
+// returned with ErrUndecryptable as well, so the caller can remove that record.
 func (s *Store) LoadActiveMeetingRaw(encKey []byte, channelID string) (*ActiveMeeting, []byte, error) {
-	raw, err := s.Get(meetingKey(channelID))
+	key := meetingKey(channelID)
+	raw, err := s.Get(key)
 	if err != nil {
 		return nil, nil, err
 	}
-	am, dErr := decodeActiveMeeting(encKey, raw)
-	if dErr != nil {
-		return nil, nil, dErr
+	am, err := decodeActiveMeeting(encKey, key, raw)
+	if errors.Is(err, ErrUndecryptable) {
+		return nil, raw, err
+	}
+	if err != nil {
+		return nil, nil, err
 	}
 	return am, raw, nil
 }
 
-// SaveActiveMeetingCAS writes am only if the stored value still equals prev
-// (the ciphertext previously read). Returns false when the record changed or
-// was deleted meanwhile, so a heartbeat cannot resurrect a meeting that end/
-// dismiss/reaper deleted concurrently.
+// SaveActiveMeetingCAS writes am only if the stored value still equals prev. It returns false when
+// the record changed or was deleted meanwhile, so no write can bring back an ended meeting.
 func (s *Store) SaveActiveMeetingCAS(encKey []byte, am *ActiveMeeting, prev []byte) (bool, error) {
 	value, err := encodeActiveMeeting(encKey, am)
 	if err != nil {
@@ -141,144 +132,44 @@ func (s *Store) SaveActiveMeetingCAS(encKey []byte, am *ActiveMeeting, prev []by
 	return ok, nil
 }
 
-func (s *Store) DeleteActiveMeeting(channelID string) error {
-	return s.Delete(meetingKey(channelID))
-}
-
-// ListActiveMeetings enumerates every meeting_<channelID> KV entry by paging
-// through KVList. Records that no longer decode under the current encryption
-// key (e.g. after a TokenEncryptionKey change) are deleted as orphans:
-// leaving them would brick the channel forever, since LoadActiveMeeting can
-// no longer read them and CreateActiveMeetingAtomic's CAS keeps failing on
-// the stale key.
-func (s *Store) ListActiveMeetings(encKey []byte) ([]*ActiveMeeting, error) {
-	out := make([]*ActiveMeeting, 0, 8)
-	page := 0
-	const perPage = 200
-	for {
-		keys, appErr := s.api.KVList(page, perPage)
-		if appErr != nil {
-			return out, appErr
-		}
-		if len(keys) == 0 {
-			break
-		}
-		for _, k := range keys {
-			if !strings.HasPrefix(k, "meeting_") {
-				continue
-			}
-			raw, err := s.Get(k)
-			if err != nil {
-				continue
-			}
-			am, dErr := decodeActiveMeeting(encKey, raw)
-			if dErr != nil {
-				_ = s.api.KVDelete(k)
-				s.api.LogWarn("[opentalk] deleted undecodable ActiveMeeting orphan", "key", k, "err", dErr.Error())
-				continue
-			}
-			out = append(out, am)
-		}
-		if len(keys) < perPage {
-			break
-		}
-		page++
+// DeleteActiveMeetingCAS deletes the channel's meeting only if the stored value still equals prev.
+func (s *Store) DeleteActiveMeetingCAS(channelID string, prev []byte) (bool, error) {
+	ok, appErr := s.api.KVCompareAndDelete(meetingKey(channelID), prev)
+	if appErr != nil {
+		return false, appErr
 	}
-	return out, nil
+	return ok, nil
 }
 
-func dismissalKey(channelID, roomID string) string {
-	return "dismiss_" + channelID + "_" + roomID
-}
+// ListActiveMeetings returns every meeting record. Records that no longer decrypt, which happens
+// after TokenEncryptionKey was regenerated, are removed: nothing could read, end or replace them.
+func (s *Store) ListActiveMeetings(encKey []byte) ([]*ActiveMeeting, error) {
+	keys, err := s.keysWithPrefix(meetingKeyPrefix)
+	if err != nil {
+		return nil, err
+	}
 
-// AddDismissal records that mmUserID has dismissed the call in
-// (channelID, roomID) and returns the full updated set. The read-modify-write
-// runs under a compare-and-set retry loop so concurrent dismissals (different
-// users, possibly on different cluster nodes) cannot clobber each other and
-// lose a member from the set -- which would break the all-declined -> MISSED
-// flip.
-func (s *Store) AddDismissal(channelID, roomID, mmUserID string) ([]string, error) {
-	key := dismissalKey(channelID, roomID)
-	ttl := int64((1 * time.Hour).Seconds())
-	const maxAttempts = 5
-	for range maxAttempts {
-		oldRaw, appErr := s.api.KVGet(key)
-		if appErr != nil {
-			return nil, appErr
+	out := make([]*ActiveMeeting, 0, len(keys))
+	for _, k := range keys {
+		raw, err := s.Get(k)
+		if errors.Is(err, ErrNotFound) {
+			continue
 		}
-		var set []string
-		if oldRaw != nil {
-			if err := json.Unmarshal(oldRaw, &set); err != nil {
-				return nil, err
-			}
-		}
-		if slices.Contains(set, mmUserID) {
-			return set, nil
-		}
-		next := append(append([]string(nil), set...), mmUserID)
-		raw, err := json.Marshal(next)
 		if err != nil {
 			return nil, err
 		}
-		ok, appErr := s.api.KVSetWithOptions(key, raw, model.PluginKVSetOptions{
-			Atomic:          true,
-			OldValue:        oldRaw,
-			ExpireInSeconds: ttl,
-		})
-		if appErr != nil {
-			return nil, appErr
+		am, err := decodeActiveMeeting(encKey, k, raw)
+		if errors.Is(err, ErrUndecryptable) {
+			if _, appErr := s.api.KVCompareAndDelete(k, raw); appErr != nil {
+				return nil, appErr
+			}
+			s.api.LogWarn("[opentalk] removed a meeting record that no longer decrypts", "key", k)
+			continue
 		}
-		if ok {
-			return next, nil
-		}
-	}
-	return nil, fmt.Errorf("AddDismissal: CAS contention on %s", key)
-}
-
-// DeleteDismissals removes the dismissal set for (channelID, roomID).
-func (s *Store) DeleteDismissals(channelID, roomID string) error {
-	return s.Delete(dismissalKey(channelID, roomID))
-}
-
-// RemoveDismissal drops mmUserID from the dismissal set for
-// (channelID, roomID) so a stale decline cannot complete a false
-// all-declined quorum after the user joined. Idempotent when absent;
-// same CAS retry discipline as AddDismissal.
-func (s *Store) RemoveDismissal(channelID, roomID, mmUserID string) error {
-	key := dismissalKey(channelID, roomID)
-	ttl := int64((1 * time.Hour).Seconds())
-	const maxAttempts = 5
-	for range maxAttempts {
-		oldRaw, appErr := s.api.KVGet(key)
-		if appErr != nil {
-			return appErr
-		}
-		if oldRaw == nil {
-			return nil
-		}
-		var set []string
-		if err := json.Unmarshal(oldRaw, &set); err != nil {
-			return err
-		}
-		next := slices.DeleteFunc(slices.Clone(set), func(u string) bool { return u == mmUserID })
-		if len(next) == len(set) {
-			return nil
-		}
-		raw, err := json.Marshal(next)
 		if err != nil {
-			return err
+			return nil, err
 		}
-		ok, appErr := s.api.KVSetWithOptions(key, raw, model.PluginKVSetOptions{
-			Atomic:          true,
-			OldValue:        oldRaw,
-			ExpireInSeconds: ttl,
-		})
-		if appErr != nil {
-			return appErr
-		}
-		if ok {
-			return nil
-		}
+		out = append(out, am)
 	}
-	return fmt.Errorf("RemoveDismissal: CAS contention on %s", key)
+	return out, nil
 }

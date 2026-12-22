@@ -1,0 +1,14 @@
+{
+  "id": "ac382329-2bea-459a-af36-d9196b758281",
+  "email": "alice@example.test",
+  "title": "",
+  "firstname": "Alice",
+  "lastname": "Tester",
+  "display_name": "Alice Tester",
+  "avatar_url": "https://seccdn.libravatar.org/avatar/2960a687c8031d3d105b67802b5e130e",
+  "dashboard_theme": null,
+  "conference_theme": null,
+  "language": "en-US",
+  "tariff_status": "default",
+  "used_storage": 0
+}

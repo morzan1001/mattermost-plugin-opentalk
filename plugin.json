@@ -5,7 +5,7 @@
     "homepage_url": "https://gitlab.opencode.de/opentalk",
     "support_url": "https://gitlab.opencode.de/opentalk",
     "icon_path": "assets/icon.svg",
-    "version": "0.0.7",
+    "version": "0.0.8",
     "min_server_version": "12.0.0",
     "server": {
         "executables": {
@@ -33,11 +33,11 @@
                      "default": ""},
                     {"key": "OpenTalkFrontendURL", "type": "text",
                      "display_name": "Frontend URL",
-                     "help_text": "Base URL of the OpenTalk Web Frontend, used for guest invite links.",
+                     "help_text": "Base URL of the OpenTalk Web Frontend, used for the call links in posts.",
                      "default": ""},
-                    {"key": "OpenTalkRoomserverURL", "type": "text",
-                     "display_name": "Roomserver URL (WebSocket)",
-                     "help_text": "Base WebSocket URL of the OpenTalk Roomserver, e.g. wss://controller.opentalk.example. The plugin connects to <URL>/signaling and authenticates via the Sec-WebSocket-Protocol ticket.",
+                    {"key": "SignalingURLOverride", "type": "text",
+                     "display_name": "Signaling URL override",
+                     "help_text": "Optional. Base URL on which browsers open the OpenTalk signaling WebSocket, e.g. https://controller.opentalk.example. Leave empty to use the address the controller returns, which is the Controller URL as the controller sees it. Set it when Mattermost reaches the controller under a URL that browsers cannot reach.",
                      "default": ""}
                 ]
             },
@@ -47,10 +47,11 @@
                 "settings": [
                     {"key": "OIDCAuthority", "type": "text",
                      "display_name": "OIDC Authority",
-                     "help_text": "OIDC issuer URL, must match the iss claim exactly (including any trailing slash), e.g. https://keycloak.example/realms/opentalk or https://authentik.example/application/o/opentalk/",
+                     "help_text": "Issuer URL of the Keycloak realm. It must equal the issuer the OpenTalk controller trusts character for character, which GET <controller>/v1/auth/login shows as oidc.url, e.g. https://accounts.example.com/auth/realms/opentalk. Changing it, or the client ID, disconnects every user.",
                      "default": ""},
                     {"key": "OIDCClientID", "type": "text",
                      "display_name": "OIDC Client ID",
+                     "help_text": "Keycloak client of this plugin. It needs an Audience mapper that adds the OpenTalk controller's client ID (for example OtBackend) to the access token; without it the controller rejects every token as expired.",
                      "default": "mattermost-plugin-opentalk"},
                     {"key": "OIDCClientSecret", "type": "text",
                      "display_name": "OIDC Client Secret",
@@ -59,23 +60,42 @@
                      "default": ""},
                     {"key": "OIDCScopes", "type": "text",
                      "display_name": "OIDC Scopes",
+                     "help_text": "Space-separated. Must include openid and offline_access: offline_access gives the plugin a refresh token that outlives the user's browser session.",
                      "default": "openid email profile offline_access"},
                     {"key": "TokenEncryptionKey", "type": "generated",
                      "display_name": "Token Encryption Key",
                      "secret": true,
-                     "help_text": "AES key used to encrypt OAuth tokens at rest. Auto-generated; rotate by clearing this field."}
+                     "help_text": "Encrypts the stored OpenTalk tokens; at least 32 characters. To rotate it, click Regenerate and save: every user then has to connect to OpenTalk again."},
+                    {"key": "ConnectMethod", "type": "radio",
+                     "display_name": "Connect method",
+                     "help_text": "How users connect their OpenTalk account. Browser sign-in opens Keycloak in a browser window. Device code shows a code to enter on Keycloak's device page, which also works from the mobile app; it needs the OAuth 2.0 Device Authorization Grant enabled on the client.",
+                     "options": [
+                        {"display_name": "Browser sign-in", "value": "browser"},
+                        {"display_name": "Device code", "value": "device"},
+                        {"display_name": "Both", "value": "both"}
+                     ],
+                     "default": "browser"},
+                    {"key": "RequireMatchingEmail", "type": "bool",
+                     "display_name": "Require matching email",
+                     "help_text": "Only lets users connect an OpenTalk account whose email address equals their Mattermost email address (case-insensitive). Turn off only if the addresses differ between Mattermost and the identity provider.",
+                     "default": true},
+                    {"key": "KeycloakClientExport", "type": "custom",
+                     "display_name": "Keycloak client",
+                     "help_text": "Downloads this plugin's Keycloak client for Clients > Import client in the realm of the OpenTalk deployment. It is built from the saved Site URL and OIDC Client ID, the OpenTalk controller client ID entered here (client_id under [oidc.controller] in controller.toml, e.g. OtBackend) and the saved Connect method: the device code grant is on for Device code or Both and off for Browser sign-in. It contains the Audience mapper the controller requires and no secret: after the import, copy the secret from the client's Credentials tab into OIDC Client Secret."}
                 ]
             },
             {
                 "key": "defaults",
-                "title": "Meeting Defaults",
+                "title": "Call defaults",
                 "settings": [
-                    {"key": "DefaultEnableSIP", "type": "bool",
-                     "display_name": "Enable SIP dial-in by default", "default": false},
+                    {"key": "ShowDialInDetails", "type": "bool",
+                     "display_name": "Show dial-in details",
+                     "help_text": "Shows the phone number, conference ID and PIN for dialling into a call on its card and in /opentalk dial-in. The controller provides them only when call-in is configured for it ([call_in] in controller.toml) and the host's tariff allows call-in.",
+                     "default": false},
                     {"key": "DefaultWaitingRoom", "type": "bool",
-                     "display_name": "Enable waiting room by default", "default": false},
-                    {"key": "InviteExpirationHours", "type": "number",
-                     "display_name": "Invite expiration (hours)", "default": 24}
+                     "display_name": "Enable waiting room by default",
+                     "help_text": "Off: everyone who joins from Mattermost or with the call link enters the call directly. On: they wait in the waiting room until a moderator admits them; in one-to-one direct messages the callee joins directly. The host always enters directly.",
+                     "default": false}
                 ]
             }
         ]

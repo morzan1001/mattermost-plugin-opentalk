@@ -1,76 +1,45 @@
 package http
 
 import (
+	"context"
+	"fmt"
 	nethttp "net/http"
-	"time"
 
 	"github.com/google/uuid"
-	"github.com/mattermost/mattermost/server/public/model"
+	"golang.org/x/oauth2"
 
+	"github.com/morzan1001/mattermost-plugin-opentalk/server/connection"
 	"github.com/morzan1001/mattermost-plugin-opentalk/server/oidc"
-	"github.com/morzan1001/mattermost-plugin-opentalk/server/opentalk"
 	"github.com/morzan1001/mattermost-plugin-opentalk/server/store"
 )
+
+// Connections is the users' OpenTalk connections, implemented by connection.Manager.
+type Connections interface {
+	Load(mmUserID string) (*store.UserInfo, error)
+	CompleteConnect(ctx context.Context, mmUserID string, tok *oauth2.Token, info *oidc.UserInfo) error
+	StartDeviceConnect(ctx context.Context, mmUserID string, notify func(connection.DeviceOutcome)) (*store.DeviceFlow, error)
+	PendingDeviceConnect(mmUserID string) (*store.DeviceFlow, error)
+	CancelDeviceConnect(mmUserID string) error
+}
 
 // Handlers bundles the dependencies that HTTP handlers need.
 // Constructed once per ServeHTTP invocation by the Plugin.
 type Handlers struct {
-	Store         *store.Store
-	OIDC          *oidc.Client
-	EncryptionKey []byte
-	BroadcastFunc func(event string, payload map[string]any, broadcast *model.WebsocketBroadcast)
+	Store *store.Store
+	OIDC  *oidc.Client
 
-	OpenTalk       *opentalk.Client
-	RoomserverURL  string
-	Defaults       MeetingDefaults
-	AccessTokenFor func(mmUserID string) (string, error)
+	Connections Connections
+	Meetings    Meetings
+	// OAuthStartURL is the absolute URL of the plugin's OAuth start route for the retry link on result pages.
+	OAuthStartURL string
+	// ConnectMethod is the ConnectMethod setting: browser, device or both.
+	ConnectMethod string
 
-	BotUserID   string
-	FrontendURL string
-	CreatePost  func(*model.Post) (*model.Post, error)
-	// HostUsernameOf returns the actual MM Username (drives @-mentions).
-	HostUsernameOf func(mmUserID string) string
-	// HostDisplayNameOf returns the human-readable display name
-	// (nickname > first+last > username).
-	HostDisplayNameOf func(mmUserID string) string
 	// LocaleOf returns the MM locale string for a user. Empty string is
 	// treated as English by i18n.T.
 	LocaleOf func(mmUserID string) string
 
-	// IsConnected distinguishes registered users from guests.
-	IsConnected func(mmUserID string) bool
-	UsernameOf  func(mmUserID string) string
-
-	PostGetter  func(postID string) (*model.Post, error)
-	PostUpdater func(p *model.Post) error
-
-	ChannelMembersOf func(channelID string) []string
-
-	// IsChannelMember gates access to endpoints that expose channel-private
-	// data (join ticket, dismiss). Returns false on any error so callers fail
-	// closed.
-	IsChannelMember func(channelID, mmUserID string) bool
-
-	// AcquireChannelLock serialises in-process operations on the same
-	// channel; the returned release func must be deferred by the caller.
-	AcquireChannelLock func(channelID string) (release func())
-
-	// NotifyMeetingStarted broadcasts the per-channel notification a freshly
-	// created (or re-joined) meeting needs: incoming_call + push for DMs,
-	// meeting_started for channels. Implemented by the Plugin because the
-	// payload needs access to GetUser/GetChannel and the push API.
-	NotifyMeetingStarted func(am *store.ActiveMeeting)
-
-	// IsDMChannel returns true if the given channel is a direct or group channel.
-	IsDMChannel func(channelID string) bool
-
 	LogWarn func(msg string, args ...any)
-}
-
-type MeetingDefaults struct {
-	EnableSIP             bool
-	WaitingRoom           bool
-	InviteExpirationHours int
 }
 
 // OAuthStart begins the OIDC auth-code flow by issuing a CSRF-state and PKCE
@@ -78,74 +47,81 @@ type MeetingDefaults struct {
 // and redirecting the browser to the IdP's authorization endpoint.
 func (h *Handlers) OAuthStart(w nethttp.ResponseWriter, r *nethttp.Request) {
 	mmUserID := r.Header.Get("Mattermost-User-ID")
+	locale := h.LocaleOf(mmUserID)
 	if mmUserID == "" {
-		nethttp.Error(w, "unauthorized", nethttp.StatusUnauthorized)
+		pageSignedOut.render(w, locale, h.OAuthStartURL)
 		return
 	}
 	state := uuid.New().String()
 	verifier := oidc.GenerateVerifier()
-	if err := h.Store.SaveOAuthState(state, mmUserID, verifier); err != nil {
-		h.internalError(w, "OAuthStart: SaveOAuthState", err, nethttp.StatusInternalServerError, "save state failed")
+	authURL, err := h.OIDC.AuthCodeURL(r.Context(), state, verifier)
+	if err != nil {
+		h.logWarn("OAuthStart: AuthCodeURL", err)
+		pageUnavailable.render(w, locale, h.OAuthStartURL)
 		return
 	}
-	nethttp.Redirect(w, r, h.OIDC.AuthCodeURL(state, verifier), nethttp.StatusFound)
+	if err := h.Store.SaveOAuthState(state, mmUserID, verifier); err != nil {
+		h.logWarn("OAuthStart: SaveOAuthState", err)
+		pageNotSaved.render(w, locale, h.OAuthStartURL)
+		return
+	}
+	nethttp.Redirect(w, r, authURL, nethttp.StatusFound)
 }
 
-const successPage = `<!DOCTYPE html>
-<html><head><meta charset="utf-8"><title>OpenTalk</title></head>
-<body style="font-family:system-ui;text-align:center;padding:48px;">
-<h1>Connected to OpenTalk</h1>
-<p lang="en">You can close this window now.</p>
-<p lang="de">Du kannst dieses Fenster jetzt schließen.</p>
-<script>setTimeout(function(){window.close();},1500);</script>
-</body></html>`
-
-// OAuthCallback completes the OIDC auth-code flow: it consumes the one-shot
-// state, exchanges the code for tokens, fetches userinfo, persists an encrypted
-// UserInfo record, and broadcasts a user_connected_state WebSocket event so the
-// webapp can update its UI without a refresh.
+// OAuthCallback completes the auth-code flow for the Mattermost session that started it.
 func (h *Handlers) OAuthCallback(w nethttp.ResponseWriter, r *nethttp.Request) {
-	state := r.URL.Query().Get("state")
-	code := r.URL.Query().Get("code")
-	if state == "" || code == "" {
-		nethttp.Error(w, "missing state or code", nethttp.StatusBadRequest)
+	q := r.URL.Query()
+	sessionUser := r.Header.Get("Mattermost-User-ID")
+	locale := h.LocaleOf(sessionUser)
+
+	state := q.Get("state")
+	if state == "" {
+		pageIncomplete.render(w, locale, h.OAuthStartURL)
 		return
 	}
+	// Consumed before any check, so a refused attempt cannot be replayed.
 	st, err := h.Store.ConsumeOAuthState(state)
 	if err != nil {
-		nethttp.Error(w, "invalid state", nethttp.StatusBadRequest)
+		pageExpired.render(w, locale, h.OAuthStartURL)
+		return
+	}
+	// The state alone proves only that some user started a flow. Without this check an attacker
+	// could send their own authorization link and receive the victim's OpenTalk tokens.
+	if sessionUser == "" || sessionUser != st.MattermostUserID {
+		h.logWarn("OAuthCallback: completed by another Mattermost session", fmt.Errorf("started by %q, completed by %q", st.MattermostUserID, sessionUser))
+		pageOtherAccount.render(w, locale, h.OAuthStartURL)
+		return
+	}
+	if err = h.OIDC.VerifyResponseIssuer(r.Context(), q.Get("iss")); err != nil {
+		h.logWarn("OAuthCallback: issuer check", err)
+		pageFor(err).render(w, locale, h.OAuthStartURL)
+		return
+	}
+	if idpErr := q.Get("error"); idpErr != "" {
+		h.logWarn("OAuthCallback: the IdP refused the sign-in", fmt.Errorf("%s: %s", idpErr, q.Get("error_description")))
+		if idpErr == "access_denied" {
+			pageCancelled.render(w, locale, h.OAuthStartURL)
+		} else {
+			pageRejected.render(w, locale, h.OAuthStartURL)
+		}
+		return
+	}
+	code := q.Get("code")
+	if code == "" {
+		pageIncomplete.render(w, locale, h.OAuthStartURL)
 		return
 	}
 
 	tok, info, err := h.OIDC.Exchange(r.Context(), code, st.PKCEVerifier)
 	if err != nil {
-		h.internalError(w, "OAuthCallback: code exchange", err, nethttp.StatusBadGateway, "code exchange failed")
+		h.logWarn("OAuthCallback: code exchange", err)
+		pageFor(err).render(w, locale, h.OAuthStartURL)
 		return
 	}
-
-	saveErr := h.Store.SaveUserInfo(h.EncryptionKey, &store.UserInfo{
-		MattermostUserID: st.MattermostUserID,
-		OpenTalkSub:      info.Sub,
-		OpenTalkEmail:    info.Email,
-		AccessToken:      tok.AccessToken,
-		RefreshToken:     tok.RefreshToken,
-		AccessExpiry:     tok.Expiry,
-		ConnectedAt:      time.Now().UTC(),
-	})
-	if saveErr != nil {
-		h.internalError(w, "OAuthCallback: SaveUserInfo", saveErr, nethttp.StatusInternalServerError, "store user info failed")
+	if err = h.Connections.CompleteConnect(r.Context(), st.MattermostUserID, tok, info); err != nil {
+		h.logWarn("OAuthCallback: CompleteConnect", err)
+		pageFor(err).render(w, locale, h.OAuthStartURL)
 		return
 	}
-
-	if h.BroadcastFunc != nil {
-		h.BroadcastFunc("user_connected_state", map[string]any{
-			"mm_user_id": st.MattermostUserID,
-			"connected":  true,
-			"email":      info.Email,
-		}, &model.WebsocketBroadcast{UserId: st.MattermostUserID})
-	}
-
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	w.WriteHeader(nethttp.StatusOK)
-	_, _ = w.Write([]byte(successPage))
+	renderConnected(w, locale, info.Email)
 }

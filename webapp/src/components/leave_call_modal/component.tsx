@@ -1,8 +1,12 @@
 import type React from 'react';
+import {useId, useRef} from 'react';
+
+import './component.css';
 
 import {useT} from '../../util/i18n';
+import {Dialog} from '../ui/dialog';
 
-export interface LeaveCallModalProps {
+interface LeaveCallModalProps {
     open: boolean;
     onClose: () => void;
     onLeaveOnly: () => void;
@@ -11,94 +15,54 @@ export interface LeaveCallModalProps {
 
 export const LeaveCallModal: React.FC<LeaveCallModalProps> = ({open, onClose, onLeaveOnly, onEndForAll}) => {
     const t = useT();
-
-    if (!open) {
-        return null;
-    }
+    const cancelRef = useRef<HTMLButtonElement>(null);
+    const copyId = useId();
 
     return (
-        <div
-            style={{
-                position: 'fixed',
-                inset: 0,
-                zIndex: 10000,
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-            }}
-            onClick={onClose}
-        >
-            <div
-                style={{
-                    position: 'fixed',
-                    bottom: 120,
-                    left: '50%',
-                    transform: 'translateX(-50%)',
-                    background: '#22293a',
-                    color: 'white',
-                    padding: 16,
-                    borderRadius: 10,
-                    boxShadow: '0 12px 32px rgba(0,0,0,0.45)',
-                    minWidth: 260,
-                    zIndex: 10001,
-                }}
-                role='dialog'
-                aria-label={t({de: 'Meeting verlassen oder beenden?', en: 'Leave or end meeting?'})}
-                onClick={(e) => e.stopPropagation()}
-            >
-                <div style={{fontSize: 14, fontWeight: 600, marginBottom: 4}}>{t({de: 'Meeting verlassen?', en: 'Leave meeting?'})}</div>
-                <div style={{fontSize: 13, color: 'rgba(255,255,255,0.7)', marginBottom: 14}}>
-                    {t({de: 'Du bist Host. Möchtest du nur dich selbst entfernen oder das Meeting für alle beenden?', en: 'You are the host. Do you want to remove only yourself or end the meeting for everyone?'})}
-                </div>
-                <div style={{display: 'flex', flexDirection: 'column', gap: 8}}>
+        <Dialog
+            open={open}
+            onClose={onClose}
+            title={t({de: 'Anruf verlassen oder beenden', en: 'Leave or end call'})}
+            describedBy={copyId}
+            width={512}
+            initialFocusRef={cancelRef}
+            testId='leave-call-modal'
+            footer={(
+                <>
+                    <button
+                        ref={cancelRef}
+                        type='button'
+                        className='btn btn-tertiary'
+                        onClick={onClose}
+                    >
+                        {t({de: 'Abbrechen', en: 'Cancel'})}
+                    </button>
                     <button
                         type='button'
-                        style={{
-                            padding: '8px 12px',
-                            borderRadius: 6,
-                            border: '1px solid rgba(255,255,255,0.15)',
-                            background: 'transparent',
-                            color: 'white',
-                            cursor: 'pointer',
-                            fontSize: 13,
-                        }}
+                        className='btn btn-secondary'
                         onClick={onLeaveOnly}
                     >
                         {t({de: 'Nur mich verlassen', en: 'Leave just for me'})}
                     </button>
                     <button
                         type='button'
-                        style={{
-                            padding: '8px 12px',
-                            borderRadius: 6,
-                            border: 'none',
-                            background: '#e3354c',
-                            color: 'white',
-                            cursor: 'pointer',
-                            fontSize: 13,
-                            fontWeight: 600,
-                        }}
+                        className='btn btn-danger'
                         onClick={onEndForAll}
                     >
-                        {t({de: 'Meeting für alle beenden', en: 'End meeting for everyone'})}
+                        {t({de: 'Anruf für alle beenden', en: 'End call for everyone'})}
                     </button>
-                    <button
-                        type='button'
-                        style={{
-                            padding: '6px 12px',
-                            borderRadius: 6,
-                            border: 'none',
-                            background: 'transparent',
-                            color: 'rgba(255,255,255,0.55)',
-                            cursor: 'pointer',
-                            fontSize: 12,
-                        }}
-                        onClick={onClose}
-                    >
-                        {t({de: 'Abbrechen', en: 'Cancel'})}
-                    </button>
-                </div>
-            </div>
-        </div>
+                </>
+            )}
+        >
+            <p
+                id={copyId}
+                className='ot-leave-call__copy'
+            >
+                {t({
+                    de: 'Du bist Gastgeber. Möchtest du nur dich selbst entfernen oder den Anruf für alle beenden?',
+                    en: 'You are the host. Do you want to remove only yourself or end the call for everyone?',
+                })}
+            </p>
+        </Dialog>
     );
 };

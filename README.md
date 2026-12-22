@@ -1,155 +1,127 @@
 # OpenTalk for Mattermost
 
-A Mattermost server plugin that deeply integrates the OpenTalk video-conferencing platform into the Mattermost web app. Audio, video, and screen sharing from channels and DMs — similar to `mattermost-plugin-calls` — but backed by OpenTalk's stack (Roomserver + LiveKit) instead of a custom WebRTC server.
+A Mattermost server plugin that brings OpenTalk video calls into the Mattermost web app. Start and join calls from channels and direct messages with a Calls-style experience, backed by OpenTalk (controller, room server and LiveKit). Mattermost carries no media.
 
 ## Features
 
-- Start a meeting from any channel via header button or `/opentalk start`. Floating widget with mic, camera, screen-share, hand-raise, mini, and leave controls — drag to reposition, resizes to its natural content width.
-- Expanded view with three layouts (speaker, grid, screen-focus); choice persists per user.
-- DM ringing — incoming-call modal with ringtone, 30-second auto-decline; switch-call prompt when already in a meeting; push notification per recipient (DND respected).
-- Mobile handoff — meeting posts carry a Slack-style card with a `[Join]` markdown link, dial-in info, and End / Decline action buttons. Mattermost mobile users tap to open the OpenTalk web client in the system browser.
-- Native screen-share in Mattermost Desktop via the platform's `desktopAPI.getDesktopSources()` IPC; standard `getDisplayMedia()` in browsers.
-- End-for-all kicks remaining participants (moderation `debrief`) and revokes the OpenTalk invite.
-- Channel toast above the thread when a meeting is live in a public/private channel.
-- User settings: ringtone toggle, mute-on-join, mic and camera pickers.
-- Custom status "In OpenTalk-Meeting" while connected.
-- German + English UI, auto-selected from the user's Mattermost locale.
+- Start a call from the channel header call button or `/opentalk start`; join from the call post, the join bar at the top of the channel, the header button or `/opentalk join`.
+- Floating call widget with microphone, camera, screen share, raise hand, minimize, expand and leave. Drag it anywhere and resize its width; it follows your Mattermost theme.
+- Expanded view with speaker, grid and screen-focus layouts, a participant panel and keyboard shortcuts.
+- Direct and group message calls ring with a non-blocking card (Accept / Decline), stacked when several calls ring, each with its own 30-second auto-decline; when you are already in a call, the same card offers Switch / Cancel. A push notification goes to each recipient, following Mattermost's push settings and Do Not Disturb; ringing uses Mattermost's call notification sound and settings.
+- Call posts in the web app and Desktop offer Join, a guest link to copy and dial-in details; on the mobile app the post carries a Join call link, dial-in details, an End call button for the host and, in direct and group messages, Decline. A join bar at the top of the channel shows while a call runs.
+- Host moderation: mute, remove, grant screen sharing, lower hands, and a waiting room with admission.
+- A consent prompt when a recording, stream or transcription starts.
+- Native screen picker in Mattermost Desktop; custom status while in a call.
+- German and English UI, following each user's Mattermost language.
 
 ## Architecture
 
-- **Server (Go):** OIDC bridge against the identity provider OpenTalk uses, calls the OpenTalk Controller REST API on behalf of the user, posts custom posts with a join link and action buttons, sends push notifications for DM ringing, runs a reaper that ends orphaned meetings (kept alive by a heartbeat from any connected web participant, 30-minute grace before the first heartbeat for mobile-only hosts).
-- **Webapp (TS + React):** Channel-header button, custom post renderer, floating widget, expanded view, incoming-call modal, signaling client, and LiveKit client for the in-Mattermost conference UI.
-- **OpenTalk:** Room creation and auth via the Controller REST API, live signaling over Roomserver WebSocket, media over LiveKit.
-- **Auth:** Per-user OIDC authorization-code flow (with PKCE) against the same identity provider OpenTalk uses — Keycloak, Authentik, or any OIDC IdP. Works with confidential clients (client secret) and public clients (PKCE, no secret).
+- **Server (Go):** OIDC bridge against the identity provider OpenTalk uses, OpenTalk controller REST API calls on behalf of users, call creation as OpenTalk events, call posts, push notifications, and a reaper that ends calls whose heartbeat stopped.
+- **Webapp (TypeScript + React):** call button, call card, floating widget, expanded view, ring cards, OpenTalk signaling and LiveKit clients.
+- **OpenTalk:** calls are ad-hoc OpenTalk events; signaling runs over the room server, media over LiveKit.
+- **Auth:** per-user OIDC authorization-code flow with PKCE against the same identity provider OpenTalk uses. Confidential clients (client secret) and public clients (PKCE only) both work.
 
 ## Build
 
 Prerequisites:
-- Go ≥ 1.26.7 (version pinned in `.go-version`; recommended: `goenv`)
-- Node ≥ 24 (version pinned in `.nvmrc`; recommended: `nvm`)
+- Go 1.27 (pinned in `.go-version`; `goenv` recommended)
+- Node 24 (pinned in `.nvmrc`; `nvm` recommended)
 - GNU Make
 
 ```bash
 make dist
 ```
 
-This produces `dist/com.github.morzan1001.mattermost-plugin-opentalk-<version>.tar.gz`. Upload it in the Mattermost System Console under **Plugin Management → Upload Plugin**. The plugin requires Mattermost 12.0 or later.
+This produces `dist/com.github.morzan1001.mattermost-plugin-opentalk-<version>.tar.gz`. Upload it in the Mattermost System Console under **Plugin Management → Upload Plugin**. Requires Mattermost 12.0 or later.
 
 ## Keycloak setup
 
-The plugin authenticates each Mattermost user via an **OIDC authorization-code flow (with PKCE)** against the same Keycloak instance that OpenTalk uses. You need to create one **OIDC client** in the Keycloak realm of your OpenTalk deployment.
+The plugin signs users in with an OIDC client in the **Keycloak realm of your OpenTalk deployment**. The OpenTalk controller only accepts Keycloak as its identity provider, so the plugin's client lives in that realm.
 
-> **Permissions required:** Realm-admin access. If you don't have it, forward this section to your OpenTalk operator.
+The plugin's settings page in the System Console generates the client for you:
 
-> **Other OIDC providers (e.g. Authentik):** the concept is identical — register a client/application with the redirect URI below and use its **issuer URL** as _OIDC Authority_. A **public client** needs no secret: leave _OIDC Client Secret_ empty; the plugin authenticates via PKCE. On Authentik, whose issuer is derived per application slug, the plugin can reuse the existing `opentalk` frontend client by adding the plugin's redirect URI to it, so tokens carry the issuer the OpenTalk controller trusts. Set _OIDC Authority_ to the exact issuer including any trailing slash.
+1. Under **System Console → Plugins → OpenTalk → Keycloak client**, enter the **OpenTalk controller client ID**: the `client_id` under `[oidc.controller]` in the controller's `controller.toml` (usually `OtBackend`).
+2. Click **Download Keycloak client**.
+3. In the Keycloak Admin Console, open the OpenTalk realm, go to **Clients → Import client**, select the file and save.
+4. On the new client's **Credentials** tab, copy the **Client secret** into the plugin's **OIDC Client Secret** and save.
 
-### What the client does
+The downloaded file contains no secret; Keycloak generates one on import. It comes with the mapper the controller needs (the controller's client as audience), the same `x_grp` and `phone_number` claim mappers as OpenTalk's web client, and the device-code grant when **Connect method** is Device code or Both. If you switch Connect method later, download and import the client again.
 
-- Receives user browser redirects from the Mattermost plugin and issues OIDC auth codes.
-- Exchanges auth codes for access/refresh tokens (authenticated with a client secret, or via PKCE for public clients with no secret).
-- Issues refresh tokens (via the `offline_access` scope) so the plugin can renew tokens without prompting the user again.
+If you create the client by hand instead:
 
-### 1. Log in to the Keycloak Admin Console
-
-Open `https://accounts.<your-opentalk-domain>/auth/admin/`. Select the OpenTalk realm from the top-left dropdown (typically `opentalk`).
-
-### 2. Create the client
-
-Left nav: **Clients → Create client**.
-
-**General Settings:** Client type **OpenID Connect**, Client ID `mattermost-plugin-opentalk`, Name `Mattermost OpenTalk Plugin`.
-
-**Capability Config:** Enable **Standard flow** (authorization-code flow). For a confidential client, also enable **Client authentication** (client secret). For a public client, leave **Client authentication** off — the plugin uses PKCE and you leave _OIDC Client Secret_ empty below. Leave the rest off.
-
-**Login Settings:**
-
-Replace `MM_URL` with your Mattermost server URL (e.g. `http://localhost:8065` for local dev or `https://chat.example.com` for production):
-
-| Field | Value |
+| Where | Setting |
 |---|---|
-| Root URL | `MM_URL` |
-| Home URL | `MM_URL` |
-| Valid redirect URIs | `MM_URL/plugins/com.github.morzan1001.mattermost-plugin-opentalk/oauth/callback` |
-| Valid post logout redirect URIs | `MM_URL/*` |
-| Web origins | `MM_URL` (the exact Mattermost URL — no wildcard `*`) |
+| General settings | Client ID `mattermost-plugin-opentalk` (or your **OIDC Client ID**), client authentication on, Standard flow on, PKCE S256 |
+| Access settings | Valid redirect URIs `<Site URL>/plugins/com.github.morzan1001.mattermost-plugin-opentalk/oauth/callback`, web origins `<Site URL>` |
+| Advanced | Always use lightweight access token: off |
+| Client scopes | Default `email`, `profile`, `phone`, `roles`; optional `offline_access` |
+| Client scopes → dedicated | Audience mapper with the controller's client ID as included client audience; group membership mapper as `x_grp`; user attribute `phone` as `phone_number` |
+| Capability config | OAuth 2.0 Device Authorization Grant on only for Device code or Both |
 
-Save.
+Other OIDC providers are not supported today: the plugin speaks standard OIDC, but the OpenTalk controller only accepts Keycloak as its identity provider.
 
-### 3. Copy the client secret
-
-Go to the **Credentials** tab and copy the **Client secret**. You will enter this value in the Mattermost System Console plugin settings (field: _OIDC Client Secret_). Skip this step for a public client — leave _OIDC Client Secret_ empty and the plugin uses PKCE.
-
-### 4. (Optional) Refresh token lifetime
-
-If your realm enforces strict token lifetimes, check **Realm settings → Tokens** and ensure _SSO Session Idle_ and _Offline Session Idle_ are long enough that refresh tokens do not expire after 30 minutes. The default is usually fine.
+OpenTalk side: the tariff of everyone who starts calls needs `core::guests_allowed`, because every other participant joins as an OpenTalk guest. Screen sharing by guests and dial-in depend on the controller configuration.
 
 ### Plugin settings
 
-After creating the client, enter the following in the Mattermost System Console (**System Console → Plugins → OpenTalk**):
+All settings are under **System Console → Plugins → OpenTalk**. Their help texts explain each one; the settings page is English-only (Mattermost cannot translate plugin manifest texts).
 
-| Plugin setting | Value |
+| Setting | Meaning |
 |---|---|
-| OpenTalk Controller URL | URL of your OpenTalk Controller, e.g. `https://controller.opentalk.example` |
-| OpenTalk Frontend URL | URL of the OpenTalk frontend, e.g. `https://opentalk.example` |
-| OIDC Authority | Issuer URL, e.g. `https://accounts.opentalk.example/auth/realms/opentalk` |
-| OIDC Client ID | `mattermost-plugin-opentalk` |
-| OIDC Client Secret | _Value from step 3 — leave empty for a public (PKCE) client_ |
-| OIDC Scopes | `openid email profile offline_access` (default is fine) |
-
-Activate the plugin. An OpenTalk button should appear in the channel header; the first click starts the OAuth flow.
-
-### Troubleshooting
-
-| Symptom | Cause | Fix |
-|---|---|---|
-| `unauthorized_client` during smoke test | Direct access grants not enabled | Enable in Capability Config (step 2) |
-| `invalid_grant` + `Account is not fully set up` | Test user has pending required actions (e.g. Verify Email, Update Profile) | User details → clear _Required user actions_, set _Email verified_, fill in first/last/email |
-| `invalid_grant` (no account message) | Wrong username or password | Check the user's credentials |
-| `invalid_client` | Client type and secret don't match: confidential client with a wrong/empty secret, or a public client with a secret entered | Confidential → set the correct _OIDC Client Secret_; public → leave it empty (PKCE) |
-| Browser redirect lands on Keycloak error page | Redirect URI mismatch | Check Login Settings exactly — no trailing slash |
-| Plugin settings save fails with `OIDCAuthority must not be empty` | Issuer URL not entered | See plugin settings table above |
-| Plugin cannot load OIDC discovery | Issuer URL has wrong subpath (`/auth/` missing or extra) | Use exactly the URL shown in Keycloak's Realm Settings as _Issuer_ |
+| Controller URL | Base URL of the OpenTalk controller, reachable from the Mattermost server |
+| Frontend URL | Base URL of the OpenTalk web app; used for room links in posts |
+| OIDC Authority | Issuer URL of the Keycloak realm, e.g. `https://accounts.opentalk.example/auth/realms/opentalk` |
+| OIDC Client ID / OIDC Client Secret | The plugin's Keycloak client; leave the secret empty for a public client |
+| OIDC Scopes | `openid email profile offline_access` (the default) |
+| Token Encryption Key | Encrypts stored tokens; generated on first start, do not regenerate while users are connected |
+| Connect method | How users link their account: Browser sign-in, Device code, or Both |
+| Require matching email | Only connect an OpenTalk account with the user's Mattermost email address |
+| Show dial-in details | Show phone number, conference ID and PIN on call posts when the controller provides them |
+| Enable waiting room by default | Guests wait until a moderator admits them |
+| Signaling URL override | Optional base URL for the browser's signaling WebSocket when the controller's returned address is not reachable from browsers |
 
 ## Slash commands
 
 | Command | What it does |
 |---|---|
-| `/opentalk connect` | Link the current Mattermost user to OpenTalk via OIDC. |
+| `/opentalk connect` | Link the current Mattermost user to OpenTalk. |
 | `/opentalk disconnect` | Remove the link. |
-| `/opentalk info` | Show the current connection status. |
-| `/opentalk start` | Start a meeting in the current channel. |
-| `/opentalk join` | Join the active meeting in the current channel. |
-| `/opentalk end` | End the meeting (host only). |
-| `/opentalk dial-in` | Show the SIP dial-in number and PIN for the active meeting. |
-| `/opentalk ring on\|off` | Toggle the ringtone for incoming DM calls. |
+| `/opentalk info` (or `status`) | Show the current connection status. |
+| `/opentalk start` | Start a call in the current channel and open it in Mattermost. |
+| `/opentalk join` | Join the running call in the current channel. |
+| `/opentalk end` | End the call (host only). |
+| `/opentalk dial-in` | Show the dial-in number, conference ID and PIN of the running call. |
 | `/opentalk help` | Show the command list. |
+
+## Troubleshooting
+
+| Symptom | Cause and fix |
+|---|---|
+| Log: `the OpenTalk controller rejected a token fresh from the IdP` or `HTTP 401 unauthorized` from the controller | The Audience mapper is missing or names the wrong client. Its included client audience must be the controller's `client_id` (`OtBackend` in ot-setup). Check with **Clients → mattermost-plugin-opentalk → Client scopes → Evaluate**. |
+| Log: `oauth2: "unauthorized_client" "Invalid client or Invalid client credentials"` | Wrong client ID or secret, or the client lives in another realm. Copy the secret from the client's **Credentials** tab and check the realm. |
+| "This OpenTalk account has a different email address than your Mattermost account." | **Require matching email** refused the sign-in, or the client does not deliver the `email` claim (add the `email` default scope). |
+| Controller answers `HTTP 500` after a successful sign-in | **Always use lightweight access token** is on for the client; switch it off. |
+| Creating a call fails with `guests_not_allowed` | The host's tariff lacks `core::guests_allowed`. |
+| Plugin routes answer `not_configured` | The configuration is invalid or incomplete; the Mattermost server log names the reason (`invalid plugin configuration: ...`). |
+| Browser redirect lands on a Keycloak error page | The redirect URI does not match exactly: `<Site URL>/plugins/com.github.morzan1001.mattermost-plugin-opentalk/oauth/callback`, no trailing slash. |
 
 ## Development
 
 ```bash
-make deploy
-```
-
-Deploys directly to a local Mattermost dev server (endpoint configured via `MM_SERVICESETTINGS_SITEURL` + admin token).
-
-```bash
+make deploy     # build and deploy to a local Mattermost (MM_SERVICESETTINGS_SITEURL + admin token)
+make dist       # build the plugin bundle
 make test       # go test + jest
-make lint       # golangci-lint + eslint
+make check-style
 make watch      # webapp in watch mode
 ```
 
-The webapp suite covers components, store slices, conference signaling, and the LiveKit wrapper; the server suite covers slash-command handlers, the OIDC flow, the OpenTalk client, the post helpers, the reaper, and the store.
-
-## Credits
-
-The incoming-call ringtone is ["Digital Phone Ring" by Perkin](https://freesound.org/people/Perkin/sounds/178377/), released under CC0 1.0.
+The webapp suite covers components, store slices, conference signaling and the LiveKit wrapper; the server suite covers slash commands, the OIDC flow and connection manager, the OpenTalk client, the call lifecycle, the reaper and the store.
 
 ## License
 
-Three licenses apply, identified per file via SPDX headers; full texts are in [`LICENSES/`](LICENSES/):
+Two licenses apply, identified per file via SPDX headers; full texts are in [`LICENSES/`](LICENSES/):
 
 - **Apache-2.0** — plugin code authored in this repository (default).
 - **EUPL-1.2** — files under `webapp/src/conference/signaling/` ported from the OpenTalk web frontend; each carries an SPDX header crediting OpenTalk GmbH.
-- **CC0-1.0** — `webapp/src/sounds/incoming_call.ogg`, declared via the adjacent `.license` sidecar.
 
 The top-level [`LICENSE`](LICENSE) file (Apache-2.0) is preserved at the root so GitHub auto-detection works.

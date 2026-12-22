@@ -1,7 +1,7 @@
 package command
 
 import (
-	"fmt"
+	"context"
 
 	"github.com/mattermost/mattermost/server/public/model"
 
@@ -9,17 +9,15 @@ import (
 )
 
 func (h *Handler) disconnect(args *model.CommandArgs) (*model.CommandResponse, *model.AppError) {
-	locale := h.localeOf(args.UserId)
+	locale := h.LocaleOf(args.UserId)
 
-	if err := h.Store.DeleteUserInfo(args.UserId); err != nil {
-		return ephemeral(fmt.Sprintf(i18n.T(locale, i18n.Translatable{
-			DE: "Verbindung konnte nicht entfernt werden: %v",
-			EN: "Failed to remove connection: %v",
-		}), err)), nil
+	if err := h.Connections.Disconnect(context.Background(), args.UserId); err != nil {
+		h.API.LogWarn("[opentalk] /opentalk disconnect failed", "user", args.UserId, "err", err.Error())
+		return ephemeral(i18n.T(locale, i18n.Translatable{
+			DE: "Die Verbindung konnte nicht entfernt werden. Versuche es bitte noch einmal.",
+			EN: "Failed to remove the connection. Please try again.",
+		})), nil
 	}
-	h.API.PublishWebSocketEvent("user_connected_state",
-		map[string]any{"mm_user_id": args.UserId, "connected": false},
-		&model.WebsocketBroadcast{UserId: args.UserId})
 	return ephemeral(i18n.T(locale, i18n.Translatable{
 		DE: "Verbindung mit OpenTalk entfernt.",
 		EN: "Connection to OpenTalk removed.",

@@ -184,8 +184,9 @@ apply:
 ## Install go tools
 install-go-tools:
 	@echo Installing go tools
-	$(GO) install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.9.0
+	$(GO) install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.16.0
 	$(GO) install gotest.tools/gotestsum@v1.13.0
+	$(GO) install golang.org/x/vuln/cmd/govulncheck@v1.11.0
 
 ## Runs eslint and golangci-lint
 .PHONY: check-style
@@ -204,6 +205,16 @@ ifneq ($(HAS_SERVER),)
 	@echo Running golangci-lint
 	$(GO) vet ./...
 	$(GOBIN)/golangci-lint run ./...
+endif
+
+## Scans the Go code paths and the production npm dependencies for known vulnerabilities.
+.PHONY: check-vulns
+check-vulns: install-go-tools
+ifneq ($(HAS_SERVER),)
+	$(GOBIN)/govulncheck ./...
+endif
+ifneq ($(HAS_WEBAPP),)
+	cd webapp && $(NPM) audit --omit=dev --audit-level=high
 endif
 
 ## Builds the server, if it exists, for all supported architectures, unless MM_SERVICESETTINGS_ENABLEDEVELOPER is set.
@@ -228,9 +239,9 @@ endif
 endif
 
 ## Ensures NPM dependencies are installed without having to run this all the time.
-webapp/node_modules: $(wildcard webapp/package.json)
+webapp/node_modules: $(wildcard webapp/package.json webapp/package-lock.json)
 ifneq ($(HAS_WEBAPP),)
-	cd webapp && $(NPM) install
+	cd webapp && $(NPM) ci
 	touch $@
 endif
 
@@ -345,7 +356,7 @@ detach: setup-attach
 .PHONY: test
 test: apply webapp/node_modules install-go-tools
 ifneq ($(HAS_SERVER),)
-	$(GOBIN)/gotestsum -- -v ./...
+	$(GOBIN)/gotestsum -- $(GO_TEST_FLAGS) -v ./...
 endif
 ifneq ($(HAS_WEBAPP),)
 	cd webapp && $(NPM) run test;
@@ -356,7 +367,7 @@ endif
 .PHONY: test-ci
 test-ci: apply webapp/node_modules install-go-tools
 ifneq ($(HAS_SERVER),)
-	$(GOBIN)/gotestsum --format standard-verbose --junitfile report.xml -- ./...
+	$(GOBIN)/gotestsum --format standard-verbose --junitfile report.xml -- $(GO_TEST_FLAGS) ./...
 endif
 ifneq ($(HAS_WEBAPP),)
 	cd webapp && $(NPM) run test;

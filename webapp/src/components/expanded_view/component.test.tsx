@@ -1,13 +1,14 @@
-import {render, screen, fireEvent} from '@testing-library/react';
+import {act, render, screen, fireEvent} from '@testing-library/react';
 import {Provider} from 'react-redux';
 import {createStore} from 'redux';
 
-import ExpandedView from './component';
+import ExpandedView, {darkBackgroundFromSidebar} from './component';
 
-import {resetHand, leaveActiveConference, endActiveMeeting, toggleMic} from '../../conference/controller';
+import {lowerAllHands, resetHand, leaveActiveConference, endActiveMeeting, toggleMic} from '../../conference/controller';
 import * as trackRegistry from '../../conference/livekit/track_registry';
 import {setExpanded} from '../../store/slice_session';
 import {PLUGIN_STATE_KEY} from '../../util/selectors';
+import {announce} from '../ui/live_region';
 
 jest.mock('../../conference/controller', () => ({
     leaveActiveConference: jest.fn().mockResolvedValue(undefined),
@@ -18,6 +19,11 @@ jest.mock('../../conference/controller', () => ({
     raiseLocalHand: jest.fn(),
     lowerLocalHand: jest.fn(),
     resetHand: jest.fn(),
+    lowerAllHands: jest.fn(),
+}));
+
+jest.mock('../ui/live_region', () => ({
+    announce: jest.fn(),
 }));
 
 jest.mock('../../conference/livekit/track_registry', () => {
@@ -74,13 +80,30 @@ function renderExpanded(overrides: ExpandedOverrides) {
     return store;
 }
 
+const originalWidth = window.innerWidth;
+
+function setViewportWidth(width: number): void {
+    Object.defineProperty(window, 'innerWidth', {configurable: true, writable: true, value: width});
+    act(() => {
+        window.dispatchEvent(new Event('resize'));
+    });
+}
+
 beforeEach(() => {
     localStorage.clear();
+    document.documentElement.style.removeProperty('--sidebar-bg');
+    setViewportWidth(originalWidth);
+    (announce as jest.Mock).mockClear();
     (trackRegistry.get as jest.Mock).mockImplementation((id: string) => ({
         attach: jest.fn(),
         detach: jest.fn(),
         sid: id,
     }));
+});
+
+afterEach(() => {
+    document.documentElement.style.removeProperty('--sidebar-bg');
+    setViewportWidth(originalWidth);
 });
 
 describe('ExpandedView', () => {
@@ -124,16 +147,103 @@ describe('ExpandedView', () => {
             </Provider>,
         );
         expect(screen.getByTestId('expanded-view')).toBeInTheDocument();
+        expect(screen.getByTestId('expanded-view')).toHaveClass('ot-z-expanded');
     });
 
-    it('renders the OpenTalk meeting label in the header', () => {
+    it('renders the OpenTalk call label in the header', () => {
         const store = makeStore({expanded: true, status: 'connected'});
         render(
             <Provider store={store}>
                 <ExpandedView/>
             </Provider>,
         );
-        expect(screen.getByText('OpenTalk meeting')).toBeInTheDocument();
+        expect(screen.getByText('OpenTalk call')).toBeInTheDocument();
+    });
+
+    it('is a modal dialog labelled by the header title and focuses itself on open', () => {
+        renderExpanded({});
+        const dialog = screen.getByRole('dialog', {name: 'OpenTalk call'});
+        expect(dialog).toHaveAttribute('aria-modal', 'true');
+        const labeledBy = dialog.getAttribute('aria-labelledby');
+        expect(labeledBy).toBeTruthy();
+        expect(document.getElementById(labeledBy!)).toHaveTextContent('OpenTalk call');
+        expect(document.activeElement).toBe(dialog);
+    });
+
+    it('traps Tab and Shift+Tab inside the dialog', () => {
+        renderExpanded({});
+        const dialog = screen.getByTestId('expanded-view');
+        const first = screen.getByTestId('layout-switcher-speaker');
+        const last = screen.getByTestId('controls-leave');
+
+        expect(document.activeElement).toBe(dialog);
+        fireEvent.keyDown(dialog, {key: 'Tab'});
+        expect(document.activeElement).toBe(first);
+
+        fireEvent.keyDown(first, {key: 'Tab', shiftKey: true});
+        expect(document.activeElement).toBe(last);
+
+        fireEvent.keyDown(last, {key: 'Tab'});
+        expect(document.activeElement).toBe(first);
+    });
+
+    it('restores focus to the mini-bar expand button when it closes', () => {
+        const active = makeStore({expanded: true, status: 'connected'});
+        const collapsed = makeStore({expanded: false, status: 'connected'});
+        const {rerender} = render(
+            <Provider store={active}>
+                <ExpandedView/>
+                <button data-testid='controls-expand'>{'Expand'}</button>
+            </Provider>,
+        );
+        expect(document.activeElement).toBe(screen.getByTestId('expanded-view'));
+
+        rerender(
+            <Provider store={collapsed}>
+                <ExpandedView/>
+                <button data-testid='controls-expand'>{'Expand'}</button>
+            </Provider>,
+        );
+        expect(document.activeElement).toBe(screen.getByTestId('controls-expand'));
+    });
+
+    it('applies the dark surface on an inner element so the menu portal keeps theme tokens', () => {
+        document.documentElement.style.setProperty('--sidebar-bg', '#1e325c');
+        renderExpanded({});
+        const root = screen.getByTestId('expanded-view');
+        expect(root).not.toHaveClass('ot-dark-surface');
+        expect(root).not.toHaveClass('ot-root');
+
+        const surface = root.querySelector('.ot-dark-surface') as HTMLElement;
+        expect(surface).not.toBeNull();
+        expect(surface.style.getPropertyValue('--ot-dark-bg')).toBe(darkBackgroundFromSidebar('#1e325c'));
+        expect(surface).toHaveClass('ot-expanded-view__surface');
+    });
+
+    it('falls back to #0c1018 when the theme has no sidebar colour', () => {
+        renderExpanded({});
+        const surface = screen.getByTestId('expanded-view').querySelector('.ot-dark-surface') as HTMLElement;
+        expect(surface.style.getPropertyValue('--ot-dark-bg')).toBe('#0c1018');
+        expect(darkBackgroundFromSidebar('not-a-colour')).toBe('#0c1018');
+        expect(darkBackgroundFromSidebar('')).toBe('#0c1018');
+    });
+
+    it('derives the dark background from the sidebar colour at 16% lightness', () => {
+        expect(darkBackgroundFromSidebar('#1e325c')).toBe('#14213e');
+        expect(darkBackgroundFromSidebar('#f4f4f6')).toBe('#25252d');
+        expect(darkBackgroundFromSidebar('rgb(32, 34, 40)')).toBe('#24272d');
+    });
+
+    it('follows a live theme change while open', async () => {
+        document.documentElement.style.setProperty('--sidebar-bg', '#1e325c');
+        renderExpanded({});
+        const surface = screen.getByTestId('expanded-view').querySelector('.ot-dark-surface') as HTMLElement;
+
+        await act(async () => {
+            document.documentElement.style.setProperty('--sidebar-bg', '#f4f4f6');
+            await Promise.resolve();
+        });
+        expect(surface.style.getPropertyValue('--ot-dark-bg')).toBe('#25252d');
     });
 
     it('default layout mode (speaker) renders SpeakerLayout', () => {
@@ -209,7 +319,7 @@ describe('ExpandedView', () => {
             (resetHand as jest.Mock).mockClear();
         });
 
-        it('renders one chip per raised participant', () => {
+        it('renders one chip per raised participant with a labelled heading and icon', () => {
             const store = makeStore({expanded: true, status: 'connected'}, {participants: raisedParticipants});
             render(
                 <Provider store={store}>
@@ -218,16 +328,36 @@ describe('ExpandedView', () => {
             );
             expect(screen.getByTestId('raised-hand-chip-p1')).toBeInTheDocument();
             expect(screen.getByTestId('raised-hand-chip-p2')).toBeInTheDocument();
+            expect(screen.getByRole('heading', {level: 2, name: 'Raised hands'})).toBeInTheDocument();
+            const queueIcon = screen.getByTestId('raised-hands-icon');
+            expect(queueIcon).toHaveAttribute('aria-hidden', 'true');
+            expect(queueIcon.querySelector('i')).toHaveClass('icon', 'icon-hand-right');
+            expect(queueIcon.querySelector('i')).toHaveAttribute('aria-hidden', 'true');
         });
 
-        it('host chips are clickable and call resetHand with that participant\'s id', () => {
+        it('truncates chip labels and caps the strip to a scrolling single row', () => {
             const store = makeStore({expanded: true, status: 'connected', isHost: true}, {participants: raisedParticipants});
             render(
                 <Provider store={store}>
                     <ExpandedView/>
                 </Provider>,
             );
-            fireEvent.click(screen.getByTestId('raised-hand-chip-p1'));
+            const chip = screen.getByTestId('raised-hand-chip-p1');
+            expect(chip.querySelector('.ot-hand-queue__chip-label')).toHaveTextContent('Alice');
+            expect(chip).toHaveClass('ot-hand-queue__chip');
+            expect(screen.getByTestId('raised-hands-lower-all')).toHaveClass('ot-hand-queue__lower-all');
+        });
+
+        it('host chips are clickable and name the person whose hand they lower', () => {
+            const store = makeStore({expanded: true, status: 'connected', isHost: true}, {participants: raisedParticipants});
+            render(
+                <Provider store={store}>
+                    <ExpandedView/>
+                </Provider>,
+            );
+            const chip = screen.getByRole('button', {name: 'Lower Alice\'s hand'});
+            expect(chip).toHaveTextContent('Alice');
+            fireEvent.click(chip);
             expect(resetHand).toHaveBeenCalledWith('p1');
             expect(resetHand).not.toHaveBeenCalledWith('p2');
         });
@@ -244,6 +374,64 @@ describe('ExpandedView', () => {
             fireEvent.click(chip);
             expect(resetHand).not.toHaveBeenCalled();
         });
+
+        it('offers hosts one action to lower every hand', () => {
+            const store = makeStore({expanded: true, status: 'connected', isHost: true}, {participants: raisedParticipants});
+            render(
+                <Provider store={store}>
+                    <ExpandedView/>
+                </Provider>,
+            );
+            fireEvent.click(screen.getByTestId('raised-hands-lower-all'));
+            expect(lowerAllHands).toHaveBeenCalledTimes(1);
+        });
+
+        it('shows no lower-all action to participants', () => {
+            const store = makeStore({expanded: true, status: 'connected', isHost: false}, {participants: raisedParticipants});
+            render(
+                <Provider store={store}>
+                    <ExpandedView/>
+                </Provider>,
+            );
+            expect(screen.queryByTestId('raised-hands-lower-all')).not.toBeInTheDocument();
+        });
+    });
+
+    describe('live announcements', () => {
+        it('announces joins, raised hands and leaves without announcing the initial state', () => {
+            const initial = makeStore(
+                {expanded: true, status: 'connected'},
+                {participants: {byId: {p1: {id: 'p1', displayName: 'Alice'}}, order: ['p1']}},
+            );
+            const {rerender} = render(
+                <Provider store={initial}>
+                    <ExpandedView/>
+                </Provider>,
+            );
+            expect(announce).not.toHaveBeenCalled();
+
+            const joined = makeStore(
+                {expanded: true, status: 'connected'},
+                {participants: {byId: {p1: {id: 'p1', displayName: 'Alice'}, p2: {id: 'p2', displayName: 'Bob', handRaised: true}}, order: ['p1', 'p2']}},
+            );
+            rerender(
+                <Provider store={joined}>
+                    <ExpandedView/>
+                </Provider>,
+            );
+            expect(announce).toHaveBeenLastCalledWith('Bob joined the call Bob raised their hand');
+
+            const left = makeStore(
+                {expanded: true, status: 'connected'},
+                {participants: {byId: {p1: {id: 'p1', displayName: 'Alice'}}, order: ['p1']}},
+            );
+            rerender(
+                <Provider store={left}>
+                    <ExpandedView/>
+                </Provider>,
+            );
+            expect(announce).toHaveBeenLastCalledWith('Bob left the call');
+        });
     });
 
     describe('keyboard shortcuts and participant panel', () => {
@@ -259,7 +447,7 @@ describe('ExpandedView', () => {
 
         it('collapses through the Minimize button', () => {
             const store = renderExpanded({});
-            fireEvent.click(screen.getByTitle('Minimize'));
+            fireEvent.click(screen.getByRole('button', {name: 'Exit expanded view'}));
             expect(store.dispatch).toHaveBeenCalledWith(setExpanded(false));
         });
 
@@ -271,24 +459,71 @@ describe('ExpandedView', () => {
                     <ExpandedView/>
                 </Provider>,
             );
-            fireEvent.click(screen.getByRole('button', {name: /Leave or end meeting/}));
-            expect(screen.getByRole('button', {name: 'End meeting for everyone'})).toBeInTheDocument();
+            fireEvent.click(screen.getByRole('button', {name: /Leave or end call/}));
+            expect(screen.getByRole('button', {name: 'End call for everyone'})).toBeInTheDocument();
 
             fireEvent.keyDown(window, {key: 'Escape'});
-            expect(screen.queryByRole('button', {name: 'End meeting for everyone'})).toBeNull();
+            expect(screen.queryByRole('button', {name: 'End call for everyone'})).toBeNull();
             expect(store.dispatch).not.toHaveBeenCalledWith(setExpanded(false));
         });
 
-        it('toggles the microphone on M', () => {
+        it('closes an open participant menu on Escape without collapsing', () => {
+            localStorage.setItem('opentalk:panel-open:v1', 'false');
+            const store = makeStore(
+                {expanded: true, status: 'connected', isHost: true, localParticipantId: 'me'},
+                {participants: {byId: {me: {id: 'me', displayName: 'Me'}, p1: {id: 'p1', displayName: 'Anna'}}, order: ['me', 'p1']}},
+            );
+            store.dispatch = jest.fn();
+            render(
+                <Provider store={store}>
+                    <ExpandedView/>
+                </Provider>,
+            );
+            fireEvent.click(screen.getByTestId('participant-menu-trigger-p1'));
+            expect(screen.getByTestId('participant-menu-mute-p1')).toBeInTheDocument();
+
+            fireEvent.keyDown(window, {key: 'Escape'});
+
+            expect(screen.queryByTestId('participant-menu-mute-p1')).toBeNull();
+            expect(store.dispatch).not.toHaveBeenCalledWith(setExpanded(false));
+        });
+
+        it('toggles the microphone on Ctrl/Cmd+Shift+Space', () => {
             renderExpanded({});
-            fireEvent.keyDown(window, {key: 'm'});
+            fireEvent.keyDown(window, {key: ' ', ctrlKey: true, shiftKey: true});
             expect(toggleMic).toHaveBeenCalled();
         });
 
-        it('switches to the grid layout on 2', () => {
-            renderExpanded({order: ['p1'], byId: {p1: {id: 'p1', displayName: 'Anna'}}});
+        it('ignores bare single-key shortcuts', () => {
+            renderExpanded({});
+            fireEvent.keyDown(window, {key: 'm'});
             fireEvent.keyDown(window, {key: '2'});
+            expect(toggleMic).not.toHaveBeenCalled();
+            expect(screen.queryByTestId('grid-layout')).not.toBeInTheDocument();
+        });
+
+        it('switches to the grid layout on Ctrl/Cmd+2', () => {
+            renderExpanded({order: ['p1'], byId: {p1: {id: 'p1', displayName: 'Anna'}}});
+            fireEvent.keyDown(window, {key: '2', ctrlKey: true});
             expect(screen.getByTestId('grid-layout')).toBeInTheDocument();
+        });
+
+        it('shows shortcut hints in the control tooltips', () => {
+            renderExpanded({});
+            fireEvent.focus(screen.getByTestId('controls-mic'));
+            const tooltip = screen.getByRole('tooltip');
+            expect(tooltip).toHaveTextContent('Ctrl');
+            expect(tooltip).toHaveTextContent('Shift');
+            expect(tooltip).toHaveTextContent('Space');
+        });
+
+        it('omits shortcut hints from control tooltips when shortcuts are disabled', () => {
+            localStorage.setItem('opentalk:call-shortcuts:v1', 'false');
+            renderExpanded({});
+            fireEvent.focus(screen.getByTestId('controls-mic'));
+            const tooltip = screen.getByRole('tooltip');
+            expect(tooltip).toHaveTextContent('Unmute microphone');
+            expect(tooltip.querySelector('.ot-tooltip__shortcut')).toBeNull();
         });
 
         it('renders the participant panel when it is open', () => {
@@ -305,7 +540,7 @@ describe('ExpandedView', () => {
 
         it('binds no shortcuts while collapsed', () => {
             renderExpanded({expanded: false});
-            fireEvent.keyDown(window, {key: 'm'});
+            fireEvent.keyDown(window, {key: ' ', ctrlKey: true, shiftKey: true});
             expect(toggleMic).not.toHaveBeenCalled();
         });
 
@@ -317,6 +552,27 @@ describe('ExpandedView', () => {
             fireEvent.click(screen.getByTestId('expanded-header-panel-toggle'));
             expect(screen.queryByTestId('participant-panel')).toBeNull();
             expect(localStorage.getItem('opentalk:panel-open:v1')).toBe('false');
+        });
+
+        it('opens the panel as an overlay drawer below the narrow breakpoint without overwriting the preference', () => {
+            localStorage.setItem('opentalk:panel-open:v1', 'true');
+            setViewportWidth(600);
+            renderExpanded({order: ['p1'], byId: {p1: {id: 'p1', displayName: 'Anna'}}});
+            expect(screen.queryByTestId('participant-panel')).toBeNull();
+
+            fireEvent.click(screen.getByTestId('expanded-header-panel-toggle'));
+            const panel = screen.getByTestId('participant-panel');
+            expect(panel).toHaveClass('ot-participant-panel', 'ot-participant-panel--drawer');
+            expect(screen.getByTestId('expanded-header-panel-toggle')).toHaveAttribute('aria-expanded', 'true');
+            expect(screen.getByTestId('expanded-header-panel-toggle')).toHaveAttribute('aria-controls', 'participant-panel');
+            expect(localStorage.getItem('opentalk:panel-open:v1')).toBe('true');
+        });
+
+        it('shows the panel inline on a wide viewport', () => {
+            localStorage.setItem('opentalk:panel-open:v1', 'true');
+            renderExpanded({order: ['p1'], byId: {p1: {id: 'p1', displayName: 'Anna'}}});
+            const panel = screen.getByTestId('participant-panel');
+            expect(panel).not.toHaveClass('ot-participant-panel--drawer');
         });
 
         it('requests fullscreen on the overlay through the header toggle', () => {
@@ -337,6 +593,9 @@ describe('ExpandedView', () => {
     describe('fullscreen portal targets', () => {
         function setFullscreenElement(el: Element | null) {
             Object.defineProperty(document, 'fullscreenElement', {configurable: true, writable: true, value: el});
+            act(() => {
+                document.dispatchEvent(new Event('fullscreenchange'));
+            });
         }
 
         afterEach(() => setFullscreenElement(null));
@@ -359,14 +618,14 @@ describe('ExpandedView', () => {
         it('mounts the leave prompt inside the fullscreen element', () => {
             const overlay = renderAsHost();
             setFullscreenElement(overlay);
-            fireEvent.click(screen.getByRole('button', {name: /Leave or end meeting/}));
-            expect(overlay).toContainElement(screen.getByRole('button', {name: 'End meeting for everyone'}));
+            fireEvent.click(screen.getByRole('button', {name: /Leave or end call/}));
+            expect(overlay).toContainElement(screen.getByRole('button', {name: 'End call for everyone'}));
         });
 
         it('mounts the leave prompt outside the overlay when not in fullscreen', () => {
             const overlay = renderAsHost();
-            fireEvent.click(screen.getByRole('button', {name: /Leave or end meeting/}));
-            expect(overlay).not.toContainElement(screen.getByRole('button', {name: 'End meeting for everyone'}));
+            fireEvent.click(screen.getByRole('button', {name: /Leave or end call/}));
+            expect(overlay).not.toContainElement(screen.getByRole('button', {name: 'End call for everyone'}));
         });
 
         it('mounts the moderation menu inside the fullscreen element', () => {
@@ -391,8 +650,8 @@ describe('ExpandedView', () => {
                     <ExpandedView/>
                 </Provider>,
             );
-            fireEvent.click(screen.getByRole('button', {name: /Leave or end meeting/}));
-            expect(screen.getByRole('button', {name: 'End meeting for everyone'})).toBeInTheDocument();
+            fireEvent.click(screen.getByRole('button', {name: /Leave or end call/}));
+            expect(screen.getByRole('button', {name: 'End call for everyone'})).toBeInTheDocument();
 
             rerender(
                 <Provider store={makeStore({...owner, status: 'idle'})}>
@@ -404,7 +663,7 @@ describe('ExpandedView', () => {
                     <ExpandedView/>
                 </Provider>,
             );
-            expect(screen.queryByRole('button', {name: 'End meeting for everyone'})).toBeNull();
+            expect(screen.queryByRole('button', {name: 'End call for everyone'})).toBeNull();
         });
     });
 
@@ -414,15 +673,15 @@ describe('ExpandedView', () => {
             (endActiveMeeting as jest.Mock).mockClear();
         });
 
-        it('room owner leaving a non-DM channel is offered "End meeting for everyone"', () => {
+        it('room owner leaving a non-DM channel is offered "End call for everyone"', () => {
             const store = makeStore({expanded: true, status: 'connected', isHost: true, isRoomOwner: true});
             render(
                 <Provider store={store}>
                     <ExpandedView/>
                 </Provider>,
             );
-            fireEvent.click(screen.getByRole('button', {name: /Leave or end meeting/}));
-            fireEvent.click(screen.getByRole('button', {name: 'End meeting for everyone'}));
+            fireEvent.click(screen.getByRole('button', {name: /Leave or end call/}));
+            fireEvent.click(screen.getByRole('button', {name: 'End call for everyone'}));
             expect(endActiveMeeting).toHaveBeenCalled();
         });
 
@@ -436,7 +695,7 @@ describe('ExpandedView', () => {
             fireEvent.click(screen.getByRole('button', {name: /Leave/}));
             expect(leaveActiveConference).toHaveBeenCalled();
             expect(endActiveMeeting).not.toHaveBeenCalled();
-            expect(screen.queryByRole('button', {name: 'End meeting for everyone'})).not.toBeInTheDocument();
+            expect(screen.queryByRole('button', {name: 'End call for everyone'})).not.toBeInTheDocument();
         });
     });
 });

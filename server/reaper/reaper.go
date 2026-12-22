@@ -1,7 +1,5 @@
-// Package reaper watches the ActiveMeeting KV-store and ends meetings
-// whose LastHeartbeat is older than the configured staleness threshold.
-// Runs as a single goroutine started by Plugin.OnActivate; cancelled
-// on OnDeactivate.
+// Package reaper ends meetings whose clients stopped sending heartbeats. It runs as one goroutine
+// per plugin process; a KV lease makes a single node do the work.
 package reaper
 
 import (
@@ -18,24 +16,25 @@ import (
 	"github.com/morzan1001/mattermost-plugin-opentalk/server/store"
 )
 
-// EndMeetingFunc ends a stale meeting detected by the reaper.
-type EndMeetingFunc func(am *store.ActiveMeeting)
+// Meetings is the meeting lifecycle under the current configuration, implemented by meeting.Service.
+type Meetings interface {
+	ListActive() ([]*store.ActiveMeeting, error)
+	EndIfStale(ctx context.Context, channelID string, stale func(*store.ActiveMeeting) bool) (*store.ActiveMeeting, error)
+}
 
 const (
 	leaderKey = "reaper_leader"
 )
 
 type Reaper struct {
-	api        plugin.API
-	store      *store.Store
-	endMeeting EndMeetingFunc
-	encKey     func() []byte
-	interval   time.Duration
-	staleness  time.Duration
-	leaderTTL  time.Duration
-	nodeID     []byte
-	mu         sync.Mutex
-	cancel     context.CancelFunc
+	api       plugin.API
+	meetings  func() Meetings
+	interval  time.Duration
+	staleness time.Duration
+	leaderTTL time.Duration
+	nodeID    []byte
+	mu        sync.Mutex
+	cancel    context.CancelFunc
 }
 
 func newNodeID() []byte {
@@ -48,20 +47,17 @@ func newNodeID() []byte {
 	return id
 }
 
-// New returns a Reaper. interval is the tick cadence; staleness is the
-// meeting-side timeout for missing heartbeats. encKey returns the current
-// token-encryption key so the reaper can read encrypted ActiveMeeting
-// records; the function is evaluated per tick so config changes propagate.
-func New(api plugin.API, s *store.Store, end EndMeetingFunc, encKey func() []byte, interval, staleness time.Duration) *Reaper {
+// New returns a Reaper that ticks every interval and ends meetings without a heartbeat for
+// staleness. meetings is asked on every tick and returns nil while the plugin has no valid
+// configuration.
+func New(api plugin.API, meetings func() Meetings, interval, staleness time.Duration) *Reaper {
 	return &Reaper{
-		api:        api,
-		store:      s,
-		endMeeting: end,
-		encKey:     encKey,
-		interval:   interval,
-		staleness:  staleness,
-		leaderTTL:  3 * interval,
-		nodeID:     newNodeID(),
+		api:       api,
+		meetings:  meetings,
+		interval:  interval,
+		staleness: staleness,
+		leaderTTL: 3 * interval,
+		nodeID:    newNodeID(),
 	}
 }
 
@@ -92,7 +88,7 @@ func (r *Reaper) Stop() {
 
 // RunOnce executes a single reaper tick synchronously; safe to call from tests.
 func (r *Reaper) RunOnce() {
-	r.tick()
+	r.tick(context.Background())
 }
 
 // acquireOrRenewLeader: best-effort cluster leader election via KV CAS so reaper mutations run once cluster-wide; a non-nil lease owned by another node must bail (passing it as OldValue would CAS-overwrite a live foreign lease).
@@ -121,14 +117,14 @@ func (r *Reaper) loop(ctx context.Context) {
 	defer t.Stop()
 
 	// Tick immediately to clean up long-stale entries at deploy time.
-	r.tick()
+	r.tick(ctx)
 
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case <-t.C:
-			r.tick()
+			r.tick(ctx)
 		}
 	}
 }
@@ -144,45 +140,43 @@ func (r *Reaper) isStale(am *store.ActiveMeeting, now time.Time) bool {
 	return am.LastHeartbeat.Before(now.Add(-r.staleness))
 }
 
-func (r *Reaper) tick() {
-	if !r.acquireOrRenewLeader() {
+func (r *Reaper) tick(ctx context.Context) {
+	// Without a configuration there is no encryption key, and every record would look undecryptable.
+	meetings := r.meetings()
+	if meetings == nil || !r.acquireOrRenewLeader() {
 		return
 	}
-	var key []byte
-	if r.encKey != nil {
-		key = r.encKey()
-	}
-	meetings, err := r.store.ListActiveMeetings(key)
+	list, err := meetings.ListActive()
 	if err != nil {
-		r.api.LogWarn("[opentalk] reaper: ListActiveMeetings failed", "err", err.Error())
+		r.api.LogWarn("[opentalk] reaper: listing the meetings failed", "err", err.Error())
 		return
 	}
 	now := time.Now().UTC()
-	for _, am := range meetings {
-		if !r.isStale(am, now) {
+	stale := func(am *store.ActiveMeeting) bool { return r.isStale(am, now) }
+	for _, am := range list {
+		if !stale(am) {
 			continue
 		}
-		fresh, err := r.store.LoadActiveMeeting(key, am.ChannelID)
-		if err != nil || !r.isStale(fresh, now) {
-			// Deleted or refreshed by a heartbeat after the list snapshot.
+		// Decided again on the stored state, so a heartbeat since the listing keeps the meeting.
+		ended, err := meetings.EndIfStale(ctx, am.ChannelID, stale)
+		if err != nil {
+			r.api.LogWarn("[opentalk] reaper: ending a stale meeting failed", "channel_id", am.ChannelID, "err", err.Error())
 			continue
 		}
-		if !fresh.HostHeartbeatReceived {
-			r.api.LogInfo("[opentalk] reaper: ending meeting past pre-heartbeat grace",
-				"channel_id", fresh.ChannelID,
-				"room_id", fresh.RoomID,
-				"created_at", fresh.CreatedAt.Format(time.RFC3339),
+		switch {
+		case ended == nil:
+		case !ended.HostHeartbeatReceived:
+			r.api.LogInfo("[opentalk] reaper: ended a meeting past the pre-heartbeat grace",
+				"channel_id", ended.ChannelID,
+				"room_id", ended.RoomID,
+				"created_at", ended.CreatedAt.Format(time.RFC3339),
 			)
-		} else {
-			r.api.LogInfo("[opentalk] reaper: ending stale meeting",
-				"channel_id", fresh.ChannelID,
-				"room_id", fresh.RoomID,
-				"last_heartbeat", fresh.LastHeartbeat.Format(time.RFC3339),
+		default:
+			r.api.LogInfo("[opentalk] reaper: ended a stale meeting",
+				"channel_id", ended.ChannelID,
+				"room_id", ended.RoomID,
+				"last_heartbeat", ended.LastHeartbeat.Format(time.RFC3339),
 			)
 		}
-		// The freshness check narrows but cannot close the race: a heartbeat
-		// CAS landing between it and the delete still gets reaped, since MM KV
-		// has no conditional delete.
-		r.endMeeting(fresh)
 	}
 }

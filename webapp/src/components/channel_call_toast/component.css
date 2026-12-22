@@ -1,0 +1,81 @@
+/* Calls renders its toast through the core 32px post-list .toast bar; these match that geometry on the theme surface. */
+.ot-channel-toast {
+    position: absolute;
+    z-index: 2;
+    box-sizing: border-box;
+    display: flex;
+    align-items: center;
+    gap: var(--ot-space-2);
+    width: calc(100% - 30px);
+    height: 32px;
+    margin: 10px 15px 0;
+    padding: 0 4px 0 10px;
+    border: var(--border-default);
+    border-radius: var(--ot-radius-s);
+    background: var(--ot-surface);
+    color: var(--ot-text);
+    box-shadow: var(--ot-shadow-widget);
+    font-family: var(--ot-font-family-body);
+    font-size: var(--ot-font-size-14);
+    line-height: var(--ot-line-height-20);
+    pointer-events: auto;
+}
+
+.ot-channel-toast--inline {
+    position: static;
+    width: auto;
+    max-width: min(560px, 100%);
+    margin: 0;
+}
+
+.ot-channel-toast__icon {
+    flex-shrink: 0;
+    color: var(--ot-accent-text);
+}
+
+.ot-channel-toast__message {
+    flex: 1 1 auto;
+    min-width: 0;
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    overflow: hidden;
+    white-space: nowrap;
+}
+
+.ot-channel-toast__prefix {
+    flex: 0 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.ot-channel-toast__host {
+    flex: 0 1 auto;
+    min-width: 0;
+    max-width: 300px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.ot-channel-toast__note {
+    flex: 0 0 auto;
+    color: var(--ot-text-secondary);
+}
+
+.ot-channel-toast .btn {
+    flex-shrink: 0;
+    white-space: nowrap;
+}
+
+.ot-channel-toast.ot-surface .btn.btn-primary.ot-channel-toast__join--blocked,
+.ot-channel-toast.ot-surface .btn.btn-primary.ot-channel-toast__join--blocked:hover,
+.ot-channel-toast.ot-surface .btn.btn-primary.ot-channel-toast__join--blocked:active,
+.ot-channel-toast.ot-surface .btn.btn-primary.ot-channel-toast__join--blocked:focus {
+    background-color: var(--ot-hover-bg);
+    color: var(--ot-text-disabled);
+    opacity: 1;
+    cursor: not-allowed;
+}

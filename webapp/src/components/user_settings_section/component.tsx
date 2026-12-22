@@ -10,7 +10,7 @@ import {
     getMuteOnJoin,
     setMuteOnJoin,
 } from '../../conference/livekit/devices';
-import {readRingtone, writeRingtone, RINGTONE_CHANGED_EVENT, ringtoneSettingKey} from '../../user_settings';
+import {isCallShortcutsEnabled, setCallShortcutsEnabled} from '../../hooks/use_call_shortcuts';
 import {useT} from '../../util/i18n';
 
 interface DeviceOption {
@@ -18,78 +18,98 @@ interface DeviceOption {
     label: string;
 }
 
+const optionStyle: React.CSSProperties = {
+    backgroundColor: 'var(--center-channel-bg)',
+    color: 'var(--center-channel-color)',
+};
+
+const RGB_PATTERN = /^rgba?\((\d+),\s*(\d+),\s*(\d+)/;
+
+// Native select popups paint with the OS colour scheme unless told otherwise.
+function colorSchemeOf(background: string): 'light' | 'dark' | undefined {
+    const value = background.trim().toLowerCase();
+    let rgb: [number, number, number] | undefined;
+    if (value.startsWith('#')) {
+        const hex = value.slice(1);
+        if (hex.length === 3) {
+            rgb = [...hex].map((c) => parseInt(c + c, 16)) as [number, number, number];
+        } else if (hex.length === 6) {
+            rgb = [parseInt(hex.slice(0, 2), 16), parseInt(hex.slice(2, 4), 16), parseInt(hex.slice(4, 6), 16)];
+        }
+    } else {
+        const match = RGB_PATTERN.exec(value);
+        if (match) {
+            rgb = [Number(match[1]), Number(match[2]), Number(match[3])];
+        }
+    }
+    if (!rgb || rgb.some(Number.isNaN)) {
+        return undefined;
+    }
+    const luminance = (0.2126 * rgb[0]) + (0.7152 * rgb[1]) + (0.0722 * rgb[2]);
+    return luminance < 127.5 ? 'dark' : 'light';
+}
+
 export const OpenTalkSettingsSection: React.FC = () => {
     const t = useT();
-    const [ringtone, setRingtone] = useState<boolean>(readRingtone);
     const [muteOnJoin, setMuteOnJoinState] = useState<boolean>(getMuteOnJoin);
+    const [shortcutsEnabled, setShortcutsEnabledState] = useState<boolean>(isCallShortcutsEnabled);
     const [audioDevices, setAudioDevices] = useState<DeviceOption[]>([]);
     const [videoDevices, setVideoDevices] = useState<DeviceOption[]>([]);
     const [micId, setMicIdState] = useState<string>(() => getPreferredMicId() ?? '');
     const [camId, setCamIdState] = useState<string>(() => getPreferredCamId() ?? '');
 
+    const [namesHidden, setNamesHidden] = useState(false);
+    const [devicesRevision, setDevicesRevision] = useState(0);
+
+    // Listing devices needs no capture; browsers only blank their names until the site may use them.
     useEffect(() => {
+        // Undefined outside a secure context.
+        const media = navigator.mediaDevices;
+        if (!media) {
+            return undefined;
+        }
         let cancelled = false;
         const refresh = async () => {
             try {
-                // Request permission so browsers populate device labels (empty
-                // until getUserMedia succeeds once). Ask audio and video
-                // separately: a combined request throws on a camera-less
-                // machine, which would leave even the mic picker unlabelled.
-                for (const constraints of [{audio: true}, {video: true}]) {
-                    try {
-                        // eslint-disable-next-line no-await-in-loop
-                        const stream = await navigator.mediaDevices.getUserMedia(constraints);
-                        stream.getTracks().forEach((track) => track.stop());
-                    } catch {
-                        /* device absent or denied; try the other kind */
-                    }
-                }
-                const all = await navigator.mediaDevices.enumerateDevices();
+                const all = await media.enumerateDevices();
                 if (cancelled) {
                     return;
                 }
-                setAudioDevices(
-                    all.
-                        filter((d) => d.kind === 'audioinput').
-                        map((d) => ({id: d.deviceId, label: d.label || d.deviceId})),
-                );
-                setVideoDevices(
-                    all.
-                        filter((d) => d.kind === 'videoinput').
-                        map((d) => ({id: d.deviceId, label: d.label || d.deviceId})),
-                );
+                const inputs = all.filter((d) => d.kind === 'audioinput' || d.kind === 'videoinput');
+
+                // Without access a browser may list one anonymous entry per kind, which 'Default' already covers.
+                const options = (kind: MediaDeviceKind) => inputs.
+                    filter((d) => d.kind === kind && d.deviceId).
+                    map((d) => ({id: d.deviceId, label: d.label || d.deviceId}));
+                setAudioDevices(options('audioinput'));
+                setVideoDevices(options('videoinput'));
+                setNamesHidden(inputs.some((d) => !d.label));
             } catch (e) {
                 // eslint-disable-next-line no-console
                 console.warn('[opentalk] enumerateDevices failed:', e);
             }
         };
         refresh();
+        media.addEventListener('devicechange', refresh);
         return () => {
             cancelled = true;
+            media.removeEventListener('devicechange', refresh);
         };
-    }, []);
+    }, [devicesRevision]);
 
-    // Converge on external writes: the browser 'storage' event reaches other
-    // tabs, the custom event same-tab writers (WS echoes, seeding, devtools).
-    useEffect(() => {
-        const sync = () => setRingtone(readRingtone());
-        const onStorage = (e: StorageEvent) => {
-            if (e.key === ringtoneSettingKey) {
-                setRingtone(readRingtone());
+    // Opening the tab must not light the camera; capture briefly only when the user asks for the names.
+    const showDeviceNames = async () => {
+        // Separately: a combined request fails on a machine without a camera, leaving the mic unnamed too.
+        for (const constraints of [{audio: true}, {video: true}]) {
+            try {
+                // eslint-disable-next-line no-await-in-loop
+                const stream = await navigator.mediaDevices.getUserMedia(constraints);
+                stream.getTracks().forEach((track) => track.stop());
+            } catch {
+                /* device absent or denied; try the other kind */
             }
-        };
-        window.addEventListener('storage', onStorage);
-        window.addEventListener(RINGTONE_CHANGED_EVENT, sync);
-        return () => {
-            window.removeEventListener('storage', onStorage);
-            window.removeEventListener(RINGTONE_CHANGED_EVENT, sync);
-        };
-    }, []);
-
-    const onRingtoneChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-        const next = e.target.checked;
-        setRingtone(next);
-        writeRingtone(next);
+        }
+        setDevicesRevision((r) => r + 1);
     };
 
     const onMuteOnJoinChange = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -98,12 +118,18 @@ export const OpenTalkSettingsSection: React.FC = () => {
         setMuteOnJoin(next);
     };
 
+    const onShortcutsChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+        const next = e.target.checked;
+        setShortcutsEnabledState(next);
+        setCallShortcutsEnabled(next);
+    };
+
     const onMicChange = (e: React.ChangeEvent<HTMLSelectElement>) => {
         const v = e.target.value;
         setMicIdState(v);
         setPreferredMicId(v);
 
-        // If a meeting is live and the mic is on, restart the track so the
+        // If a call is live and the mic is on, restart the track so the
         // new device takes effect immediately without the user having to
         // toggle the mic off and back on.
         applyMicDeviceChange();
@@ -116,24 +142,30 @@ export const OpenTalkSettingsSection: React.FC = () => {
         applyCamDeviceChange();
     };
 
-    return (
-        <div style={{padding: '12px 0', display: 'flex', flexDirection: 'column', gap: 16}}>
-            <label style={{display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer'}}>
-                <input
-                    type='checkbox'
-                    checked={ringtone}
-                    onChange={onRingtoneChange}
-                />
-                <span>{t({de: 'Klingelton bei eingehenden Anrufen abspielen', en: 'Play ringtone for incoming calls'})}</span>
-            </label>
+    const colorScheme = colorSchemeOf(getComputedStyle(document.documentElement).getPropertyValue('--center-channel-bg'));
 
+    return (
+        <div
+            className='ot-surface'
+            style={{padding: '12px 0', display: 'flex', flexDirection: 'column', gap: 16, colorScheme}}
+        >
             <label style={{display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer'}}>
                 <input
                     type='checkbox'
                     checked={muteOnJoin}
                     onChange={onMuteOnJoinChange}
                 />
-                <span>{t({de: 'Meetings stummgeschaltet beitreten', en: 'Join meetings muted'})}</span>
+                <span>{t({de: 'Anrufen stummgeschaltet beitreten', en: 'Join calls muted'})}</span>
+            </label>
+
+            <label style={{display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer'}}>
+                <input
+                    type='checkbox'
+                    data-testid='opentalk-call-shortcuts-toggle'
+                    checked={shortcutsEnabled}
+                    onChange={onShortcutsChange}
+                />
+                <span>{t({de: 'Tastaturkürzel für Anrufe', en: 'Call keyboard shortcuts'})}</span>
             </label>
 
             <label style={{display: 'flex', flexDirection: 'column', gap: 4}}>
@@ -141,13 +173,17 @@ export const OpenTalkSettingsSection: React.FC = () => {
                 <select
                     value={micId}
                     onChange={onMicChange}
-                    style={{padding: '6px 8px', borderRadius: 4}}
+                    className='form-control ot-form-control'
                 >
-                    <option value=''>{t({de: 'Standard', en: 'Default'})}</option>
+                    <option
+                        value=''
+                        style={optionStyle}
+                    >{t({de: 'Standard', en: 'Default'})}</option>
                     {audioDevices.map((d) => (
                         <option
                             key={d.id}
                             value={d.id}
+                            style={optionStyle}
                         >{d.label}</option>
                     ))}
                 </select>
@@ -158,17 +194,42 @@ export const OpenTalkSettingsSection: React.FC = () => {
                 <select
                     value={camId}
                     onChange={onCamChange}
-                    style={{padding: '6px 8px', borderRadius: 4}}
+                    className='form-control ot-form-control'
                 >
-                    <option value=''>{t({de: 'Standard', en: 'Default'})}</option>
+                    <option
+                        value=''
+                        style={optionStyle}
+                    >{t({de: 'Standard', en: 'Default'})}</option>
                     {videoDevices.map((d) => (
                         <option
                             key={d.id}
                             value={d.id}
+                            style={optionStyle}
                         >{d.label}</option>
                     ))}
                 </select>
             </label>
+
+            {namesHidden && (
+                <div style={{alignSelf: 'flex-start', display: 'flex', flexDirection: 'column', gap: 4}}>
+                    <button
+                        type='button'
+                        data-testid='opentalk-show-device-names'
+                        className='btn btn-tertiary'
+                        aria-describedby='opentalk-show-device-names-hint'
+                        onClick={showDeviceNames}
+                        style={{alignSelf: 'flex-start'}}
+                    >
+                        {t({de: 'Gerätenamen anzeigen', en: 'Show device names'})}
+                    </button>
+                    <div
+                        id='opentalk-show-device-names-hint'
+                        className='help-text'
+                    >
+                        {t({de: 'Dafür wird einmalig der Zugriff auf Mikrofon und Kamera angefragt.', en: 'This asks once for microphone and camera access.'})}
+                    </div>
+                </div>
+            )}
         </div>
     );
 };

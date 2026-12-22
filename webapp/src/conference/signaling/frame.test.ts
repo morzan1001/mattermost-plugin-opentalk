@@ -11,6 +11,11 @@ describe('SignalingFrame helpers', () => {
         expect(f).toEqual({namespace: 'core', payload: {action: 'leave'}});
     });
 
+    it('buildFrame carries a transaction id at the envelope level', () => {
+        const f = buildFrame('livekit', 'createNewAccessToken', {}, 7);
+        expect(f).toEqual({namespace: 'livekit', transactionId: 7, payload: {action: 'createNewAccessToken'}});
+    });
+
     it('SignalingFrame<TAction, TPayload> typechecks (compile-time only)', () => {
         // This test exists mainly to prevent regressions in the generic types.
         const f: SignalingFrame<'join', {displayName: string}> = buildFrame('core', 'join', {displayName: 'a'});

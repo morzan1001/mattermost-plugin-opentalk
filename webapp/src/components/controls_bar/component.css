@@ -1,0 +1,167 @@
+.ot-controls-bar {
+    --ot-control-size: 40px;
+    display: flex;
+    align-items: center;
+    gap: var(--ot-space-1);
+    font-family: var(--ot-font-family-body);
+}
+
+.ot-controls-bar--compact {
+    --ot-control-size: 32px;
+}
+
+.ot-controls-bar--expanded {
+    gap: var(--ot-space-2);
+    --ot-icon-color: rgba(var(--button-color-rgb), 0.64);
+    --ot-icon-color-hover: var(--button-color);
+    --ot-text-disabled: rgba(var(--button-color-rgb), 0.32);
+    --ot-hover-bg: rgba(var(--button-color-rgb), 0.12);
+    --ot-active-bg: rgba(var(--button-color-rgb), 0.16);
+    --ot-accent-text: var(--button-color);
+    --ot-focus-color: var(--button-color);
+    --ot-focus-color-danger: var(--error-text);
+}
+
+.ot-control {
+    position: relative;
+    box-sizing: border-box;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+    width: var(--ot-control-size);
+    height: var(--ot-control-size);
+    min-width: 24px;
+    min-height: 24px;
+    padding: 0;
+    border: none;
+    border-radius: var(--ot-radius-s);
+    background: transparent;
+    color: var(--ot-icon-color);
+    cursor: pointer;
+    transition: background-color var(--ot-duration-quick) var(--ot-ease-transition), color var(--ot-duration-quick) var(--ot-ease-transition);
+}
+
+.ot-controls-bar--expanded .ot-control:not(.ot-control--danger) {
+    background-color: rgba(var(--button-color-rgb), 0.08);
+}
+
+.ot-control:hover:not(:disabled) {
+    background-color: var(--ot-hover-bg);
+    color: var(--ot-icon-color-hover);
+}
+
+.ot-control:active:not(:disabled) {
+    background-color: var(--ot-active-bg);
+    color: var(--ot-accent-text);
+}
+
+.ot-control:disabled {
+    color: var(--ot-text-disabled);
+    cursor: not-allowed;
+}
+
+.ot-control:focus-visible {
+    outline-style: solid !important;
+    outline-width: var(--ot-focus-width) !important;
+    outline-color: var(--ot-focus-color) !important;
+    outline-offset: var(--ot-focus-offset);
+}
+
+.ot-control--danger,
+.ot-control--danger:hover:not(:disabled) {
+    background-color: var(--ot-accent-danger-bg);
+    color: var(--ot-accent-danger-fg);
+}
+
+.ot-control--danger:hover:not(:disabled) {
+    background-color: var(--ot-accent-danger-bg-hover);
+}
+
+.ot-control--danger:active:not(:disabled) {
+    background-color: var(--ot-accent-danger-bg-active);
+    color: var(--ot-accent-danger-fg);
+}
+
+.ot-control--danger:focus-visible {
+    outline-color: var(--ot-focus-color-danger) !important;
+}
+
+.ot-controls-bar--widget .ot-control--active,
+.ot-controls-bar--widget .ot-control--active:hover:not(:disabled) {
+    background-color: rgba(var(--button-bg-rgb), 0.12);
+    color: var(--button-bg);
+}
+
+.ot-controls-bar--widget .ot-control--active:hover:not(:disabled) {
+    background-color: rgba(var(--button-bg-rgb), 0.16);
+}
+
+.ot-controls-bar--widget .ot-control--active:active:not(:disabled) {
+    background-color: rgba(var(--button-bg-rgb), 0.24);
+    color: var(--button-bg);
+}
+
+.ot-controls-bar--expanded .ot-control--active,
+.ot-controls-bar--expanded .ot-control--active:hover:not(:disabled) {
+    background-color: var(--ot-accent-primary-bg);
+    color: var(--ot-accent-primary-fg);
+}
+
+.ot-controls-bar--expanded .ot-control--active:hover:not(:disabled) {
+    background-color: var(--ot-accent-primary-bg-hover);
+}
+
+.ot-controls-bar--expanded .ot-control--active:active:not(:disabled) {
+    background-color: var(--ot-accent-primary-bg-active);
+    color: var(--ot-accent-primary-fg);
+}
+
+.ot-control--blocked {
+    box-shadow: inset 0 0 0 1px var(--button-bg);
+    color: var(--button-bg);
+}
+
+.ot-controls-bar--expanded .ot-control--blocked {
+    box-shadow: inset 0 0 0 1px var(--button-color);
+    color: var(--button-color);
+}
+
+.ot-control__badge {
+    position: absolute;
+    top: 1px;
+    right: 1px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 12px;
+    height: 12px;
+    border-radius: var(--ot-radius-pill);
+    background: var(--ot-accent-primary-bg);
+    color: var(--ot-accent-primary-fg);
+    font-size: 10px;
+    font-weight: 700;
+    line-height: 1;
+    pointer-events: none;
+}
+
+.ot-control-slot {
+    display: inline-flex;
+}
+
+.ot-controls-bar__divider {
+    flex-shrink: 0;
+    width: 1px;
+    height: 24px;
+    background: var(--ot-border-strong-color);
+}
+
+.ot-controls-bar--expanded .ot-controls-bar__divider {
+    background: rgba(var(--button-color-rgb), 0.16);
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .ot-control {
+        transition: none;
+    }
+}

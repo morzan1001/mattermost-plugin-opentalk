@@ -3,9 +3,13 @@ package command
 import (
 	"testing"
 
+	"github.com/mattermost/mattermost/server/public/model"
 	"github.com/mattermost/mattermost/server/public/plugin/plugintest"
 	"github.com/mattermost/mattermost/server/public/plugin/plugintest/mock"
 	"github.com/stretchr/testify/assert"
+
+	"github.com/morzan1001/mattermost-plugin-opentalk/server/connection"
+	"github.com/morzan1001/mattermost-plugin-opentalk/server/store"
 )
 
 func TestConnect_HappyPath_ContainsOAuthStartURL(t *testing.T) {
@@ -44,14 +48,22 @@ func TestConnect_DE_ContainsGermanText(t *testing.T) {
 	assert.Contains(t, resp.Text, "Klicke hier")
 }
 
-func TestConnect_AlreadyConnected(t *testing.T) {
+func TestConnect_OffersTheLinkOverAnUnusableConnection(t *testing.T) {
 	api := &plugintest.API{}
-	// connectedUserInfoBytes is defined in start_test.go (same package).
-	api.On("KVGet", mock.AnythingOfType("string")).Return(connectedUserInfoBytes(t), nil)
+	stale := encryptedUserInfo(t, &store.UserInfo{MattermostUserID: "u1"})
+	api.On("KVGet", store.UserInfoKey("u1")).Return(stale, nil)
+	// Encrypted under another key, so Load removes it.
+	api.On("KVCompareAndDelete", store.UserInfoKey("u1"), mock.Anything).Return(true, (*model.AppError)(nil))
+	api.On("LogInfo", mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return()
+	api.On("PublishWebSocketEvent", "user_connected_state", mock.Anything, mock.Anything).Return()
 
 	h := newHandler(api)
+	h.Connections.(*connection.Manager).EncryptionKey = []byte("a-regenerated-key-a-regenerated-key")
 	resp, _ := h.Execute(mkArgs("u1", "/opentalk connect"))
-	assert.Contains(t, resp.Text, "already connected")
+
+	assert.Contains(t, resp.Text, "Click here to connect")
+	assert.Contains(t, resp.Text, "/oauth/start")
+	api.AssertExpectations(t)
 }
 
 func TestConnect_EmptySiteURL(t *testing.T) {

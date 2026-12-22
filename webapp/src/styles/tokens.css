@@ -1,0 +1,127 @@
+/* Host variables exist on Mattermost 12.0.0; Compass-only tokens are referenced with a fallback. */
+:root {
+    --ot-radius-xs: var(--radius-xs, 2px);
+    --ot-radius-s: var(--radius-s, 4px);
+    --ot-radius-m: var(--radius-m, 8px);
+    --ot-radius-l: var(--radius-l, 12px);
+    --ot-radius-xl: var(--radius-xl, 16px);
+    --ot-radius-pill: var(--radius-pill, 9999px);
+
+    --ot-space-1: 4px;
+    --ot-space-2: 8px;
+    --ot-space-3: 12px;
+    --ot-space-4: 16px;
+    --ot-space-5: 20px;
+    --ot-space-6: 24px;
+    --ot-space-8: 32px;
+
+    --ot-shadow-widget: var(--elevation-2, 0 4px 6px 0 rgba(0, 0, 0, 0.12));
+    --ot-shadow-tooltip: var(--elevation-3, 0 6px 14px 0 rgba(0, 0, 0, 0.12));
+    --ot-shadow-menu: var(--elevation-4, 0 8px 24px 0 rgba(0, 0, 0, 0.12));
+    --ot-shadow-dialog: var(--elevation-6, 0 20px 32px 0 rgba(0, 0, 0, 0.12));
+    --ot-menu-ring: 0 0 0 1px rgba(var(--center-channel-color-rgb), 0.12) inset;
+
+    --ot-backdrop: rgba(0, 0, 0, 0.64);
+
+    --ot-font-family-body: 'Open Sans', sans-serif;
+    --ot-font-family-heading: 'Metropolis', sans-serif;
+    --ot-font-family-mono: Menlo, Consolas, monospace;
+    --ot-font-size-12: 12px;
+    --ot-line-height-16: 16px;
+    --ot-font-size-14: 14px;
+    --ot-line-height-20: 20px;
+    --ot-font-size-16: 16px;
+    --ot-line-height-24: 24px;
+    --ot-font-size-22: 22px;
+    --ot-line-height-28: 28px;
+
+    --ot-surface: var(--center-channel-bg);
+    --ot-text: var(--center-channel-color);
+    --ot-text-secondary: rgba(var(--center-channel-color-rgb), 0.75);
+    --ot-text-disabled: rgba(var(--center-channel-color-rgb), 0.32);
+    --ot-icon-color: rgba(var(--center-channel-color-rgb), var(--icon-opacity, 0.64));
+    --ot-icon-color-hover: rgba(var(--center-channel-color-rgb), var(--icon-opacity-hover, 0.8));
+    --ot-border-color: rgba(var(--center-channel-color-rgb), 0.12);
+    --ot-border-strong-color: rgba(var(--center-channel-color-rgb), 0.16);
+    --ot-tint-4: rgba(var(--center-channel-color-rgb), 0.04);
+    --ot-hover-bg: rgba(var(--center-channel-color-rgb), 0.08);
+    --ot-active-bg: rgba(var(--center-channel-color-rgb), 0.16);
+
+    --ot-focus-color: var(--button-bg);
+    --ot-focus-color-danger: var(--error-text);
+    --ot-focus-width: 2px;
+    --ot-focus-offset: 3px;
+
+    --ot-duration-quick: 150ms;
+    --ot-duration-moderate: 300ms;
+    --ot-ease-transition: ease-in-out;
+    --ot-ease-entrance: ease-out;
+    --ot-ease-exit: ease-in;
+
+    --ot-accent-primary-fg: var(--button-color);
+    --ot-accent-primary-bg: var(--button-bg);
+    --ot-accent-primary-bg-hover: var(--button-bg);
+    --ot-accent-primary-bg-active: var(--button-bg);
+    --ot-accent-text: var(--link-color);
+    --ot-accent-live-fg: #ffffff;
+    --ot-accent-live-bg: var(--online-indicator);
+    --ot-accent-live-raw: var(--online-indicator);
+    --ot-accent-danger-fg: #ffffff;
+    --ot-accent-danger-bg: var(--dnd-indicator);
+    --ot-accent-danger-bg-hover: var(--dnd-indicator);
+    --ot-accent-danger-bg-active: var(--dnd-indicator);
+    --ot-accent-danger-raw: var(--dnd-indicator);
+    --ot-accent-danger-text: var(--error-text);
+
+    /* Persistent widget layers stay below Mattermost's modal backdrop (1040). */
+    --ot-z-expanded: 101;
+    --ot-z-widget: 1000;
+    --ot-z-ring: 1001;
+    --ot-z-backdrop: 1040;
+    --ot-z-dialog: var(--z-index-modal, 1050);
+    --ot-z-menu: var(--z-index-menu, 1100);
+    --ot-z-tooltip: var(--z-index-tooltip, 1350);
+}
+
+/* Raw theme accents miss 4.5:1; color-mix is baseline in Mattermost 12 browsers
+   (Chrome 111+, Firefox 113+, Safari 16.2+), so the raw values are best-effort only. */
+@supports (color: color-mix(in srgb, red 50%, blue)) {
+    :root {
+        --ot-accent-primary-bg: color-mix(in srgb, var(--button-bg) 90%, #000);
+        --ot-accent-primary-bg-hover: color-mix(in srgb, var(--button-bg) 80%, #000);
+        --ot-accent-primary-bg-active: color-mix(in srgb, var(--button-bg) 73%, #000);
+        --ot-accent-text: color-mix(in srgb, var(--link-color) 80%, var(--center-channel-color));
+        --ot-accent-live-bg: color-mix(in srgb, var(--online-indicator) 68%, #000);
+        --ot-accent-danger-bg: color-mix(in srgb, var(--dnd-indicator) 80%, #000);
+        --ot-accent-danger-bg-hover: color-mix(in srgb, var(--dnd-indicator) 72%, #000);
+        --ot-accent-danger-bg-active: color-mix(in srgb, var(--dnd-indicator) 65%, #000);
+        --ot-accent-danger-text: color-mix(in srgb, var(--error-text) 70%, var(--center-channel-color));
+    }
+}
+
+/* Always-dark surfaces such as the expanded view on light themes cannot use center-channel text/accents. */
+/* Theme-coloured panels nested inside this scope must re-declare the text and tint tokens; the dark values assume a dark background. */
+.ot-dark-surface {
+    /* Override --ot-dark-bg when painting another dark background so --ot-surface matches. */
+    --ot-dark-bg: #0c1018;
+    --ot-surface: var(--ot-dark-bg);
+    --ot-text: var(--button-color);
+    --ot-text-secondary: rgba(var(--button-color-rgb), 0.72);
+    --ot-text-disabled: rgba(var(--button-color-rgb), 0.32);
+    --ot-icon-color: rgba(var(--button-color-rgb), 0.56);
+    --ot-icon-color-hover: rgba(var(--button-color-rgb), 0.8);
+    --ot-border-color: rgba(var(--button-color-rgb), 0.16);
+    --ot-border-strong-color: rgba(var(--button-color-rgb), 0.32);
+    --ot-tint-4: rgba(var(--button-color-rgb), 0.04);
+    --ot-hover-bg: rgba(var(--button-color-rgb), 0.08);
+    --ot-active-bg: rgba(var(--button-color-rgb), 0.16);
+    --ot-focus-color: var(--button-color);
+    --ot-accent-text: var(--button-color);
+    --ot-accent-danger-text: var(--button-color);
+}
+
+@supports (color: color-mix(in srgb, red 50%, blue)) {
+    .ot-dark-surface {
+        --ot-accent-danger-text: color-mix(in srgb, var(--error-text) 70%, var(--button-color));
+    }
+}

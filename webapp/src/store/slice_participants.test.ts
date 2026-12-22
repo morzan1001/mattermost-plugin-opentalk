@@ -3,10 +3,10 @@ import {
     participantAdded,
     participantRemoved,
     participantsBulkSet,
-    speakingChanged,
     participantsReset,
     handRaised,
     handLowered,
+    allHandsLowered,
     participantRoleChanged,
 } from './slice_participants';
 
@@ -62,15 +62,6 @@ describe('participantsReducer', () => {
         expect(state.byId[pOld.id]).toBeUndefined();
     });
 
-    it('SPEAKING_CHANGED — only listed IDs have isSpeaking=true; others become false', () => {
-        const p1 = {id: 'a', displayName: 'Alice', isSpeaking: true};
-        const p2 = {id: 'b', displayName: 'Bob', isSpeaking: false};
-        let state = participantsReducer(undefined, participantsBulkSet({participants: [p1, p2]}));
-        state = participantsReducer(state, speakingChanged({speakers: [p2.id]}));
-        expect(state.byId[p1.id].isSpeaking).toBe(false);
-        expect(state.byId[p2.id].isSpeaking).toBe(true);
-    });
-
     it('RESET — back to empty state', () => {
         const p = {id: 'a', displayName: 'Alice'};
         let state = participantsReducer(undefined, participantAdded({participant: p}));
@@ -96,6 +87,18 @@ describe('participantsReducer', () => {
         let state = participantsReducer(undefined, participantAdded({participant: p}));
         state = participantsReducer(state, handLowered({participantID: 'a'}));
         expect(state.byId.a.handRaised).toBe(false);
+    });
+
+    it('ALL_HANDS_LOWERED — lowers every raised hand and leaves the rest untouched', () => {
+        let state = participantsReducer(undefined, participantsBulkSet({participants: [
+            {id: 'a', displayName: 'Alice', handRaised: true},
+            {id: 'b', displayName: 'Bob'},
+        ]}));
+        const bob = state.byId.b;
+        state = participantsReducer(state, allHandsLowered());
+        expect(state.byId.a.handRaised).toBe(false);
+        expect(state.byId.b).toBe(bob);
+        expect(state.order).toEqual(['a', 'b']);
     });
 
     it('ROLE_CHANGED — updates role of existing participant only', () => {

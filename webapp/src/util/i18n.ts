@@ -12,7 +12,7 @@ export interface Translatable {
     en: string;
 }
 
-// Module-level locale cache, set once at plugin-init from the Redux store.
+// Module-level locale cache, kept in step with the Redux store by the plugin.
 // React components should prefer useT() so they re-render on locale changes.
 let moduleLocale: 'de' | 'en' = 'en';
 

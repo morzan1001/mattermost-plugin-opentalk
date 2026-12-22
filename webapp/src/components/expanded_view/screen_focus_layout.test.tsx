@@ -1,4 +1,4 @@
-import {render, screen} from '@testing-library/react';
+import {act, render, screen} from '@testing-library/react';
 import {Provider} from 'react-redux';
 import {createStore} from 'redux';
 
@@ -35,9 +35,19 @@ function makeParticipants(ids: string[]) {
     return {byId, order: ids};
 }
 
+const originalWidth = window.innerWidth;
+
+function setViewportWidth(width: number): void {
+    Object.defineProperty(window, 'innerWidth', {configurable: true, writable: true, value: width});
+    act(() => {
+        window.dispatchEvent(new Event('resize'));
+    });
+}
+
 beforeEach(() => {
     mockAttach.mockReset();
     mockDetach.mockReset();
+    setViewportWidth(originalWidth);
     (trackRegistry.get as jest.Mock).mockImplementation((id: string) => ({
         attach: mockAttach,
         detach: mockDetach,
@@ -84,7 +94,7 @@ describe('ScreenFocusLayout', () => {
         expect(screen.queryByTestId('grid-layout')).not.toBeInTheDocument();
 
         // The main pane should show p2's tile (match only exact tile divs, not video/badge/pin elements)
-        const tiles = screen.getAllByTestId(/^participant-tile-(?!(video|muted|moderator|pin)-)/);
+        const tiles = screen.getAllByTestId(/^participant-tile-(?!(video|muted|moderator|pin|hand|label)-)/);
 
         // Total tiles: 1 (main) + 3 (filmstrip, sharer excluded) = 4
         expect(tiles).toHaveLength(4);
@@ -131,7 +141,42 @@ describe('ScreenFocusLayout', () => {
         expect(screen.getByTestId('screen-focus-layout')).toBeInTheDocument();
 
         // p3 appears first in order with screenTrackId, so p3 is main
-        const tiles = screen.getAllByTestId(/^participant-tile-(?!(video|muted|moderator|pin)-)/);
+        const tiles = screen.getAllByTestId(/^participant-tile-(?!(video|muted|moderator|pin|hand|label)-)/);
         expect(tiles[0].getAttribute('data-testid')).toBe('participant-tile-p3');
+    });
+
+    it('fits the shared screen inside its tile and covers camera tiles', () => {
+        const store = makeStore(
+            makeParticipants(['p1', 'p2']),
+            {
+                perParticipant: {
+                    p1: {videoTrackId: 'cam-1'},
+                    p2: {videoTrackId: 'cam-2', screenTrackId: 'screen-2'},
+                },
+            },
+        );
+        render(
+            <Provider store={store}>
+                <ScreenFocusLayout/>
+            </Provider>,
+        );
+        expect(screen.getByTestId('participant-tile-video-p2')).toHaveStyle({objectFit: 'contain'});
+        expect(screen.getByTestId('participant-tile-video-p1')).toHaveStyle({objectFit: 'cover'});
+    });
+
+    it('moves the filmstrip to a horizontal bottom strip below the narrow breakpoint', () => {
+        setViewportWidth(600);
+        const store = makeStore(
+            makeParticipants(['p1', 'p2', 'p3']),
+            {perParticipant: {p1: {screenTrackId: 'screen-1'}}},
+        );
+        render(
+            <Provider store={store}>
+                <ScreenFocusLayout/>
+            </Provider>,
+        );
+        expect(screen.getByTestId('screen-focus-layout')).toHaveClass('ot-screen-focus-layout--narrow');
+        expect(screen.getByTestId('screen-focus-filmstrip')).toHaveClass('ot-screen-focus-layout__filmstrip--narrow');
+        expect(screen.getByTestId('participant-tile-p2')).toHaveStyle({width: '160px', height: '90px'});
     });
 });

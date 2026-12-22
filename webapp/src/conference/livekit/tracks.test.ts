@@ -11,7 +11,7 @@ jest.mock('livekit-client', () => ({
 
 import type {LocalAudioTrack, LocalVideoTrack, Room} from 'livekit-client';
 
-import {publishMic, unpublishMic, MicPermissionDeniedError, publishCam, unpublishCam, CamPermissionDeniedError} from './tracks';
+import {publishMic, unpublishMic, publishCam, unpublishCam} from './tracks';
 
 function makeFakeRoom() {
     return {
@@ -60,18 +60,10 @@ describe('publishMic', () => {
         );
     });
 
-    it('throws MicPermissionDeniedError when getUserMedia rejects', async () => {
-        const cause = new Error('NotAllowedError: Permission denied');
+    it('rejects with the getUserMedia error so callers can tell a denial from a busy device', async () => {
+        const cause = new DOMException('Could not start audio source', 'NotReadableError');
         mockCreateLocalAudioTrack.mockRejectedValue(cause);
-        const room = makeFakeRoom();
-        try {
-            await publishMic(room);
-            fail('expected throw');
-        } catch (err) {
-            expect(err).toBeInstanceOf(MicPermissionDeniedError);
-            expect((err as MicPermissionDeniedError).cause).toBe(cause);
-            expect((err as Error).message).toContain('mic_permission_denied');
-        }
+        await expect(publishMic(makeFakeRoom())).rejects.toBe(cause);
         expect(mockPublishTrack).not.toHaveBeenCalled();
     });
 });
@@ -105,17 +97,10 @@ describe('publishCam', () => {
         );
     });
 
-    it('throws CamPermissionDeniedError when getUserMedia rejects', async () => {
-        const cause = new Error('NotAllowedError: Permission denied for camera');
+    it('rejects with the getUserMedia error', async () => {
+        const cause = new DOMException('Permission denied', 'NotAllowedError');
         mockCreateLocalVideoTrack.mockRejectedValue(cause);
-        try {
-            await publishCam(makeFakeRoom());
-            fail('expected throw');
-        } catch (err) {
-            expect(err).toBeInstanceOf(CamPermissionDeniedError);
-            expect((err as CamPermissionDeniedError).cause).toBe(cause);
-            expect((err as Error).message).toContain('cam_permission_denied');
-        }
+        await expect(publishCam(makeFakeRoom())).rejects.toBe(cause);
         expect(mockPublishTrack).not.toHaveBeenCalled();
     });
 });

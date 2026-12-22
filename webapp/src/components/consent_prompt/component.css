@@ -1,0 +1,13 @@
+.ot-consent__lead {
+    margin: 0 0 4px;
+}
+
+.ot-consent__features {
+    margin: 0 0 16px;
+    padding-left: 20px;
+}
+
+.ot-consent__consequence {
+    margin: 0;
+    color: var(--ot-text-secondary);
+}

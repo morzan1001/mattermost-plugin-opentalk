@@ -55,7 +55,7 @@ describe('GridLayout', () => {
             </Provider>,
         );
         expect(getByTestId('grid-layout-empty')).toBeTruthy();
-        expect(screen.getByText('Nobody in the meeting')).toBeInTheDocument();
+        expect(screen.getByText('Nobody in the call')).toBeInTheDocument();
         expect(screen.queryByTestId('grid-layout')).not.toBeInTheDocument();
     });
 
@@ -79,7 +79,7 @@ describe('GridLayout', () => {
                 <GridLayout/>
             </Provider>,
         );
-        const tiles = screen.getAllByTestId(/^participant-tile-(?!(video|muted|moderator|pin)-)/);
+        const tiles = screen.getAllByTestId(/^participant-tile-(?!(video|muted|moderator|pin|hand|label)-)/);
         const ids = tiles.map((el) => el.getAttribute('data-testid')?.replace('participant-tile-', ''));
         expect(ids).toEqual(['c', 'a', 'b']);
     });
@@ -96,7 +96,7 @@ describe('GridLayout', () => {
     });
 
     it('renders the grid with explicit measured columns', () => {
-        // ResizeObserver is absent in jsdom, so the fit stays zero-sized; the grid
+        // The ResizeObserver stub never reports a size, so the fit stays zero-sized; the grid
         // must still render one tile per participant without throwing.
         const store = makeStore(['p1', 'p2', 'p3']);
         const {container} = render(<Provider store={store}><GridLayout/></Provider>);
@@ -104,6 +104,6 @@ describe('GridLayout', () => {
         expect(grid.style.display).toBe('grid');
         expect(grid.style.gridTemplateColumns).toMatch(/^repeat\(\d+,\s*\d+(\.\d+)?px\)$/);
         expect(grid.style.gridTemplateColumns).not.toContain('auto-fit');
-        expect(screen.getAllByTestId(/^participant-tile-(?!(video|muted|moderator|pin)-)/)).toHaveLength(3);
+        expect(screen.getAllByTestId(/^participant-tile-(?!(video|muted|moderator|pin|hand|label)-)/)).toHaveLength(3);
     });
 });

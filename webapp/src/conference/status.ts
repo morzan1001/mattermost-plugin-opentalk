@@ -1,4 +1,4 @@
-import {csrfHeaders} from '../client/rest';
+import {apiURL, csrfHeaders} from '../client/rest';
 import {t} from '../util/i18n';
 
 const PRIOR_STATUS_KEY = 'opentalk:prior-status:v1';
@@ -28,7 +28,7 @@ function writePriorStatus(status: CustomStatus | null): void {
 
 async function fetchCurrentStatus(): Promise<CustomStatus | null> {
     try {
-        const r = await fetch('/api/v4/users/me', {
+        const r = await fetch(apiURL('/users/me'), {
             method: 'GET',
             headers: {'X-Requested-With': 'XMLHttpRequest'},
             credentials: 'include',
@@ -69,7 +69,7 @@ async function setOpenTalkStatusAsync(epoch: number): Promise<void> {
     // MM 6+ rejects custom-status PUTs with a duration but no expires_at
     // (400 Bad Request). Send both.
     const expiresAt = new Date(Date.now() + (4 * 60 * 60 * 1000)).toISOString();
-    await fetch('/api/v4/users/me/status/custom', {
+    await fetch(apiURL('/users/me/status/custom'), {
         method: 'PUT',
         headers: {
             'Content-Type': 'application/json',
@@ -78,7 +78,7 @@ async function setOpenTalkStatusAsync(epoch: number): Promise<void> {
         credentials: 'include',
         body: JSON.stringify({
             emoji: OPENTALK_STATUS_EMOJI,
-            text: t({de: 'Im OpenTalk-Meeting', en: 'In an OpenTalk meeting'}),
+            text: t({de: 'In einem OpenTalk-Anruf', en: 'In an OpenTalk call'}),
             duration: 'four_hours',
             expires_at: expiresAt,
         }),
@@ -91,6 +91,36 @@ export function setOpenTalkStatus(): void {
     setOpenTalkStatusAsync(epoch).catch(() => { /* swallow */ });
 }
 
+// Mattermost rejects a status whose expiry has passed; the zero time it sends for "don't clear" is not an expiry.
+function hasExpired(status: CustomStatus): boolean {
+    const expiresAt = status.expires_at ? Date.parse(status.expires_at) : NaN;
+    return expiresAt > 0 && expiresAt <= Date.now();
+}
+
+async function restoreStatus(prior: CustomStatus | null): Promise<void> {
+    if (prior?.emoji && !hasExpired(prior)) {
+        const r = await fetch(apiURL('/users/me/status/custom'), {
+            method: 'PUT',
+            headers: {
+                'Content-Type': 'application/json',
+                ...csrfHeaders(),
+            },
+            credentials: 'include',
+            body: JSON.stringify(prior),
+        });
+        if (r.ok) {
+            return;
+        }
+    }
+
+    // Whatever cannot be restored, the four-hour meeting status must not outlive the call.
+    await fetch(apiURL('/users/me/status/custom'), {
+        method: 'DELETE',
+        headers: csrfHeaders(),
+        credentials: 'include',
+    });
+}
+
 export function clearOpenTalkStatus(): void {
     if (!statusSet) {
         return;
@@ -99,21 +129,5 @@ export function clearOpenTalkStatus(): void {
     statusEpoch++;
     const prior = readPriorStatus();
     writePriorStatus(null);
-    if (!prior || !prior.emoji) {
-        fetch('/api/v4/users/me/status/custom', {
-            method: 'DELETE',
-            headers: csrfHeaders(),
-            credentials: 'include',
-        }).catch(() => { /* swallow */ });
-        return;
-    }
-    fetch('/api/v4/users/me/status/custom', {
-        method: 'PUT',
-        headers: {
-            'Content-Type': 'application/json',
-            ...csrfHeaders(),
-        },
-        credentials: 'include',
-        body: JSON.stringify(prior),
-    }).catch(() => { /* swallow */ });
+    restoreStatus(prior).catch(() => { /* swallow */ });
 }

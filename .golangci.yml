@@ -41,12 +41,14 @@ linters:
     paths:
       - webapp
     rules:
-      - path: server/configuration.go
-        linters:
-          - unused
       - path: _test\.go
         linters:
           - bodyclose
+          - gosec
+      # Developer-run CLI tools whose only inputs are the developer's own environment and flags.
+      - path: ^build/
+        linters:
+          - gosec
 
 formatters:
   enable:

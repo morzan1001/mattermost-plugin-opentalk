@@ -15,4 +15,11 @@ if (typeof (global as unknown as {TextDecoder?: unknown}).TextDecoder === 'undef
     (global as unknown as {TextDecoder: unknown}).TextDecoder = TextDecoder;
 }
 
+// jsdom lacks ResizeObserver, which every browser Mattermost supports ships natively.
+globalThis.ResizeObserver = class {
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+};
+
 export {};

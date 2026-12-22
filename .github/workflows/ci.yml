@@ -37,6 +37,9 @@ jobs:
       - name: Test
         run: make test
 
+      - name: Vulnerability scan
+        run: make check-vulns
+
       - name: Build
         run: make dist
 

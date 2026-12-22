@@ -2,106 +2,72 @@ package command
 
 import (
 	"errors"
+	"fmt"
 	"testing"
-	"time"
 
 	"github.com/mattermost/mattermost/server/public/model"
 	"github.com/mattermost/mattermost/server/public/plugin/plugintest"
-	"github.com/mattermost/mattermost/server/public/plugin/plugintest/mock"
 	"github.com/stretchr/testify/assert"
 
-	"github.com/morzan1001/mattermost-plugin-opentalk/server/store"
+	"github.com/morzan1001/mattermost-plugin-opentalk/server/meeting"
 )
 
-func TestEnd_NoActiveMeeting(t *testing.T) {
-	api := &plugintest.API{}
-	api.On("KVGet", mock.AnythingOfType("string")).Return([]byte(nil), nil)
-	h := newHandler(api)
-	resp, _ := h.Execute(&model.CommandArgs{UserId: "u", ChannelId: "ch", Command: "/opentalk end"})
-	assert.Contains(t, resp.Text, "no active meeting")
+func TestEnd_RepliesPerOutcome(t *testing.T) {
+	cases := []struct {
+		name string
+		err  error
+		text string
+	}{
+		{"ended", nil, "Call ended."},
+		{"no meeting", meeting.ErrNoMeeting, "no active call"},
+		{"not the host", meeting.ErrNotHost, "Only the host"},
+		{"not a member", meeting.ErrForbidden, "Only the host"},
+		{"store failure", errors.New("pq: connection to db-7.corp refused"), "try again"},
+		{"OpenTalk not told", fmt.Errorf("%w: db-7.corp timeout", meeting.ErrEventNotDeleted), "anyone still in the OpenTalk room stays connected"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			api := &plugintest.API{}
+			api.On("LogWarn", "[opentalk] /opentalk end failed", "user", "host-u", "channel", "ch", "err", "pq: connection to db-7.corp refused").
+				Return().Maybe()
+			h := newHandler(api)
+			h.Meetings = stubMeetings{endByHost: func(channelID, roomID, userID string) (*model.Post, error) {
+				assert.Equal(t, []string{"ch", "", "host-u"}, []string{channelID, roomID, userID})
+				return nil, tc.err
+			}}
+
+			resp, _ := h.Execute(&model.CommandArgs{UserId: "host-u", ChannelId: "ch", Command: "/opentalk end"})
+
+			assert.Contains(t, resp.Text, tc.text)
+			assert.NotContains(t, resp.Text, "db-7.corp")
+		})
+	}
 }
 
-func TestEnd_NonHostRejected(t *testing.T) {
-	api := &plugintest.API{}
-	am := &store.ActiveMeeting{
-		ChannelID:  "ch",
-		HostUserID: "host-u",
-		RoomID:     "room-1",
-		PostID:     "post-1",
-		CreatedAt:  time.Now().UTC(),
+func TestEnd_GermanReplies(t *testing.T) {
+	cases := []struct {
+		name string
+		err  error
+		text string
+	}{
+		{"ended", nil, "Anruf beendet."},
+		{"no meeting", meeting.ErrNoMeeting, "In diesem Kanal läuft kein Anruf."},
+		{"not the host", meeting.ErrNotHost, "Nur der Gastgeber darf den Anruf beenden."},
+		{"not a member", meeting.ErrForbidden, "Nur der Gastgeber darf den Anruf beenden."},
+		{"OpenTalk not told", fmt.Errorf("%w: timeout", meeting.ErrEventNotDeleted), "Der Anruf ist in Mattermost beendet, in OpenTalk ist das Beenden aber fehlgeschlagen: Wer noch im OpenTalk-Raum ist, bleibt verbunden."},
 	}
-	api.On("KVGet", mock.AnythingOfType("string")).Return(activeMeetingJSON(t, am), nil)
-	h := newHandler(api)
-	resp, _ := h.Execute(&model.CommandArgs{UserId: "not-host", ChannelId: "ch", Command: "/opentalk end"})
-	assert.Contains(t, resp.Text, "Only the host")
-}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			api := &plugintest.API{}
+			h := newHandler(api)
+			h.LocaleOf = func(string) string { return "de" }
+			h.Meetings = stubMeetings{endByHost: func(string, string, string) (*model.Post, error) {
+				return nil, tc.err
+			}}
 
-func TestEnd_HostUpdatesPostAndDeletesMeeting(t *testing.T) {
-	api := &plugintest.API{}
-	am := &store.ActiveMeeting{
-		ChannelID:  "ch",
-		HostUserID: "host-u",
-		RoomID:     "room-1",
-		InviteCode: "inv-1",
-		PostID:     "post-1",
-		CreatedAt:  time.Now().Add(-5 * time.Minute).UTC(),
+			resp, _ := h.Execute(&model.CommandArgs{UserId: "host-u", ChannelId: "ch", Command: "/opentalk end"})
+
+			assert.Equal(t, tc.text, resp.Text)
+		})
 	}
-	api.On("KVGet", mock.AnythingOfType("string")).Return(activeMeetingJSON(t, am), nil)
-	api.On("KVDelete", mock.AnythingOfType("string")).Return(nil)
-
-	var updated *model.Post
-	var brEvent string
-	var brPayload map[string]any
-
-	h := newHandler(api)
-	h.PostGetter = func(postID string) (*model.Post, error) {
-		return &model.Post{
-			Id:    postID,
-			Type:  "custom_opentalk_meeting",
-			Props: model.StringInterface{"status": "STARTED", "started_at": time.Now().Add(-5 * time.Minute).Unix()},
-		}, nil
-	}
-	h.PostUpdater = func(p *model.Post) error {
-		updated = p
-		return nil
-	}
-	var brBroadcast *model.WebsocketBroadcast
-	h.Broadcaster = func(event string, payload map[string]any, b *model.WebsocketBroadcast) {
-		brEvent = event
-		brPayload = payload
-		brBroadcast = b
-	}
-
-	resp, _ := h.Execute(&model.CommandArgs{UserId: "host-u", ChannelId: "ch", Command: "/opentalk end"})
-	assert.Contains(t, resp.Text, "ended")
-	assert.NotNil(t, updated, "post update expected")
-	assert.Equal(t, "ENDED", updated.GetProp("status"))
-	assert.Equal(t, "meeting_ended", brEvent)
-	assert.Equal(t, "ch", brPayload["channel_id"])
-	assert.Equal(t, "room-1", brPayload["room_id"])
-	assert.Equal(t, "ch", brBroadcast.ChannelId, "meeting_ended must be channel-scoped")
-	api.AssertExpectations(t)
-}
-
-func TestEnd_PostUpdateFailureStillDeletesMeeting(t *testing.T) {
-	api := &plugintest.API{}
-	am := &store.ActiveMeeting{
-		ChannelID:  "ch",
-		HostUserID: "host-u",
-		RoomID:     "room-1",
-		PostID:     "post-1",
-		CreatedAt:  time.Now().UTC(),
-	}
-	api.On("KVGet", mock.AnythingOfType("string")).Return(activeMeetingJSON(t, am), nil)
-	api.On("KVDelete", mock.AnythingOfType("string")).Return(nil)
-	api.On("LogWarn", mock.AnythingOfType("string"), mock.Anything, mock.Anything).Return()
-
-	h := newHandler(api)
-	h.PostGetter = func(string) (*model.Post, error) {
-		return &model.Post{Id: "post-1", Props: model.StringInterface{}}, nil
-	}
-	h.PostUpdater = func(*model.Post) error { return errors.New("update failed") }
-
-	resp, _ := h.Execute(&model.CommandArgs{UserId: "host-u", ChannelId: "ch", Command: "/opentalk end"})
-	assert.Contains(t, resp.Text, "ended")
 }

@@ -1,0 +1,46 @@
+.ot-reconnecting-banner {
+    display: flex;
+    align-items: center;
+    gap: var(--ot-space-3);
+    box-sizing: border-box;
+    width: 100%;
+    padding: var(--ot-space-3);
+    border: var(--border-default);
+    border-radius: var(--ot-radius-s);
+    background: var(--ot-surface);
+    color: var(--ot-text);
+    box-shadow: var(--ot-shadow-widget);
+    font-family: var(--ot-font-family-body);
+    font-size: var(--ot-font-size-14);
+    line-height: var(--ot-line-height-20);
+    pointer-events: auto;
+}
+
+.ot-reconnecting-banner__body {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+}
+
+.ot-reconnecting-banner__text {
+    font-weight: 600;
+    overflow-wrap: anywhere;
+}
+
+.ot-reconnecting-banner__meta {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+    color: var(--ot-text-secondary);
+    font-size: var(--ot-font-size-12);
+    line-height: var(--ot-line-height-16);
+}
+
+.ot-reconnecting-banner__meta > * + *::before {
+    content: '· ';
+}
+
+.ot-reconnecting-banner .btn {
+    flex-shrink: 0;
+    white-space: nowrap;
+}

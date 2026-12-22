@@ -1,4 +1,4 @@
-import {type RefObject, useEffect} from 'react';
+import {type RefObject, useEffect, useLayoutEffect, useRef} from 'react';
 
 import * as trackRegistry from '../conference/livekit/track_registry';
 
@@ -11,6 +11,12 @@ export function useAttachTrack<E extends HTMLMediaElement>(
     warnLabel: string,
     onAttached?: (el: E) => void,
 ): void {
+    // Kept out of the effect's deps: a new callback per render must not detach and re-attach the track.
+    const onAttachedRef = useRef(onAttached);
+    useLayoutEffect(() => {
+        onAttachedRef.current = onAttached;
+    });
+
     useEffect(() => {
         const track = trackRegistry.get(trackId);
         const el = elRef.current;
@@ -23,7 +29,7 @@ export function useAttachTrack<E extends HTMLMediaElement>(
             // eslint-disable-next-line no-console
             console.warn(`[opentalk] ${warnLabel} track.attach failed:`, e);
         }
-        onAttached?.(el);
+        onAttachedRef.current?.(el);
         return () => {
             try {
                 track.detach(el);
@@ -31,5 +37,5 @@ export function useAttachTrack<E extends HTMLMediaElement>(
                 /* track might already be detached */
             }
         };
-    }, [trackId, elRef, warnLabel, onAttached]);
+    }, [trackId, elRef, warnLabel]);
 }

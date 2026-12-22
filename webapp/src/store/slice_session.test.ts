@@ -5,10 +5,10 @@ import {
     connected,
     participantsChanged,
     disconnected,
-    connectError,
     setMicEnabled,
     setCamEnabled,
     setScreenShareEnabled,
+    setScreenSharePermitted,
     setLivekitConnected,
     setExpanded,
     setMinimized,
@@ -16,6 +16,13 @@ import {
     setIsHost,
     setPinnedParticipant,
     setReconnectAttempt,
+    setAudioBlocked,
+    reconnecting,
+    reconnectScheduled,
+    rejoinStopped,
+    reconnectFailed,
+    reconnectFailureCleared,
+    waitingForAdmission,
 } from './slice_session';
 
 describe('sessionReducer', () => {
@@ -29,12 +36,14 @@ describe('sessionReducer', () => {
             camEnabled: false,
             screenShareEnabled: false,
             livekitConnected: false,
+            screenSharePermitted: false,
             expanded: false,
             minimized: false,
             joinedAt: undefined,
             localParticipantId: undefined,
             raiseHandsEnabled: false,
             reconnectAttempt: 0,
+            audioBlocked: false,
         });
     });
 
@@ -51,44 +60,43 @@ describe('sessionReducer', () => {
             camEnabled: false,
             screenShareEnabled: false,
             livekitConnected: false,
+            screenSharePermitted: false,
             expanded: false,
             minimized: false,
             joinedAt: undefined,
             localParticipantId: undefined,
             raiseHandsEnabled: false,
             reconnectAttempt: 0,
+            audioBlocked: false,
         });
     });
 
-    it('reflects connected and clears error', () => {
-        const before = Date.now();
+    it('reflects connected', () => {
         const next = sessionReducer(
             {
                 status: 'connecting',
                 channelID: 'c',
                 roomID: 'r',
                 participantCount: 0,
-                error: 'old',
                 micEnabled: false,
                 isHost: false,
                 isRoomOwner: false,
                 camEnabled: false,
                 screenShareEnabled: false,
                 livekitConnected: false,
+                screenSharePermitted: false,
                 expanded: false,
                 minimized: false,
                 raiseHandsEnabled: true,
                 reconnectAttempt: 2,
+                audioBlocked: false,
             },
-            connected({participantCount: 3}),
+            connected({participantCount: 3, joinedAt: 1234}),
         );
-        const after = Date.now();
         expect(next.status).toBe('connected');
         expect(next.participantCount).toBe(3);
         expect(next.reconnectAttempt).toBe(0);
-        expect(next.error).toBeUndefined();
-        expect(next.joinedAt).toBeGreaterThanOrEqual(before);
-        expect(next.joinedAt).toBeLessThanOrEqual(after);
+        expect(next.joinedAt).toBe(1234);
     });
 
     it('reflects participantsChanged', () => {
@@ -104,10 +112,12 @@ describe('sessionReducer', () => {
                 camEnabled: false,
                 screenShareEnabled: false,
                 livekitConnected: false,
+                screenSharePermitted: false,
                 expanded: false,
                 minimized: false,
                 raiseHandsEnabled: true,
                 reconnectAttempt: 0,
+                audioBlocked: false,
             },
             participantsChanged({participantCount: 4}),
         );
@@ -127,11 +137,15 @@ describe('sessionReducer', () => {
                 camEnabled: true,
                 screenShareEnabled: true,
                 livekitConnected: true,
+                screenSharePermitted: true,
                 expanded: true,
                 minimized: true,
                 joinedAt: 12345,
                 raiseHandsEnabled: true,
                 reconnectAttempt: 3,
+                reconnectRetryAt: 999,
+                reconnectFailed: {channelID: 'c', roomID: 'r', reason: 'too_many_drops'},
+                audioBlocked: false,
             },
             disconnected(),
         );
@@ -144,44 +158,15 @@ describe('sessionReducer', () => {
             camEnabled: false,
             screenShareEnabled: false,
             livekitConnected: false,
+            screenSharePermitted: false,
             expanded: false,
             minimized: false,
             joinedAt: undefined,
             localParticipantId: undefined,
             raiseHandsEnabled: false,
-
-            // The banner must survive per-attempt teardowns mid-rejoin.
-            reconnectAttempt: 3,
+            reconnectAttempt: 0,
+            audioBlocked: false,
         });
-    });
-
-    it('reflects connectError back to idle with error', () => {
-        const next = sessionReducer(
-            {
-                status: 'connecting',
-                channelID: 'c',
-                roomID: 'r',
-                participantCount: 0,
-                micEnabled: false,
-                isHost: false,
-                isRoomOwner: false,
-                camEnabled: false,
-                screenShareEnabled: false,
-                livekitConnected: false,
-                expanded: true,
-                minimized: false,
-                joinedAt: 99999,
-                raiseHandsEnabled: true,
-                reconnectAttempt: 1,
-            },
-            connectError({error: 'boom'}),
-        );
-        expect(next.status).toBe('idle');
-        expect(next.error).toBe('boom');
-        expect(next.expanded).toBe(false);
-        expect(next.minimized).toBe(false);
-        expect(next.joinedAt).toBeUndefined();
-        expect(next.reconnectAttempt).toBe(1);
     });
 
     it('toggles micEnabled', () => {
@@ -210,6 +195,24 @@ describe('sessionReducer', () => {
         expect(s.livekitConnected).toBe(true);
         s = sessionReducer(s, setLivekitConnected(false));
         expect(s.livekitConnected).toBe(false);
+    });
+
+    it('toggles screenSharePermitted', () => {
+        let s = sessionReducer(undefined, setScreenSharePermitted(true));
+        expect(s.screenSharePermitted).toBe(true);
+        s = sessionReducer(s, setScreenSharePermitted(false));
+        expect(s.screenSharePermitted).toBe(false);
+    });
+
+    it('connected takes the room raise-hands state from the payload', () => {
+        expect(sessionReducer(undefined, connected({participantCount: 1, joinedAt: 1, raiseHandsEnabled: true})).raiseHandsEnabled).toBe(true);
+        expect(sessionReducer(undefined, connected({participantCount: 1, joinedAt: 1})).raiseHandsEnabled).toBe(false);
+    });
+
+    it('waitingForAdmission keeps the session and collapses the expanded view', () => {
+        const joined = sessionReducer(sessionReducer(undefined, connectStarted({channelID: 'ch', roomID: 'r'})), connected({participantCount: 2, joinedAt: 1}));
+        const next = sessionReducer({...joined, expanded: true}, waitingForAdmission());
+        expect(next).toMatchObject({status: 'waiting', channelID: 'ch', roomID: 'r', expanded: false});
     });
 
     it('setExpanded sets expanded field', () => {
@@ -241,16 +244,16 @@ describe('sessionReducer', () => {
     });
 
     it('connected sets isRoomOwner from the payload', () => {
-        expect(sessionReducer(undefined, connected({participantCount: 1, isRoomOwner: true})).isRoomOwner).toBe(true);
-        expect(sessionReducer(undefined, connected({participantCount: 1, isRoomOwner: false})).isRoomOwner).toBe(false);
-        expect(sessionReducer(undefined, connected({participantCount: 1})).isRoomOwner).toBe(false);
+        expect(sessionReducer(undefined, connected({participantCount: 1, joinedAt: 1, isRoomOwner: true})).isRoomOwner).toBe(true);
+        expect(sessionReducer(undefined, connected({participantCount: 1, joinedAt: 1, isRoomOwner: false})).isRoomOwner).toBe(false);
+        expect(sessionReducer(undefined, connected({participantCount: 1, joinedAt: 1})).isRoomOwner).toBe(false);
     });
 
     it('setIsHost does not touch isRoomOwner (mid-call moderator promotion)', () => {
-        const owned = sessionReducer(undefined, connected({participantCount: 1, isHost: true, isRoomOwner: true}));
+        const owned = sessionReducer(undefined, connected({participantCount: 1, joinedAt: 1, isHost: true, isRoomOwner: true}));
         expect(sessionReducer(owned, setIsHost(false)).isRoomOwner).toBe(true);
 
-        const guest = sessionReducer(undefined, connected({participantCount: 1, isHost: false, isRoomOwner: false}));
+        const guest = sessionReducer(undefined, connected({participantCount: 1, joinedAt: 1, isHost: false, isRoomOwner: false}));
         expect(sessionReducer(guest, setIsHost(true)).isRoomOwner).toBe(false);
     });
 
@@ -282,10 +285,112 @@ describe('sessionReducer', () => {
         expect(sessionReducer(s, setReconnectAttempt(0)).reconnectAttempt).toBe(0);
     });
 
-    it('connectStarted preserves a running rejoin attempt', () => {
-        const retrying = sessionReducer(undefined, setReconnectAttempt(3));
+    it('connectStarted starts a fresh session even after a reconnect attempt', () => {
+        const retrying = sessionReducer(undefined, reconnectScheduled({attempt: 3, retryAt: 1000}));
         const next = sessionReducer(retrying, connectStarted({channelID: 'ch', roomID: 'r'}));
         expect(next.status).toBe('connecting');
-        expect(next.reconnectAttempt).toBe(3);
+        expect(next.reconnectAttempt).toBe(0);
+        expect(next.reconnectRetryAt).toBeUndefined();
+    });
+
+    it('forgets blocked audio when the session ends, so the next call does not inherit the prompt', () => {
+        let state = sessionReducer(undefined, connectStarted({channelID: 'c', roomID: 'r'}));
+        state = sessionReducer(state, connected({participantCount: 1, joinedAt: 1}));
+        state = sessionReducer(state, setAudioBlocked(true));
+        expect(state.audioBlocked).toBe(true);
+
+        state = sessionReducer(state, disconnected());
+
+        expect(state.audioBlocked).toBe(false);
+    });
+
+    it('applies the view a rejoin hands over', () => {
+        const state = sessionReducer(
+            sessionReducer(undefined, connectStarted({channelID: 'c', roomID: 'r'})),
+            connected({participantCount: 2, joinedAt: 1, view: {expanded: true, minimized: false, pinnedParticipantId: 'p1'}}),
+        );
+
+        expect(state).toMatchObject({status: 'connected', expanded: true, minimized: false, pinnedParticipantId: 'p1', joinedAt: 1});
+    });
+
+    describe('rejoining', () => {
+        function connectedState() {
+            let state = sessionReducer(undefined, connectStarted({channelID: 'c', roomID: 'r'}));
+            state = sessionReducer(state, connected({
+                participantCount: 3,
+                joinedAt: 12345,
+                isHost: true,
+                isRoomOwner: true,
+                localParticipantId: 'p1',
+                raiseHandsEnabled: true,
+                view: {expanded: true, minimized: false, pinnedParticipantId: 'p2'},
+            }));
+            return sessionReducer(state, setMicEnabled(true));
+        }
+
+        it('reconnecting keeps the call, timer and view but drops live media state', () => {
+            const state = sessionReducer(connectedState(), reconnecting());
+
+            expect(state).toMatchObject({
+                status: 'reconnecting',
+                channelID: 'c',
+                roomID: 'r',
+                joinedAt: 12345,
+                participantCount: 3,
+                isHost: true,
+                isRoomOwner: true,
+                raiseHandsEnabled: true,
+                minimized: false,
+                pinnedParticipantId: 'p2',
+                expanded: false,
+                micEnabled: false,
+                localParticipantId: undefined,
+                reconnectAttempt: 0,
+            });
+        });
+
+        it('schedules a retry with its attempt number and back-off deadline', () => {
+            const state = sessionReducer(sessionReducer(connectedState(), reconnecting()), reconnectScheduled({attempt: 2, retryAt: 5000}));
+
+            expect(state).toMatchObject({status: 'reconnecting', reconnectAttempt: 2, reconnectRetryAt: 5000});
+        });
+
+        it('starting an attempt clears the back-off deadline', () => {
+            const waiting = sessionReducer(sessionReducer(connectedState(), reconnecting()), reconnectScheduled({attempt: 2, retryAt: 5000}));
+            const running = sessionReducer(waiting, setReconnectAttempt(3));
+
+            expect(running).toMatchObject({status: 'reconnecting', reconnectAttempt: 3, reconnectRetryAt: undefined});
+        });
+
+        it('connected after a rejoin clears the attempt and back-off state', () => {
+            const waiting = sessionReducer(sessionReducer(connectedState(), reconnecting()), reconnectScheduled({attempt: 2, retryAt: 5000}));
+            const state = sessionReducer(waiting, connected({participantCount: 2, joinedAt: 12345}));
+
+            expect(state).toMatchObject({status: 'connected', reconnectAttempt: 0, reconnectRetryAt: undefined, reconnectFailed: undefined});
+        });
+
+        it('rejoinStopped ends the call in idle', () => {
+            const state = sessionReducer(sessionReducer(connectedState(), reconnecting()), rejoinStopped());
+
+            expect(state).toMatchObject({status: 'idle', reconnectAttempt: 0});
+            expect(state.channelID).toBeUndefined();
+        });
+
+        it('reconnectFailed keeps the call target for a direct retry', () => {
+            const state = sessionReducer(connectedState(), reconnectFailed({channelID: 'c', roomID: 'r', reason: 'attempts_exhausted'}));
+
+            expect(state).toMatchObject({
+                status: 'idle',
+                joinedAt: undefined,
+                reconnectAttempt: 0,
+                reconnectFailed: {channelID: 'c', roomID: 'r', reason: 'attempts_exhausted'},
+            });
+        });
+
+        it('reconnectFailureCleared removes the retry offer', () => {
+            const failed = sessionReducer(connectedState(), reconnectFailed({channelID: 'c', roomID: 'r', reason: 'too_many_drops'}));
+
+            expect(sessionReducer(failed, reconnectFailureCleared()).reconnectFailed).toBeUndefined();
+        });
     });
 });

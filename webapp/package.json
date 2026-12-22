@@ -1,17 +1,19 @@
 {
   "name": "@opentalk/mattermost-plugin-webapp",
-  "version": "0.0.3",
+  "version": "0.0.8",
   "private": true,
   "scripts": {
     "build": "webpack --mode=production",
     "build:watch": "webpack --mode=production --watch",
     "debug": "webpack --mode=development",
     "debug:watch": "webpack --mode=development --watch",
-    "lint": "eslint --ignore-pattern node_modules --ignore-pattern dist --ext=.js,.jsx,tsx,ts . --quiet --cache",
-    "fix": "eslint --ignore-pattern node_modules --ignore-pattern dist --ext=.js,.jsx,tsx,ts . --quiet --fix --cache",
-    "test": "jest --forceExit --detectOpenHandles --verbose",
+    "lint": "eslint --ignore-pattern node_modules --ignore-pattern dist --ext=.js,.jsx,tsx,ts . --max-warnings=0 --cache",
+    "fix": "eslint --ignore-pattern node_modules --ignore-pattern dist --ext=.js,.jsx,tsx,ts . --fix --cache",
+    "pretest": "make -C .. apply",
+    "test": "jest --detectOpenHandles --verbose",
     "test:watch": "jest --watch",
-    "test-ci": "jest --forceExit --detectOpenHandles --maxWorkers=2",
+    "test-ci": "jest --detectOpenHandles --maxWorkers=2",
+    "precheck-types": "make -C .. apply",
     "check-types": "tsc"
   },
   "devDependencies": {
@@ -32,7 +34,7 @@
     "@typescript-eslint/parser": "8.73.0",
     "@typescript/native": "npm:typescript@7.0.2",
     "babel-loader": "10.1.1",
-    "babel-plugin-polyfill-corejs3": "^1.0.0",
+    "css-loader": "7.1.5",
     "eslint-plugin-import": "2.32.0",
     "eslint-plugin-react": "7.37.5",
     "eslint-plugin-react-hooks": "7.1.1",
@@ -42,15 +44,15 @@
     "jest-environment-jsdom": "30.5.2",
     "jest-junit": "17.0.0",
     "react-dom": "19.2.8",
+    "style-loader": "4.0.0",
     "typescript": "npm:@typescript/typescript6@6.0.2",
     "webpack": "5.112.2",
     "webpack-cli": "7.3.1"
   },
   "dependencies": {
     "camelcase-keys": "10.0.3",
-    "core-js": "3.51.0",
-    "livekit-client": "^2.26.3",
-    "mitt": "^3.0.1",
+    "livekit-client": "2.26.3",
+    "mitt": "3.0.1",
     "react": "19.2.8",
     "react-redux": "9.2.0",
     "redux": "5.0.1",
@@ -63,14 +65,19 @@
     ],
     "clearMocks": true,
     "collectCoverageFrom": [
-      "src/**/*.{js,jsx}"
+      "src/**/*.{ts,tsx}",
+      "!src/**/*.test.{ts,tsx}",
+      "!src/**/*.d.ts",
+      "!src/test/**",
+      "!src/manifest.ts"
     ],
     "coverageReporters": [
       "lcov",
       "text-summary"
     ],
     "moduleNameMapper": {
-      "^.+\\.(jpg|jpeg|png|gif|eot|otf|webp|svg|ttf|woff|woff2|mp4|webm|wav|mp3|m4a|aac|oga|ogg)$": "identity-obj-proxy",
+      "^.+\\.(jpg|jpeg|png|gif|eot|otf|webp|svg|ttf|woff|woff2|mp4|webm|wav|mp3|m4a|aac|oga)$": "identity-obj-proxy",
+      "^.+\\.(css|scss)$": "identity-obj-proxy",
       "^.*i18n.*\\.(json)$": "<rootDir>/tests/i18n_mock.json",
       "^bundle-loader\\?lazy\\!(.*)$": "$1"
     },
@@ -105,6 +112,7 @@
     },
     "@mattermost/types": {
       "typescript": "$typescript"
-    }
+    },
+    "cross-spawn": "^7.1.1"
   }
 }

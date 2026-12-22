@@ -1,32 +1,32 @@
 import type React from 'react';
 import {useSelector} from 'react-redux';
 
+import './component.css';
+
 import {LayoutSwitcher} from './layout_switcher';
 
+import {FULLSCREEN_SHORTCUT, PANEL_SHORTCUT, useCallShortcutsEnabled} from '../../hooks/use_call_shortcuts';
 import type {LayoutMode} from '../../hooks/use_layout_mode';
 import {useMeetingDuration} from '../../hooks/use_meeting_duration';
 import {useT} from '../../util/i18n';
-import {selectChannelDisplayName, selectChannelID, selectJoinedAt, selectParticipantsById, selectScreenSharerId, selectSession} from '../../util/selectors';
-import {mutedButtonStyle} from '../controls_bar/component';
-import {FullscreenExitIcon, FullscreenIcon, PanelIcon} from '../icons';
+import {selectSessionChannelDisplayName, selectJoinedAt, selectParticipantsById, selectScreenSharerId, selectSession} from '../../util/selectors';
+import {Icon} from '../ui/icon';
+import {Tooltip} from '../ui/tooltip';
 
-export interface ExpandedHeaderProps {
+interface ExpandedHeaderProps {
     mode: LayoutMode;
     onModeChange: (mode: LayoutMode) => void;
     panelOpen: boolean;
     onTogglePanel: () => void;
     isFullscreen: boolean;
     onToggleFullscreen: () => void;
+    titleId?: string;
 }
 
-const metaStyle: React.CSSProperties = {fontSize: 13, opacity: 0.7};
-
-export const ExpandedHeader: React.FC<ExpandedHeaderProps> = ({mode, onModeChange, panelOpen, onTogglePanel, isFullscreen, onToggleFullscreen}) => {
+export const ExpandedHeader: React.FC<ExpandedHeaderProps> = ({mode, onModeChange, panelOpen, onTogglePanel, isFullscreen, onToggleFullscreen, titleId}) => {
     const t = useT();
-    const channelID = useSelector(selectChannelID);
-
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const channelName = useSelector((s: any) => selectChannelDisplayName(s, channelID));
+    const shortcutsEnabled = useCallShortcutsEnabled();
+    const channelName = useSelector(selectSessionChannelDisplayName);
     const {participantCount} = useSelector(selectSession);
     const joinedAt = useSelector(selectJoinedAt);
     const sharerId = useSelector(selectScreenSharerId);
@@ -35,61 +35,80 @@ export const ExpandedHeader: React.FC<ExpandedHeaderProps> = ({mode, onModeChang
     const sharerName = sharerId ? byId[sharerId]?.displayName : undefined;
 
     const panelLabel = panelOpen ? t({de: 'Teilnehmerliste ausblenden', en: 'Hide participant list'}) : t({de: 'Teilnehmerliste einblenden', en: 'Show participant list'});
-    const fullscreenLabel = isFullscreen ? t({de: 'Vollbild beenden', en: 'Exit fullscreen'}) : t({de: 'Vollbild', en: 'Fullscreen'});
+    const fullscreenLabel = isFullscreen ? t({de: 'Vollbild beenden', en: 'Exit full screen'}) : t({de: 'Vollbild', en: 'Full screen'});
 
     return (
-        <div
-            style={{
-                height: 56,
-                flexShrink: 0,
-                display: 'flex',
-                alignItems: 'center',
-                gap: 16,
-                padding: '0 16px',
-                background: 'rgba(255,255,255,0.04)',
-                borderBottom: '1px solid rgba(255,255,255,0.08)',
-            }}
-        >
-            <span style={{fontSize: 14, fontWeight: 600}}>{channelName || t({de: 'OpenTalk-Meeting', en: 'OpenTalk meeting'})}</span>
-            <span style={metaStyle}>{`${participantCount} ${t({de: 'Teilnehmer', en: participantCount === 1 ? 'participant' : 'participants'})}`}</span>
-            {duration && <span style={metaStyle}>{duration}</span>}
+        <div className='ot-expanded-header'>
+            <span
+                id={titleId}
+                className='ot-expanded-header__title'
+            >
+                {channelName || t({de: 'OpenTalk-Anruf', en: 'OpenTalk call'})}
+            </span>
+            <span className='ot-expanded-header__meta'>
+                {`${participantCount} ${t({de: 'Teilnehmer', en: participantCount === 1 ? 'participant' : 'participants'})}`}
+            </span>
+            {duration && <span className='ot-expanded-header__meta'>{duration}</span>}
             {sharerName && (
                 <span
                     data-testid='expanded-header-sharing'
-                    style={metaStyle}
+                    className='ot-expanded-header__meta ot-expanded-header__sharing'
                 >
                     {`${sharerName} ${t({de: 'teilt den Bildschirm', en: 'is sharing their screen'})}`}
                 </span>
             )}
 
-            <div style={{flex: 1}}/>
+            <div className='ot-expanded-header__layout'>
+                <LayoutSwitcher
+                    mode={mode}
+                    onChange={onModeChange}
+                />
+            </div>
 
-            <LayoutSwitcher
-                mode={mode}
-                onChange={onModeChange}
-            />
-
-            <button
-                type='button'
-                data-testid='expanded-header-panel-toggle'
-                style={mutedButtonStyle}
-                onClick={onTogglePanel}
+            <Tooltip
                 title={panelLabel}
-                aria-label={panelLabel}
+                shortcut={shortcutsEnabled ? PANEL_SHORTCUT : undefined}
             >
-                <PanelIcon/>
-            </button>
+                <button
+                    type='button'
+                    data-testid='expanded-header-panel-toggle'
+                    className='ot-expanded-header__button'
+                    onClick={onTogglePanel}
+                    aria-label={panelLabel}
+                    aria-expanded={panelOpen}
+                    aria-controls={panelOpen ? 'participant-panel' : undefined}
+                >
+                    <Icon
+                        name='account-multiple-outline'
+                        size={20}
+                    />
+                </button>
+            </Tooltip>
 
-            <button
-                type='button'
-                data-testid='expanded-header-fullscreen-toggle'
-                style={mutedButtonStyle}
-                onClick={onToggleFullscreen}
+            <Tooltip
                 title={fullscreenLabel}
-                aria-label={fullscreenLabel}
+                shortcut={shortcutsEnabled ? FULLSCREEN_SHORTCUT : undefined}
             >
-                {isFullscreen ? <FullscreenExitIcon/> : <FullscreenIcon/>}
-            </button>
+                <button
+                    type='button'
+                    data-testid='expanded-header-fullscreen-toggle'
+                    className='ot-expanded-header__button'
+                    onClick={onToggleFullscreen}
+                    aria-label={fullscreenLabel}
+                >
+                    {isFullscreen ? (
+                        <Icon
+                            name='arrow-collapse'
+                            size={20}
+                        />
+                    ) : (
+                        <Icon
+                            name='arrow-expand-all'
+                            size={20}
+                        />
+                    )}
+                </button>
+            </Tooltip>
         </div>
     );
 };

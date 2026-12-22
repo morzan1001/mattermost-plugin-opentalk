@@ -1,6 +1,8 @@
 import type React from 'react';
 import {useSelector} from 'react-redux';
 
+import './component.css';
+
 import {ParticipantTile} from './participant_tile';
 
 import {useGridDimensions} from '../../hooks/use_grid_dimensions';
@@ -16,18 +18,9 @@ export const GridLayout: React.FC = () => {
         return (
             <div
                 data-testid='grid-layout-empty'
-                style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    width: '100%',
-                    height: '100%',
-                    color: 'rgba(255,255,255,0.5)',
-                    fontSize: 14,
-                    fontStyle: 'italic',
-                }}
+                className='ot-layout-empty'
             >
-                {t({de: 'Niemand im Meeting', en: 'Nobody in the meeting'})}
+                {t({de: 'Niemand im Anruf', en: 'Nobody in the call'})}
             </div>
         );
     }
@@ -60,5 +53,3 @@ export const GridLayout: React.FC = () => {
         </div>
     );
 };
-
-export default GridLayout;

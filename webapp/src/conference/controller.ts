@@ -1,26 +1,47 @@
 import type {Store, Action} from 'redux';
 
 import {OpenTalkConferenceClient} from './client';
-import {isElectron, getDesktopSources, captureDesktopStream} from './livekit/desktop_capturer';
-import {getMuteOnJoin} from './livekit/devices';
-import {LiveKitRoom, participantIdFromIdentity} from './livekit/room';
-import {pickScreenSource} from './livekit/screen_picker';
+import {holdMediaForConsent, restoreConsentHeldMedia, setConsentHeldMedia, type LocalMediaState} from './consent_media';
+import {startHeartbeat, stopHeartbeat} from './heartbeat';
+import {joinRequestKey, releaseJoinClaim} from './join_claim';
+import type {LiveKitRoom} from './livekit/room';
 import * as trackRegistry from './livekit/track_registry';
-import {JoinCancelledError} from './signaling/conference_room';
+import {
+    reapplyCamDevice,
+    reapplyMicDevice,
+    setLocalCam,
+    setLocalMic,
+    startLocalScreenShare,
+    stopLocalScreenShare,
+} from './local_media';
+import {bringUpLiveKit, readLocalMediaState, type MediaIntent} from './media_session';
+import {commandErrorMessage, endedNotice, reportFailure, reportJoinFailure, reportMediaFailure} from './notices';
+import {cancelRejoin, clearFailedOffer, noteDrop, rejoinTarget, reportDropsExhausted, resetDrops, retryFailedCall, startRejoin, teardownSessionAction, type RejoinTarget} from './rejoin';
+import {clearOutgoingRing, leaveEndedMeetingFlow, resetSessionFlow, syncOutgoingRing, terminalCloseActions} from './session_flow';
+import {JoinCancelledError, SessionEndedError, type LivekitAccess} from './signaling/conference_room';
 import type {Participant} from './signaling/modules/core';
 import {clearOpenTalkStatus, setOpenTalkStatus} from './status';
 
-import {endMeeting, getOrCreateDeviceSecret, heartbeat} from '../client/rest';
+import {endMeeting, getOrCreateDeviceSecret, joinMeeting} from '../client/rest';
+import {
+    consentAgreed,
+    consentDeclined,
+    consentGiven,
+    consentPromptOpened,
+    consentRequired,
+    consentReset,
+    consentStateSet,
+} from '../store/slice_consent';
+import {incomingCallCleared, incomingCallsExpired} from '../store/slice_incoming_calls';
 import {noticeSet} from '../store/slice_notice';
 import {
     participantAdded,
     participantRemoved,
     participantsBulkSet,
-    speakingChanged,
     participantsReset,
     handRaised,
     handLowered,
-    participantMediaChanged,
+    allHandsLowered,
     participantRoleChanged,
     type ParticipantInfo,
 } from '../store/slice_participants';
@@ -28,25 +49,38 @@ import {
     connectStarted,
     connected,
     participantsChanged,
-    disconnected,
-    connectError,
     setMicEnabled,
     setCamEnabled,
     setScreenShareEnabled,
+    setScreenSharePermitted,
     setLivekitConnected,
     setRaiseHandsEnabled,
     setIsHost,
     setReconnectAttempt,
+    setAudioBlocked,
+    waitingForAdmission,
+    type MeetingEndedOutcome,
+    type SessionView,
 } from '../store/slice_session';
-import {
-    trackSubscribed,
-    trackUnsubscribed,
-    activeSpeakersChanged,
-    tracksReset,
-    type TrackKind,
-} from '../store/slice_tracks';
+import {tracksReset} from '../store/slice_tracks';
+import {waitingRoomSet} from '../store/slice_waiting_room';
 import {t} from '../util/i18n';
-import {PLUGIN_STATE_KEY, selectCamEnabled, selectChannelID, selectLocalParticipantId, selectMicEnabled, selectReconnectAttempt} from '../util/selectors';
+import {
+    PLUGIN_STATE_KEY,
+    selectChannelID,
+    selectConsent,
+    selectCurrentDisplayName,
+    selectCurrentUserId,
+    selectLocalParticipantId,
+    selectMicBlockedByConsent,
+    selectRaiseHandsEnabled,
+    selectReconnectAttempt,
+    selectRoomID,
+    selectScreenSharePermitted,
+    selectSession,
+    selectSessionStatus,
+    selectVideoBlockedByConsent,
+} from '../util/selectors';
 
 const ALLOWED_ROLES = new Set<string>(['moderator', 'user', 'guest']);
 
@@ -55,266 +89,321 @@ type AnyStore = Store<any, Action>;
 
 function toParticipantInfo(p: Participant): ParticipantInfo {
     const role = (p.role && ALLOWED_ROLES.has(p.role)) ? p.role as ParticipantInfo['role'] : undefined;
-    return {id: p.id, displayName: p.displayName, role};
+    return {id: p.id, displayName: p.displayName, role, kind: p.kind, isRoomOwner: p.isRoomOwner, handRaised: p.handRaised};
 }
 
 let activeClient: OpenTalkConferenceClient | null = null;
 let activeLiveKit: LiveKitRoom | null = null;
-let heartbeatIntervalId: number | null = null;
-let tearingDown = false;
 
-// Auto-rejoin after a recoverable drop; the resumption token survives an unexpected close.
-const REJOIN_MAX_ATTEMPTS = 5;
-const REJOIN_DELAY_MS = 5000;
-
-type LocalMediaState = {mic: boolean; cam: boolean};
-
-interface PendingRejoin {
-    roomID: string;
-    channelID: string;
-    displayName: string;
-    store: AnyStore;
-    attempt: number;
-    timer?: ReturnType<typeof setTimeout>;
-
-    // The first attempt waits on this so a leave racing the gap can still cancel.
-    after?: Promise<void>;
-}
-
-let pendingRejoin: PendingRejoin | null = null;
+// What a rejoin restores once LiveKit is back up.
 let pendingMediaRestore: LocalMediaState | null = null;
 
-function startHeartbeat(channelID: string): void {
-    stopHeartbeat();
+// What the current media room still has to apply; a connected room clears it once it applied it.
+let currentMediaIntent: MediaIntent | null = null;
 
-    // Fire one immediately so the reaper sees freshness right away.
-    heartbeat(channelID).catch(() => {/* swallow */});
-    heartbeatIntervalId = window.setInterval(() => {
-        heartbeat(channelID).catch((e: Error) => {
-            // eslint-disable-next-line no-console
-            console.warn('[opentalk] heartbeat failed:', e.message);
-        });
-    }, 30000);
-}
-
-function stopHeartbeat(): void {
-    if (heartbeatIntervalId !== null) {
-        window.clearInterval(heartbeatIntervalId);
-        heartbeatIntervalId = null;
-    }
-}
+// What a rejoin restores once signaling is back up, so a network blip keeps the call timer and layout.
+let pendingViewRestore: (SessionView & {joinedAt?: number}) | null = null;
 
 // The toggle, leave and end entry points take no store argument and dispatch through this one.
 let activeStore: AnyStore | null = null;
 
-async function tearDownActiveConference(): Promise<void> {
-    if (tearingDown) {
-        return;
+// Bumped when a call starts or is left, so an awaited continuation can tell its call was replaced.
+let sessionGeneration = 0;
+
+// Drops the local media state at once and hands back the room still to disconnect.
+function releaseMedia(store: AnyStore | null): LiveKitRoom | null {
+    const lk = activeLiveKit;
+    activeLiveKit = null;
+    setConsentHeldMedia({mic: false, cam: false});
+    trackRegistry.clear();
+    if (store) {
+        store.dispatch(tracksReset());
+        store.dispatch(setMicEnabled(false));
+        store.dispatch(setCamEnabled(false));
+        store.dispatch(setScreenShareEnabled(false));
+        store.dispatch(setScreenSharePermitted(false));
+        store.dispatch(setLivekitConnected(false));
     }
-    tearingDown = true;
-    try {
-        const lk = activeLiveKit;
-        const c = activeClient;
-        activeLiveKit = null;
-        activeClient = null;
-
-        // UI must observe disconnect synchronously; socket teardown happens after.
-        stopHeartbeat();
-        clearOpenTalkStatus();
-        trackRegistry.clear();
-        if (activeStore) {
-            activeStore.dispatch(tracksReset());
-            activeStore.dispatch(participantsReset());
-            activeStore.dispatch(setMicEnabled(false));
-            activeStore.dispatch(setCamEnabled(false));
-            activeStore.dispatch(setScreenShareEnabled(false));
-            activeStore.dispatch(setLivekitConnected(false));
-            activeStore.dispatch(disconnected());
-        }
-
-        if (lk) {
-            try {
-                await lk.disconnect();
-            } catch {
-                // already disconnecting
-            }
-        }
-
-        // A LiveKit drop leaves the socket joined; leave() closes it and no-ops when closed.
-        if (c) {
-            try {
-                await c.leave();
-            } catch {
-                // socket may already be closed
-            }
-        }
-    } finally {
-        tearingDown = false;
-    }
+    return lk;
 }
 
-function readLocalMediaState(store: AnyStore): LocalMediaState {
-    const state = store.getState();
-    return {mic: selectMicEnabled(state), cam: selectCamEnabled(state)};
+function disconnectQuietly(lk: LiveKitRoom | null): void {
+    lk?.disconnect().catch(() => { /* already disconnecting */ });
+}
+
+type CallTarget = {channelID: string; roomID: string};
+
+// Safe to overlap: each call releases only what was active when it started.
+// next goes straight to connecting another call; keepSession holds the call in reconnecting for the rejoin loop.
+async function tearDownActiveConference(opts: {next?: CallTarget; keepSession?: boolean} = {}): Promise<void> {
+    const c = activeClient;
+    activeClient = null;
+    currentMediaIntent = null;
+    if (!opts.keepSession) {
+        const channel = activeConferenceChannelID();
+        const room = activeConferenceRoomID();
+        if (room !== undefined) {
+            releaseJoinClaim(joinRequestKey(channel ?? '', room));
+        }
+    }
+
+    // UI must observe disconnect synchronously; socket teardown happens after.
+    stopHeartbeat();
+    clearOutgoingRing();
+    clearOpenTalkStatus();
+    const lk = releaseMedia(activeStore);
+    if (activeStore) {
+        activeStore.dispatch(participantsReset());
+        activeStore.dispatch(waitingRoomSet([]));
+        activeStore.dispatch(consentReset());
+
+        // A ring ignored during the call must not surface in the idle ring prompt once it ends.
+        activeStore.dispatch(incomingCallsExpired({now: Date.now()}));
+        activeStore.dispatch(teardownSessionAction(opts));
+    }
+
+    // leave() drops the signaling listeners before anything here yields, so no
+    // late frame of this client reaches the store. It no-ops on a closed socket.
+    if (c) {
+        try {
+            await c.leave();
+        } catch {
+            // socket may already be closed
+        }
+    }
+    if (lk) {
+        try {
+            await lk.disconnect();
+        } catch {
+            // already disconnecting
+        }
+    }
 }
 
 function cancelPendingRejoin(): void {
-    const rejoin = pendingRejoin;
-    pendingRejoin = null;
+    const target = rejoinTarget();
+    cancelRejoin();
+    if (target) {
+        releaseJoinClaim(joinRequestKey(target.channelID, target.roomID));
+    }
     pendingMediaRestore = null;
-    if (rejoin?.timer !== undefined) {
-        clearTimeout(rejoin.timer);
-    }
+    pendingViewRestore = null;
 }
 
-function runRejoinAttempt(rejoin: PendingRejoin): void {
-    const proceed = () => {
-        if (pendingRejoin !== rejoin) {
-            return;
-        }
-        rejoin.attempt += 1;
-        rejoin.store.dispatch(setReconnectAttempt(rejoin.attempt));
-        establishConference(rejoin.roomID, rejoin.channelID, rejoin.displayName, rejoin.store, {notifyOnFailure: false}).then((joined) => {
-            if (pendingRejoin !== rejoin) {
-                return;
-            }
-            if (joined) {
-                pendingRejoin = null;
-                return;
-            }
-            if (rejoin.attempt >= REJOIN_MAX_ATTEMPTS) {
-                pendingRejoin = null;
-                rejoin.store.dispatch(setReconnectAttempt(0));
-                rejoin.store.dispatch(noticeSet({
-                    kind: 'error',
-                    message: t({de: 'Verbindung konnte nicht wiederhergestellt werden', en: 'Could not restore the meeting connection'}),
-                }));
-                return;
-            }
-            rejoin.timer = setTimeout(() => {
-                rejoin.timer = undefined;
-                runRejoinAttempt(rejoin);
-            }, REJOIN_DELAY_MS);
-        }).catch((e: unknown) => {
-            // A terminal close ends the meeting for good; stop retrying and say so.
-            if (pendingRejoin !== rejoin || !(e instanceof TerminalCloseError)) {
-                return;
-            }
-            pendingRejoin = null;
-            rejoin.store.dispatch(setReconnectAttempt(0));
-            rejoin.store.dispatch(noticeSet({kind: 'error', message: e.message}));
-        });
-    };
-    if (rejoin.after) {
-        rejoin.after.then(proceed);
-    } else {
-        proceed();
-    }
-}
-
-function beginRejoin(roomID: string, channelID: string, displayName: string,
-    store: AnyStore, media: LocalMediaState, after?: Promise<void>): void {
-    cancelPendingRejoin();
-    pendingMediaRestore = media;
-    const rejoin: PendingRejoin = {roomID, channelID, displayName, store, attempt: 0, after};
-    pendingRejoin = rejoin;
-    runRejoinAttempt(rejoin);
-}
+const JOIN_FAILED = {de: 'Beitritt zum Anruf fehlgeschlagen', en: 'Could not join the call'};
 
 export function setActiveStore(store: AnyStore): void {
     activeStore = store;
 }
 
+// signalingURL carries a single-use token from an earlier REST call; without it the join fetches one.
 export async function startConferenceConnection(
     roomID: string,
     channelID: string,
     displayName: string,
     store: AnyStore,
-): Promise<void> {
-    // A manual join supersedes an in-flight rejoin; its client must be torn
-    // down first or the join below would silently no-op.
+    signalingURL?: string,
+): Promise<boolean> {
+    // A manual join supersedes an in-flight rejoin and any retry offer of an earlier one; the
+    // rejoin's client must be torn down first or the join below would silently no-op.
     const rejoining = selectReconnectAttempt(store.getState()) > 0;
     cancelPendingRejoin();
+    resetDrops();
     store.dispatch(setReconnectAttempt(0));
+    clearFailedOffer(store);
     if (rejoining && activeClient) {
         await tearDownActiveConference();
     }
     try {
-        await establishConference(roomID, channelID, displayName, store, {notifyOnFailure: true});
+        return await establishConference(roomID, channelID, displayName, store, {notifyOnFailure: true, signalingURL});
     } catch (e: unknown) {
-        if (e instanceof TerminalCloseError) {
-            store.dispatch(noticeSet({kind: 'error', message: e.message}));
+        if (e instanceof SessionEndedError) {
+            store.dispatch(noticeSet(endedNotice(e.reason)));
+        } else {
+            reportJoinFailure(store.dispatch, JOIN_FAILED, e, {channelID, roomID});
         }
+        return false;
     }
 }
 
-// Thrown when a non-recoverable close ends the join: stops the loop, reports terminally.
-class TerminalCloseError extends Error {}
+function isSameSession(store: AnyStore, roomID: string | undefined, generation: number): boolean {
+    return sessionGeneration === generation && selectRoomID(store.getState()) === roomID;
+}
 
-// Resolves true on 'connected', false on failure or cancellation; rejoin attempts report through their loop.
+// Fetches the new join before leaving the live call, so a refused join leaves the user where they are.
+export async function switchConference(roomID: string, channelID: string, displayName: string, store: AnyStore): Promise<boolean> {
+    const sourceRoomID = selectRoomID(store.getState());
+    const generation = sessionGeneration;
+    let signalingURL: string;
+    try {
+        signalingURL = (await joinMeeting(roomID, channelID, getOrCreateDeviceSecret(selectCurrentUserId(store.getState())!))).websocket_url;
+    } catch (e: unknown) {
+        if (!isSameSession(store, sourceRoomID, generation)) {
+            return false;
+        }
+        reportJoinFailure(store.dispatch, {de: 'Wechsel fehlgeschlagen, du bleibst im aktuellen Anruf', en: 'Could not switch, you stay in the current call'}, e, {channelID, roomID});
+        return false;
+    }
+    if (!isSameSession(store, sourceRoomID, generation)) {
+        return false;
+    }
+
+    // Straight from the old call to connecting this one: an idle moment would show this very ring in the idle ring prompt.
+    // Not awaited: the old call is released at once, and its media disconnect can outlast the 30 s signaling token.
+    leaveActiveConference({channelID, roomID});
+    return startConferenceConnection(roomID, channelID, displayName, store, signalingURL);
+}
+
+const rejoinAttempt = (target: RejoinTarget) => establishConference(target.roomID, target.channelID, target.displayName, target.store, {notifyOnFailure: false, rejoin: true});
+
+// Resolves true on 'connected', false when cancelled or another call is active.
+// Rejects with what made the join fail; the caller reports it.
 async function establishConference(
     roomID: string,
     channelID: string,
     displayName: string,
     store: AnyStore,
-    opts: {notifyOnFailure: boolean},
+    opts: {notifyOnFailure: boolean; signalingURL?: string; rejoin?: boolean},
 ): Promise<boolean> {
     if (activeClient) {
         return false;
     }
     setActiveStore(store);
-    const client = new OpenTalkConferenceClient('');
+    const client = new OpenTalkConferenceClient();
     activeClient = client;
+    if (!opts.rejoin) {
+        sessionGeneration += 1;
+    }
+    let joinSettled = false;
 
-    const rejoinAfterDrop = () => {
-        // Capture media intent before teardown wipes it, keep the resumption
-        // token alive, and register the rejoin so a racing leave can cancel it.
-        const mediaWanted = readLocalMediaState(store);
-        client.markUnexpectedDrop();
-        const teardown = tearDownActiveConference();
-        beginRejoin(roomID, channelID, displayName, store, mediaWanted, teardown);
+    const rejoinAfterDrop = (restore?: LocalMediaState | null) => {
+        let mediaRestore: LocalMediaState | null;
+        if (restore === undefined) {
+            // A pending intent carries the pre-release media state; only a live room is read from Redux.
+            mediaRestore = currentMediaIntent ? currentMediaIntent.restore : readLocalMediaState(store);
+        } else {
+            mediaRestore = restore;
+        }
+
+        // Capture media intent and view before the reconnecting state collapses them and register
+        // the rejoin so a racing leave can cancel it.
+        const session = selectSession(store.getState());
+        const view = {expanded: session.expanded, minimized: session.minimized, pinnedParticipantId: session.pinnedParticipantId, joinedAt: session.joinedAt};
+        const teardown = tearDownActiveConference({keepSession: true});
+        pendingMediaRestore = mediaRestore;
+        pendingViewRestore = view;
+        startRejoin({roomID, channelID, displayName, store}, rejoinAttempt, teardown);
     };
+
+    const giveUpAfterDrops = () => {
+        // Teardown dispatches the session reset synchronously before its first await.
+        tearDownActiveConference();
+        reportDropsExhausted(store, channelID, roomID);
+    };
+
+    // LiveKit gave up while signaling stays: fresh credentials restore media
+    // without a new signaling session; failing that, rejoin from scratch.
+    const recoverMedia = (intent: MediaIntent) => {
+        currentMediaIntent = intent;
+        disconnectQuietly(releaseMedia(store));
+        client.requestLivekitAccess().
+            then((access) => {
+                if (activeClient !== client) {
+                    return;
+                }
+                launchLiveKit(access, store, {
+                    intent,
+                    onDrop: mediaDropped,
+                    onConnectFailure: () => rejoinAfterDrop(intent.restore),
+                });
+            }).
+            catch(() => {
+                // Sent to the waiting room meanwhile: readmission brings fresh credentials.
+                if (activeClient === client && selectSessionStatus(store.getState()) !== 'waiting') {
+                    rejoinAfterDrop(intent.restore);
+                }
+            });
+    };
+    const mediaDropped = (intent: MediaIntent) => (noteDrop() ? recoverMedia(intent) : giveUpAfterDrops());
 
     client.on('connected', (data) => {
         // Moderation rights: ownership or moderator role at join; promotions arrive via role_updated.
-        const localUser = data.participants[0];
-        const isModerator = data.isHost === true || localUser?.role === 'moderator';
-        const localParticipantId = localUser?.id;
+        const isModerator = data.isRoomOwner || data.self.role === 'moderator';
+        const participants = [data.self, ...data.peers];
+        const restore = pendingViewRestore;
+        pendingViewRestore = null;
+        const pinStillHere = participants.some((p) => p.id === restore?.pinnedParticipantId);
 
         store.dispatch(connected({
-            participantCount: data.participants.length,
+            participantCount: participants.length,
+            joinedAt: restore?.joinedAt ?? Date.now(),
             isHost: isModerator,
-            isRoomOwner: data.isHost === true,
-            localParticipantId,
+            isRoomOwner: data.isRoomOwner,
+            localParticipantId: data.self.id,
+            raiseHandsEnabled: data.raiseHandsEnabled,
+            view: restore ? {expanded: restore.expanded, minimized: restore.minimized, pinnedParticipantId: pinStillHere ? restore.pinnedParticipantId : undefined} : undefined,
         }));
+        syncOutgoingRing(store);
 
         store.dispatch(participantsBulkSet({
-            participants: data.participants.map(toParticipantInfo),
+            participants: participants.map(toParticipantInfo),
         }));
+        store.dispatch(waitingRoomSet(data.waitingRoom));
 
-        // Some OpenTalk builds inline livekit credentials in joinSuccess; most send a separate frame.
-        if (data.livekit?.url && data.livekit?.token) {
-            bringUpLiveKit(data.livekit.url, data.livekit.token, store, rejoinAfterDrop, opts.notifyOnFailure);
+        // Joining through the post or the toast answers a ring for this call too.
+        store.dispatch(incomingCallCleared({channelID, roomID}));
+        if (data.consent) {
+            store.dispatch(consentStateSet(data.consent));
         }
 
-        startHeartbeat(channelID);
+        const mediaRestore = pendingMediaRestore;
+        pendingMediaRestore = null;
+        const mediaIntent: MediaIntent = {joinMuted: data.joinMutedAndCameraOff, restore: mediaRestore};
+        currentMediaIntent = mediaIntent;
+        if (data.livekit) {
+            launchLiveKit(data.livekit, store, {
+                intent: mediaIntent,
+                onDrop: mediaDropped,
+                onConnectFailure: () => {
+                    // The OpenTalk session stays up, so nothing else tells the user media is
+                    // dead. Silent for auto-rejoin attempts; their loop reports once.
+                    if (opts.notifyOnFailure) {
+                        store.dispatch(noticeSet({
+                            kind: 'error',
+                            message: t({
+                                de: 'Keine Medienverbindung zum Anruf. Audio und Video funktionieren nicht. Verlasse den Anruf und tritt erneut bei.',
+                                en: 'No media connection to the call. Audio and video will not work. Leave the call and join again.',
+                            }),
+                        }));
+                    }
+                },
+            });
+        }
+
+        startHeartbeat(channelID, roomID, (err) => reportFailure(store.dispatch, {de: 'Mattermost kann den Anruf nicht mehr aktiv halten', en: 'Mattermost can no longer keep the call alive'}, err));
         setOpenTalkStatus();
-
-        // Raise-hands is OFF per room; moderators enable it so raiseHand works.
-        if (isModerator) {
-            client.enableRaiseHands();
-        }
     });
-    client.on('livekit_credentials', ({url, token}) => {
-        if (activeLiveKit) {
-            // Already up via the joinSuccess fallback; re-credentialing would drop publications.
+    client.on('waiting', () => {
+        if (activeClient !== client) {
             return;
         }
-        bringUpLiveKit(url, token, store, rejoinAfterDrop, opts.notifyOnFailure);
+        if (joinSettled) {
+            // A moderator moved us back: the socket stays, LiveKit access is revoked.
+            disconnectQuietly(releaseMedia(store));
+            store.dispatch(participantsReset());
+            store.dispatch(waitingRoomSet([]));
+            store.dispatch(consentReset());
+            store.dispatch(noticeSet({kind: 'info', message: t({de: 'Ein Moderator hat dich in den Warteraum verschoben', en: 'A moderator moved you to the waiting room'})}));
+        }
+        store.dispatch(waitingForAdmission());
     });
     client.on('participant_joined', (p) => {
         store.dispatch(participantsChanged({participantCount: client.getParticipants().length}));
+        syncOutgoingRing(store);
         store.dispatch(participantAdded({participant: toParticipantInfo(p)}));
+    });
+    client.on('waiting_room_changed', (participants) => {
+        store.dispatch(waitingRoomSet(participants));
     });
     client.on('hand_raised', ({participantId}) => {
         store.dispatch(handRaised({participantID: participantId}));
@@ -324,14 +413,17 @@ async function establishConference(
     });
     client.on('raise_hands_toggled', ({enabled}) => {
         store.dispatch(setRaiseHandsEnabled(enabled));
-    });
-    client.on('force_muted', () => {
-        // Server-side force-mute via RoomService; sync button, release the device.
-        if (!activeLiveKit) {
-            return;
+        if (!enabled) {
+            store.dispatch(allHandsLowered());
         }
-        activeLiveKit.disableMic().catch(() => { /* already muted / no track */ });
-        store.dispatch(setMicEnabled(false));
+    });
+    client.on('muted', () => {
+        // LiveKit already muted the track server-side; release the device and sync the button.
+        const lk = activeLiveKit;
+        if (lk?.isMicEnabled()) {
+            setLocalMic(lk, store, false).catch(() => { /* track already gone */ });
+        }
+        store.dispatch(noticeSet({kind: 'info', message: t({de: 'Ein Moderator hat dein Mikrofon stummgeschaltet', en: 'A moderator muted your microphone'})}));
     });
     client.on('role_updated', ({participantId, newRole}) => {
         store.dispatch(participantRoleChanged({id: participantId, role: newRole}));
@@ -339,241 +431,128 @@ async function establishConference(
             store.dispatch(setIsHost(newRole === 'moderator'));
         }
     });
+    client.on('consent_required', (data) => {
+        store.dispatch(consentRequired(data));
+        holdMediaForConsent(activeLiveKit, store);
+    });
+    client.on('consent_given', () => {
+        store.dispatch(consentGiven());
+        restoreConsentHeldMedia(activeLiveKit, store);
+    });
+    client.on('command_error', ({error}) => {
+        store.dispatch(noticeSet({kind: 'error', message: commandErrorMessage(error)}));
+    });
     client.on('participant_left', ({id}) => {
         store.dispatch(participantsChanged({participantCount: client.getParticipants().length}));
         store.dispatch(participantRemoved({id}));
     });
-    let connectErrorDispatched = false;
-    const dispatchConnectError = (message: string) => {
-        if (connectErrorDispatched) {
-            return;
-        }
-        connectErrorDispatched = true;
-        store.dispatch(connectError({error: message}));
-
-        // Teardown hides the widget, so surface the error here; rejoin attempts stay silent.
-        if (opts.notifyOnFailure) {
-            store.dispatch(noticeSet({
-                kind: 'error',
-                message: `${t({de: 'Meeting-Beitritt fehlgeschlagen', en: 'Could not join the meeting'})}: ${message}`,
-            }));
-        }
-    };
-    let joinSettled = false;
-    let terminalCloseDuringJoin = false;
-
     client.on('closed', (data) => {
-        // Stale events must not touch state that may belong to a newer call.
-        if (activeClient !== client) {
+        // Stale events must not touch state that may belong to a newer call,
+        // and a join-phase close rejects connect(), whose catch owns reporting.
+        if (activeClient !== client || !joinSettled) {
             return;
         }
-        if (!joinSettled) {
-            // The join-phase close rejects connect(); its catch owns reporting
-            // and needs the final-vs-transient classification.
-            terminalCloseDuringJoin = !data.recoverable;
-            return;
-        }
-
         if (data.recoverable) {
-            rejoinAfterDrop();
+            if (noteDrop()) {
+                rejoinAfterDrop();
+            } else {
+                giveUpAfterDrops();
+            }
             return;
         }
-        tearDownActiveConference().finally(() => {
-            store.dispatch(noticeSet({
-                kind: 'error',
-                message: t({de: 'Die Meetingverbindung wurde beendet', en: 'The meeting connection was closed'}),
-            }));
-        });
-    });
-    client.on('error', (err) => {
-        // Every socket error is followed by a classified close; once joined,
-        // that close owns reporting — an error here would mislabel a drop.
-        if (activeClient !== client || joinSettled) {
-            return;
-        }
+        const actions = terminalCloseActions(store, {reason: data.reason, channelID, roomID, initiatedEnd: endingRoomID === roomID});
 
-        // Dispatch after teardown or disconnected() wipes it in the same tick.
-        tearDownActiveConference().finally(() => dispatchConnectError(err.message));
+        // Teardown resets the session before its first await; these land before a later meeting_ended outcome notice.
+        tearDownActiveConference();
+        actions.forEach((action) => store.dispatch(action));
     });
 
-    store.dispatch(connectStarted({channelID, roomID}));
+    // A rejoin attempt keeps the session in reconnecting until it succeeds or the loop gives up.
+    if (!opts.rejoin) {
+        store.dispatch(connectStarted({channelID, roomID}));
+    }
 
     try {
-        await client.connect(roomID, channelID, displayName, getOrCreateDeviceSecret());
+        await client.connect(roomID, channelID, displayName, getOrCreateDeviceSecret(selectCurrentUserId(store.getState())!), opts.signalingURL);
         joinSettled = true;
         return true;
-
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    } catch (e: any) {
+    } catch (e: unknown) {
         // A superseded attempt (manual join took over) must stay fully inert.
         if (activeClient !== client) {
             return false;
         }
-        await tearDownActiveConference();
+        await tearDownActiveConference(opts.rejoin ? {keepSession: true} : {});
         if (e instanceof JoinCancelledError) {
             return false;
         }
-        if (terminalCloseDuringJoin) {
-            throw new TerminalCloseError(t({de: 'Die Meetingverbindung wurde beendet', en: 'The meeting connection was closed'}));
-        }
-        dispatchConnectError(e?.message ?? String(e));
-        return false;
+        throw e;
     }
 }
 
-function bringUpLiveKit(url: string, token: string, store: AnyStore, onMediaDrop: () => void, notifyOnFailure: boolean): void {
-    const lk = new LiveKitRoom();
-    activeLiveKit = lk;
+interface LaunchOptions {
+    intent: MediaIntent;
+    onDrop: (intent: MediaIntent) => void;
+    onConnectFailure: () => void;
+}
 
-    lk.on('connected', () => {
-        // Restore the pre-drop camera; the mic only if mute-on-join permits.
-        // Screen share is never restored (browsers require a user gesture).
-        const restore = pendingMediaRestore;
-        pendingMediaRestore = null;
-        const publishMic = restore ? restore.mic && !getMuteOnJoin() : !getMuteOnJoin();
-
-        if (publishMic) {
-            // Publish before surfacing connected so a racing user toggle cannot double-publish.
-            lk.enableMic().
-                then(() => {
-                    store.dispatch(setMicEnabled(true));
-                }).
-                catch((err: Error) => {
-                    // Mic-permission denial just leaves us muted; no need to crash.
-                    // eslint-disable-next-line no-console
-                    console.warn('[opentalk] enableMic failed:', err.message);
-                }).
-                finally(() => {
-                    store.dispatch(setLivekitConnected(true));
-                });
-        } else {
-            store.dispatch(setLivekitConnected(true));
-        }
-
-        if (!restore?.cam) {
-            return;
-        }
-        lk.enableCam().
-            then(() => {
-                registerLocalCamTrack(store, lk);
-                store.dispatch(setCamEnabled(true));
-            }).
-            catch((err: Error) => {
-                // eslint-disable-next-line no-console
-                console.warn('[opentalk] enableCam failed:', err.message);
-            });
-    });
-
-    lk.on('disconnected', () => {
-        // Teardown nulls activeLiveKit first; only an unexpected drop sees it.
-        if (activeLiveKit !== lk) {
-            return;
-        }
-        onMediaDrop();
-    });
-
-    // Screen share is also kind:'video'; branch on source or it overwrites the camera tile.
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const trackKindOf = (sub: any): TrackKind => {
-        if (sub.track?.kind === 'audio') {
-            return 'audio';
-        }
-        const source = sub.publication?.source ?? sub.track?.source;
-        if (source === 'screen_share' || source === 'screenShare' || source === 'screen-share') {
-            return 'screen';
-        }
-        return 'video';
-    };
-
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    lk.on('track_subscribed', (sub: any) => {
-        const trackId: string = sub.publication?.trackSid ?? sub.track?.sid;
-        if (!trackId) {
-            return;
-        }
-        trackRegistry.register(trackId, sub.track);
-        store.dispatch(trackSubscribed({
-            participantId: participantIdFromIdentity(sub.participant.identity),
-            kind: trackKindOf(sub),
-            trackId,
-        }));
-    });
-
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    lk.on('track_unsubscribed', (sub: any) => {
-        const trackId: string = sub.publication?.trackSid ?? sub.track?.sid;
-        if (trackId) {
-            trackRegistry.unregister(trackId);
-        }
-        store.dispatch(trackUnsubscribed({
-            participantId: participantIdFromIdentity(sub.participant.identity),
-            kind: trackKindOf(sub),
-        }));
-    });
-
-    lk.on('active_speakers_changed', (speakers: unknown) => {
-        store.dispatch(activeSpeakersChanged({speakers: speakers as string[]}));
-        store.dispatch(speakingChanged({speakers: speakers as string[]}));
-    });
-
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    lk.on('track_muted', (data: any) => {
-        const source = data?.source as string | undefined;
-        if (source === 'microphone') {
-            store.dispatch(participantMediaChanged({id: data.participantId, muted: data.muted}));
-
-            // Server-side force-mute of our own track drives the mic button even
-            // when the force_muted signaling frame never arrives. Idempotent
-            // with the user's own mute.
-            if (data.muted && data.participantId === lk.getLocalIdentity()) {
-                store.dispatch(setMicEnabled(false));
-            }
-        } else if (source === 'camera') {
-            store.dispatch(participantMediaChanged({id: data.participantId, cameraOff: data.muted}));
-        }
-    });
-
-    // OS share controls end the screen track outside our toggle path; clear
-    // the publication out of Redux and the registry.
-    lk.on('local_screen_share_ended', () => {
-        const trackId = localTrackId(lk, 'screen');
-        trackRegistry.unregister(trackId);
-        store.dispatch(trackUnsubscribed({participantId: lk.getLocalIdentity(), kind: 'screen'}));
-        store.dispatch(setScreenShareEnabled(false));
-    });
-
-    lk.connect(url, token).catch((err: Error) => {
-        if (activeLiveKit !== lk) {
-            return;
-        }
-        // eslint-disable-next-line no-console
-        console.warn('[opentalk] LiveKit connect failed:', err.message);
-        store.dispatch(setLivekitConnected(false));
-        activeLiveKit = null;
-
-        // The OpenTalk session stays up, so nothing else tells the user media is
-        // dead. Silent for auto-rejoin attempts; their loop reports once.
-        if (notifyOnFailure) {
+function launchLiveKit(access: LivekitAccess, store: AnyStore, opts: LaunchOptions): void {
+    currentMediaIntent = opts.intent;
+    bringUpLiveKit(access, store, {
+        ...opts,
+        activate: (lk) => {
+            activeLiveKit = lk;
+        },
+        isCurrent: (lk) => activeLiveKit === lk,
+        onIntentApplied: () => {
+            currentMediaIntent = null;
+        },
+        onTerminal: () => {
+            currentMediaIntent = null;
+            disconnectQuietly(releaseMedia(store));
             store.dispatch(noticeSet({
                 kind: 'error',
                 message: t({
-                    de: 'Keine Medienverbindung zum Meeting. Audio und Video funktionieren nicht — bitte verlassen und erneut beitreten.',
-                    en: 'No media connection to the meeting. Audio and video will not work — please leave and rejoin.',
+                    de: 'Die Medienverbindung zum Anruf wurde beendet. Audio und Video funktionieren nicht mehr. Verlasse den Anruf und tritt erneut bei.',
+                    en: 'The media connection to the call ended. Audio and video no longer work. Leave the call and join again.',
                 }),
             }));
-        }
+        },
     });
 }
 
-// Between rejoin attempts the session slice is idle and has dropped the channel; the pending rejoin still holds it.
 export function activeConferenceChannelID(): string | undefined {
-    return pendingRejoin?.channelID ?? selectChannelID(activeStore?.getState());
+    return rejoinTarget()?.channelID ?? selectChannelID(activeStore?.getState());
 }
 
-export async function leaveActiveConference(): Promise<void> {
+export function activeConferenceRoomID(): string | undefined {
+    return rejoinTarget()?.roomID ?? selectRoomID(activeStore?.getState());
+}
+
+export async function leaveActiveConference(next?: CallTarget): Promise<void> {
+    sessionGeneration += 1;
     cancelPendingRejoin();
+    resetDrops();
     activeStore?.dispatch(setReconnectAttempt(0));
-    await tearDownActiveConference();
+    await tearDownActiveConference(next ? {next} : {});
+}
+
+// Joins the call again after the automatic rejoin gave up.
+export function retryFailedConference(): void {
+    const store = activeStore;
+    if (store) {
+        retryFailedCall(store, (roomID, channelID) => {
+            startConferenceConnection(roomID, channelID, selectCurrentDisplayName(store.getState()), store);
+        });
+    }
+}
+
+// The room this tab is ending; the end's own meeting_ended must not close the socket its fallback needs.
+let endingRoomID: string | undefined;
+
+export function leaveEndedMeeting(roomID: string, ended?: MeetingEndedOutcome): void {
+    if (activeStore) {
+        leaveEndedMeetingFlow(activeStore, roomID, ended, endingRoomID === roomID, () => leaveActiveConference());
+    }
 }
 
 export async function endActiveMeeting(): Promise<void> {
@@ -583,25 +562,45 @@ export async function endActiveMeeting(): Promise<void> {
         return;
     }
     const channelID = selectChannelID(store.getState());
+    const roomID = selectRoomID(store.getState());
+    const generation = sessionGeneration;
+    const stillCurrent = () => isSameSession(store, roomID, generation);
 
-    // Kick everyone on the OpenTalk side first. Best-effort: never block teardown.
-    activeClient?.sendDebrief();
+    // The server deletes the OpenTalk event, which closes the room for every
+    // participant. Stay connected until then: the fallback needs the socket.
+    if (channelID) {
+        endingRoomID = roomID;
+        try {
+            // Dismiss everyone in-band where OpenTalk keeps the room; it survives until it idles out.
+            if (await endMeeting(channelID) === 'mattermost_only' && stillCurrent()) {
+                if (activeClient) {
+                    activeClient.debrief();
+                } else {
+                    store.dispatch(noticeSet({
+                        kind: 'error',
+                        message: t({
+                            de: 'Der Anruf ist in Mattermost beendet, in OpenTalk ist das Beenden aber fehlgeschlagen: Wer noch im OpenTalk-Raum ist, bleibt verbunden.',
+                            en: 'The call has ended in Mattermost, but ending it in OpenTalk failed: anyone still in the OpenTalk room stays connected.',
+                        }),
+                    }));
+                }
+            }
+        } catch (err) {
+            if (!stillCurrent()) {
+                return;
+            }
+            activeClient?.debrief();
 
-    await leaveActiveConference();
-    if (!channelID) {
-        return;
+            // The meeting may still run in Mattermost until the reaper, blocking a restart in the channel.
+            reportFailure(store.dispatch, {de: 'Der Anruf konnte nicht beendet werden', en: 'Failed to end the call'}, err);
+        } finally {
+            if (endingRoomID === roomID) {
+                endingRoomID = undefined;
+            }
+        }
     }
-    try {
-        await endMeeting(channelID);
-    } catch (err) {
-        // The server-side meeting stays "in progress" until the reaper; surface
-        // it so the user knows the channel is still blocked for a restart.
-        store.dispatch(noticeSet({
-            kind: 'error',
-            message: t({de: 'Meeting konnte nicht beendet werden', en: 'Failed to end the meeting'}),
-        }));
-        // eslint-disable-next-line no-console
-        console.warn('[opentalk] endActiveMeeting failed:', (err as Error).message);
+    if (stillCurrent()) {
+        await leaveActiveConference();
     }
 }
 
@@ -617,33 +616,30 @@ export function toggleMic(): Promise<void> {
         if (!activeLiveKit || !activeStore) {
             return;
         }
-        if (activeLiveKit.isMicEnabled()) {
-            await activeLiveKit.disableMic();
-            activeStore.dispatch(setMicEnabled(false));
-        } else {
-            await activeLiveKit.enableMic();
-            activeStore.dispatch(setMicEnabled(true));
+        const lk = activeLiveKit;
+        const store = activeStore;
+        const enable = !lk.isMicEnabled();
+        if (enable && selectMicBlockedByConsent(store.getState())) {
+            store.dispatch(consentPromptOpened());
+            return;
+        }
+        try {
+            await setLocalMic(lk, store, enable);
+            if (enable) {
+                await holdMediaForConsent(lk, store);
+            }
+        } catch (err) {
+            if (enable) {
+                reportMediaFailure(store.dispatch, 'mic', err);
+            } else {
+                // eslint-disable-next-line no-console
+                console.warn('[opentalk] turning the mic off failed:', err);
+            }
         }
     })().finally(() => {
         micToggleInFlight = null;
     });
     return micToggleInFlight;
-}
-
-// Synthetic id: LiveKit's LocalTrack.sid is undefined until publication round-trips.
-function localTrackId(lk: LiveKitRoom, kind: 'video' | 'screen'): string {
-    return `local:${lk.getLocalIdentity()}:${kind}`;
-}
-
-// Publishes the enabled camera into registry and slice so self-view tiles
-// resolve a track; shared by toggle, device-change and rejoin paths.
-function registerLocalCamTrack(store: AnyStore, lk: LiveKitRoom): void {
-    if (!lk.camTrack) {
-        return;
-    }
-    const trackId = localTrackId(lk, 'video');
-    trackRegistry.register(trackId, lk.camTrack);
-    store.dispatch(trackSubscribed({participantId: lk.getLocalIdentity(), kind: 'video', trackId}));
 }
 
 export function toggleCam(): Promise<void> {
@@ -655,17 +651,24 @@ export function toggleCam(): Promise<void> {
             return;
         }
         const lk = activeLiveKit;
-        const localId = lk.getLocalIdentity();
-        if (lk.isCamEnabled()) {
-            const trackId = localTrackId(lk, 'video');
-            trackRegistry.unregister(trackId);
-            activeStore.dispatch(trackUnsubscribed({participantId: localId, kind: 'video'}));
-            await lk.disableCam();
-            activeStore.dispatch(setCamEnabled(false));
-        } else {
-            await lk.enableCam();
-            registerLocalCamTrack(activeStore, lk);
-            activeStore.dispatch(setCamEnabled(true));
+        const store = activeStore;
+        const enable = !lk.isCamEnabled();
+        if (enable && selectVideoBlockedByConsent(store.getState())) {
+            store.dispatch(consentPromptOpened());
+            return;
+        }
+        try {
+            await setLocalCam(lk, store, enable);
+            if (enable) {
+                await holdMediaForConsent(lk, store);
+            }
+        } catch (err) {
+            if (enable) {
+                reportMediaFailure(store.dispatch, 'cam', err);
+            } else {
+                // eslint-disable-next-line no-console
+                console.warn('[opentalk] turning the cam off failed:', err);
+            }
         }
     })().finally(() => {
         camToggleInFlight = null;
@@ -676,45 +679,14 @@ export function toggleCam(): Promise<void> {
 // Re-publish the active track against the newly-selected device. No-op if
 // not in a live call or if the device is not currently active.
 export async function applyMicDeviceChange(): Promise<void> {
-    if (!activeLiveKit || !activeStore) {
-        return;
-    }
-    if (!activeLiveKit.isMicEnabled()) {
-        return;
-    }
-    try {
-        await activeLiveKit.disableMic();
-        await activeLiveKit.enableMic();
-    } catch (err) {
-        // Re-enable failed (permission revoked, device unplugged, etc.); the
-        // mic is gone, so Redux must reflect that or the UI will show an
-        // active mic indicator without an actual stream.
-        activeStore.dispatch(setMicEnabled(false));
-        // eslint-disable-next-line no-console
-        console.warn('[opentalk] applyMicDeviceChange failed:', (err as Error).message);
+    if (activeLiveKit && activeStore) {
+        await reapplyMicDevice(activeLiveKit, activeStore);
     }
 }
 
 export async function applyCamDeviceChange(): Promise<void> {
-    if (!activeLiveKit || !activeStore) {
-        return;
-    }
-    const lk = activeLiveKit;
-    if (!lk.isCamEnabled()) {
-        return;
-    }
-    const localId = lk.getLocalIdentity();
-    const oldTrackId = localTrackId(lk, 'video');
-    try {
-        trackRegistry.unregister(oldTrackId);
-        activeStore.dispatch(trackUnsubscribed({participantId: localId, kind: 'video'}));
-        await lk.disableCam();
-        await lk.enableCam();
-        registerLocalCamTrack(activeStore, lk);
-    } catch (err) {
-        activeStore.dispatch(setCamEnabled(false));
-        // eslint-disable-next-line no-console
-        console.warn('[opentalk] applyCamDeviceChange failed:', (err as Error).message);
+    if (activeLiveKit && activeStore) {
+        await reapplyCamDevice(activeLiveKit, activeStore);
     }
 }
 
@@ -733,58 +705,38 @@ async function doToggleScreenShare(): Promise<void> {
         return;
     }
     const lk = activeLiveKit;
-    const localId = lk.getLocalIdentity();
     if (lk.isScreenShareEnabled()) {
-        const trackId = localTrackId(lk, 'screen');
-        trackRegistry.unregister(trackId);
-        activeStore.dispatch(trackUnsubscribed({participantId: localId, kind: 'screen'}));
-        await lk.disableScreenShare();
-        activeStore.dispatch(setScreenShareEnabled(false));
-    } else {
-        try {
-            let usedGetDisplayMedia = false;
-            try {
-                const stream = await navigator.mediaDevices.getDisplayMedia({video: true, audio: false});
-                await lk.enableScreenShareFromStream(stream);
-                usedGetDisplayMedia = true;
-            } catch (gdmErr) {
-                if (!isElectron()) {
-                    throw gdmErr;
-                }
-                // eslint-disable-next-line no-console
-                console.warn('[opentalk] getDisplayMedia failed, trying Electron postMessage bridge', gdmErr);
-            }
-            if (!usedGetDisplayMedia) {
-                const sources = await getDesktopSources().catch((e: Error) => {
-                    // eslint-disable-next-line no-console
-                    console.warn('[opentalk] getDesktopSources failed:', e.message);
-                    throw e;
-                });
-                if (sources.length === 0) {
-                    // eslint-disable-next-line no-alert
-                    window.alert(t({de: 'Keine Bildschirme/Fenster verfügbar zum Teilen.', en: 'No screens or windows available to share.'}));
-                    return;
-                }
-                const sourceId = await pickScreenSource(sources);
-                if (!sourceId) {
-                    return;
-                }
-                const stream = await captureDesktopStream(sourceId);
-                await lk.enableScreenShareFromStream(stream);
-            }
-
-            const screenTrack = lk.getLocalScreenTrack();
-            if (screenTrack) {
-                const trackId = localTrackId(lk, 'screen');
-                trackRegistry.register(trackId, screenTrack);
-                activeStore.dispatch(trackSubscribed({participantId: localId, kind: 'screen', trackId}));
-            }
-            activeStore.dispatch(setScreenShareEnabled(true));
-        } catch (err) {
-            // eslint-disable-next-line no-console
-            console.warn('[opentalk] enableScreenShare failed:', (err as Error).message);
-        }
+        await stopLocalScreenShare(lk, activeStore);
+        return;
     }
+
+    // The shortcut bypasses the disabled button; without a grant LiveKit refuses the publish.
+    if (!selectScreenSharePermitted(activeStore.getState())) {
+        return;
+    }
+    if (selectVideoBlockedByConsent(activeStore.getState())) {
+        activeStore.dispatch(consentPromptOpened());
+    } else {
+        await startLocalScreenShare(lk, activeStore);
+        await holdMediaForConsent(lk, activeStore);
+    }
+}
+
+// Call straight from the click that asks for it: only a user gesture unblocks playback.
+export function resumeRemoteAudio(): void {
+    const lk = activeLiveKit;
+    const store = activeStore;
+    if (!lk || !store) {
+        return;
+    }
+    lk.startAudio().then(() => {
+        if (activeLiveKit === lk) {
+            store.dispatch(setAudioBlocked(false));
+        }
+    }, (err: unknown) => {
+        // eslint-disable-next-line no-console
+        console.warn('[opentalk] starting remote audio failed:', err);
+    });
 }
 
 // Runs an action against the live client; no-op when not in a meeting.
@@ -794,16 +746,19 @@ function withClient(fn: (client: OpenTalkConferenceClient) => void): void {
     }
 }
 
+// Keyboard shortcuts bypass the disabled hand button.
 export function raiseLocalHand(): void {
-    withClient((client) => client.raiseHand());
+    if (selectRaiseHandsEnabled(activeStore?.getState())) {
+        withClient((client) => client.raiseHand());
+    }
 }
 
 export function lowerLocalHand(): void {
     withClient((client) => client.lowerHand());
 }
 
-export function forceMute(participantId: string): void {
-    withClient((client) => client.forceMute([participantId]));
+export function mute(participantId: string): void {
+    withClient((client) => client.mute([participantId]));
 }
 
 export function muteAll(): void {
@@ -812,7 +767,7 @@ export function muteAll(): void {
     }
     const selfId = selectLocalParticipantId(activeStore?.getState());
     const others = activeClient.getParticipants().map((p) => p.id).filter((id) => id !== selfId);
-    activeClient.forceMute(others);
+    activeClient.mute(others);
 }
 
 export function kick(participantId: string): void {
@@ -824,15 +779,45 @@ export function ban(participantId: string): void {
 }
 
 export function grantModerator(participantId: string): void {
-    withClient((client) => client.grantModerator(participantId));
+    withClient((client) => client.updateRole(participantId, 'moderator'));
 }
 
 export function revokeModerator(participantId: string): void {
-    withClient((client) => client.revokeModerator(participantId));
+    withClient((client) => client.updateRole(participantId, 'user'));
 }
 
 export function resetHand(participantId: string): void {
     withClient((client) => client.resetRaisedHands(participantId));
+}
+
+export function lowerAllHands(): void {
+    withClient((client) => client.resetRaisedHands());
+}
+
+export function setRaiseHandsAllowed(allowed: boolean): void {
+    withClient((client) => (allowed ? client.enableRaiseHands() : client.disableRaiseHands()));
+}
+
+export function admitParticipant(participantId: string): void {
+    withClient((client) => client.accept(participantId));
+}
+
+export function admitAllWaiting(): void {
+    withClient((client) => client.admitAll());
+}
+
+export function agreeToConsent(): void {
+    if (!activeStore) {
+        return;
+    }
+    const {shown} = selectConsent(activeStore.getState());
+    withClient((client) => client.giveConsent(shown));
+    activeStore.dispatch(consentAgreed());
+}
+
+// Declining is local only: the protocol has no withdraw command, so media simply stays held.
+export function declineConsent(): void {
+    activeStore?.dispatch(consentDeclined());
 }
 
 export function grantScreenShare(participantId: string): void {
@@ -845,10 +830,15 @@ export function revokeScreenShare(participantId: string): void {
 
 // eslint-disable-next-line no-underscore-dangle, @typescript-eslint/naming-convention
 export function _reset(): void {
+    sessionGeneration += 1;
     cancelPendingRejoin();
+    resetDrops();
+    resetSessionFlow();
     activeClient = null;
     activeLiveKit = null;
+    currentMediaIntent = null;
     activeStore = null;
+    setConsentHeldMedia({mic: false, cam: false});
     stopHeartbeat();
 }
 

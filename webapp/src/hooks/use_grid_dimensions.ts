@@ -15,6 +15,15 @@ export function bestGridFit(count: number, width: number, height: number, gap: n
         return EMPTY;
     }
 
+    // Two participants sit side by side on a landscape stage instead of stacking in one column.
+    if (count === 2 && width > height) {
+        const cellWidth = (width - gap) / 2;
+        if (cellWidth > 0) {
+            const tileWidth = Math.min(cellWidth, height * aspect);
+            return {columns: 2, tileWidth, tileHeight: tileWidth / aspect};
+        }
+    }
+
     let best = EMPTY;
     for (let columns = 1; columns <= count; columns++) {
         const rows = Math.ceil(count / columns);
@@ -40,7 +49,7 @@ export function useGridDimensions(count: number, gap = 8): {containerRef: React.
 
     useEffect(() => {
         const node = containerRef.current;
-        if (!node || typeof ResizeObserver === 'undefined') {
+        if (!node) {
             return undefined;
         }
         const observer = new ResizeObserver((entries) => {

@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mattermost/mattermost/server/public/model"
 	"github.com/mattermost/mattermost/server/public/plugin/plugintest"
 	"github.com/mattermost/mattermost/server/public/plugin/plugintest/mock"
 	"github.com/stretchr/testify/assert"
@@ -18,9 +19,10 @@ import (
 // using the shared encKey from command_test.go.
 func encryptedUserInfo(t *testing.T, info *store.UserInfo) []byte {
 	t.Helper()
+	info.Issuer, info.ClientID = testIssuer, testClientID
 	raw, err := json.Marshal(info)
 	require.NoError(t, err)
-	enc, err := crypto.Encrypt(encKey, raw)
+	enc, err := crypto.Encrypt(encKey, raw, []byte(store.UserInfoKey(info.MattermostUserID)))
 	require.NoError(t, err)
 	return enc
 }
@@ -97,4 +99,17 @@ func TestInfo_Connected_DE(t *testing.T) {
 	resp, _ := h.Execute(mkArgs("u1", "/opentalk info"))
 	assert.Contains(t, resp.Text, "Verbunden als")
 	assert.Contains(t, resp.Text, "info-de@example.com")
+}
+
+func TestInfo_LookupFailureIsNotEchoed(t *testing.T) {
+	api := &plugintest.API{}
+	api.On("KVGet", mock.AnythingOfType("string")).Return([]byte(nil), &model.AppError{Message: "pq: connection refused to db-7.corp"})
+	api.On("LogWarn", "[opentalk] /opentalk info: loading the connection failed", "user", "u1", "err", mock.Anything).Return()
+	h := newHandler(api)
+
+	resp, _ := h.Execute(mkArgs("u1", "/opentalk info"))
+
+	assert.Contains(t, resp.Text, "try again")
+	assert.NotContains(t, resp.Text, "db-7.corp")
+	api.AssertExpectations(t)
 }
