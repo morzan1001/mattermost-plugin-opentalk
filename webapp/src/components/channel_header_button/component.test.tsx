@@ -1,4 +1,4 @@
-import {fireEvent, render, screen} from '@testing-library/react';
+import {act, fireEvent, render, screen} from '@testing-library/react';
 import type {ReactElement} from 'react';
 import {Provider} from 'react-redux';
 import {createStore} from 'redux';
@@ -17,9 +17,13 @@ interface RenderOptions {
     channel?: {id: string; type?: string; name?: string; delete_at?: number} | null;
     profiles?: Record<string, object>;
     locale?: string;
+    popout?: boolean;
 }
 
 function renderButton(ui: ReactElement, opts: RenderOptions = {}) {
+    if (opts.popout) {
+        window.WebappUtils = {popouts: {isPopoutWindow: () => true}};
+    }
     const channel = opts.channel === undefined ? {id: 'ch-1', type: 'O'} : opts.channel;
     const channels = channel ? {[channel.id]: channel} : {};
     const store = createStore(() => ({
@@ -60,7 +64,7 @@ describe('CallButton', () => {
         const button = screen.getByTestId('opentalk-call-button');
 
         expect(button).toHaveTextContent('Start call');
-        expect(button).toHaveClass('call-button');
+        expect(button).toHaveClass('call-button', 'ot-call-button');
         expect(button).toHaveAttribute('type', 'button');
         expect(button).not.toBeDisabled();
         expect(button).not.toHaveAttribute('aria-disabled');
@@ -166,16 +170,26 @@ describe('CallButton', () => {
 describe('CallButtonDropdown', () => {
     afterEach(() => {
         delete window.WebappUtils;
+        jest.useRealTimers();
     });
 
-    it('renders the label with the channel sublabel', () => {
-        renderButton(<CallButtonDropdown/>, {plugin: activeInChannel});
+    it('renders the label with an OpenTalk sublabel distinct from Calls', () => {
+        renderButton(
+            <>
+                <CallButtonDropdown/>
+                <button type='button'>{'Start call In this channel'}</button>
+            </>,
+            {plugin: activeInChannel},
+        );
         const button = screen.getByTestId('opentalk-call-button-dropdown');
+        const calls = screen.getByRole('button', {name: 'Start call In this channel'});
 
         expect(button).toHaveClass('call-button-dropdown');
         expect(button).toHaveTextContent('Join call');
-        expect(button).toHaveTextContent('In this channel');
+        expect(button).toHaveTextContent('In this channel · OpenTalk');
         expect(button.querySelector('i')).toHaveClass('icon-phone');
+        expect(button).toHaveAccessibleName('Join call In this channel · OpenTalk');
+        expect(calls).toHaveAccessibleName('Start call In this channel');
     });
 
     it('shows progress and disables the menu entry while connecting', () => {
@@ -184,31 +198,101 @@ describe('CallButtonDropdown', () => {
 
         expect(button).toHaveTextContent('Starting call…');
         expect(button).toBeDisabled();
+        expect(button).toHaveClass('ot-call-button--connecting');
         expect(button.querySelector('.ot-call-button__spinner')).not.toBeNull();
     });
 
-    it('marks a blocked menu entry disabled and explains why', () => {
-        renderButton(<CallButtonDropdown/>, {channel: {id: 'ch-1', type: 'O', delete_at: 10}});
+    it.each([
+        [
+            'in this call',
+            {plugin: {session: {status: 'connected', channelID: 'ch-1'}}},
+            'You are already in this call.',
+        ],
+        [
+            'in a popout window',
+            {popout: true, plugin: activeInChannel},
+            'OpenTalk calls are only available in the main window.',
+        ],
+        [
+            'in an archived channel',
+            {channel: {id: 'ch-1', type: 'O', delete_at: 10}},
+            'OpenTalk calls are not available in archived channels.',
+        ],
+        [
+            'in a DM with a deactivated user',
+            {
+                channel: {id: 'dm-1', type: 'D', name: 'u1__u2'},
+                profiles: {u2: {username: 'bob', delete_at: 5}},
+            },
+            'OpenTalk calls are not available in direct messages with a deactivated user.',
+        ],
+    ] as Array<[string, RenderOptions, string]>)('keeps a blocked entry %s hoverable, focusable and clickable', (_name, opts, reason) => {
+        jest.useFakeTimers();
+        const hostClick = jest.fn();
+        renderButton(
+            <div onClick={hostClick}>
+                <CallButtonDropdown/>
+            </div>,
+            opts,
+        );
         const button = screen.getByTestId('opentalk-call-button-dropdown');
 
-        expect(button).toHaveClass('disabled');
         expect(button).toHaveAttribute('aria-disabled', 'true');
+        expect(button).not.toBeDisabled();
+        expect(button).toHaveClass('ot-call-button--blocked');
+        expect(button).not.toHaveClass('disabled');
+
         fireEvent.focus(button);
-        expect(screen.getByRole('tooltip')).toHaveTextContent('OpenTalk calls are not available in archived channels.');
+        expect(screen.getByRole('tooltip')).toHaveTextContent(reason);
+        fireEvent.blur(button);
+        expect(screen.queryByRole('tooltip')).toBeNull();
+
+        fireEvent.mouseEnter(button);
+        act(() => {
+            jest.advanceTimersByTime(400);
+        });
+        expect(screen.getByRole('tooltip')).toHaveTextContent(reason);
+        fireEvent.mouseLeave(button);
+        expect(screen.queryByRole('tooltip')).toBeNull();
+
+        fireEvent.click(button);
+        expect(hostClick).toHaveBeenCalledTimes(1);
     });
 });
 
 describe('CallButtonIcon and CallButtonText', () => {
-    it('names the icon-only mobile header button', () => {
+    it('names the icon-only mobile header button with OpenTalk', () => {
         renderButton(<CallButtonIcon/>, {plugin: activeInChannel});
 
-        expect(screen.getByText('Join call')).toHaveClass('ot-sr-only');
+        expect(screen.getByText('Join call · OpenTalk')).toHaveClass('ot-sr-only', 'ot-call-button-icon-label');
         expect(document.querySelector('i.icon-phone')).toHaveClass('ot-call-button-menu-icon');
     });
 
-    it('renders the label for the mobile channel menu', () => {
+    it('renders the OpenTalk label for the mobile channel menu', () => {
         renderButton(<CallButtonText/>, {plugin: activeInChannel});
+        expect(screen.getByText('Join call · OpenTalk')).toBeInTheDocument();
 
-        expect(screen.getByText('Join call')).toBeInTheDocument();
+        renderButton(<CallButtonText/>, {locale: 'de'});
+        expect(screen.getByText('Anruf starten · OpenTalk')).toBeInTheDocument();
+    });
+
+    it('keeps the mobile menu entry distinguishable from a Calls-style entry', () => {
+        renderButton(
+            <>
+                <li role='menuitem'>
+                    <div className='leading-element'>
+                        <CallButtonIcon/>
+                    </div>
+                    <div className='label-elements'>
+                        <span><CallButtonText/></span>
+                    </div>
+                </li>
+                <li role='menuitem'>{'Start call'}</li>
+            </>,
+        );
+        const items = screen.getAllByRole('menuitem');
+
+        expect(items[0]).toHaveAccessibleName(/Start call · OpenTalk/);
+        expect(items[1]).toHaveAccessibleName('Start call');
     });
 });

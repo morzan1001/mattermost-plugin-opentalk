@@ -27,6 +27,13 @@ const LABELS: Record<CallLabel, {de: string; en: string}> = {
     joining: {de: 'Anruf beitreten…', en: 'Joining call…'},
 };
 
+const MOBILE_LABELS: Record<CallLabel, {de: string; en: string}> = {
+    start: {de: 'Anruf starten · OpenTalk', en: 'Start call · OpenTalk'},
+    join: {de: 'Anruf beitreten · OpenTalk', en: 'Join call · OpenTalk'},
+    starting: {de: 'Anruf starten… · OpenTalk', en: 'Starting call… · OpenTalk'},
+    joining: {de: 'Anruf beitreten… · OpenTalk', en: 'Joining call… · OpenTalk'},
+};
+
 interface CallButtonView {
     visible: boolean;
     label: CallLabel;
@@ -79,7 +86,7 @@ function CallButton(): ReactElement | null {
         return null;
     }
     const reason = view.block ? t(callEntryBlockText(view.block)) : undefined;
-    const classes = ['style--none', 'call-button'];
+    const classes = ['style--none', 'call-button', 'ot-call-button'];
     if (view.busy) {
         classes.push('ot-call-button--connecting');
     } else if (view.block) {
@@ -123,7 +130,7 @@ export function CallButtonDropdown(): ReactElement | null {
     if (view.busy) {
         classes.push('ot-call-button--connecting');
     } else if (view.block) {
-        classes.push('disabled');
+        classes.push('ot-call-button--blocked');
     }
 
     return withTooltip(
@@ -147,7 +154,7 @@ export function CallButtonDropdown(): ReactElement | null {
             )}
             <div>
                 <span className='call-button-label'>{t(LABELS[view.label])}</span>
-                <span className='call-button-dropdown-sublabel'>{t({de: 'In diesem Kanal', en: 'In this channel'})}</span>
+                <span className='call-button-dropdown-sublabel'>{t({de: 'In diesem Kanal · OpenTalk', en: 'In this channel · OpenTalk'})}</span>
             </div>
         </button>,
         reason,
@@ -168,7 +175,7 @@ export function CallButtonIcon(): ReactElement | null {
                 size={16}
                 className='ot-call-button-menu-icon'
             />
-            <span className='ot-sr-only'>{t(LABELS[view.label])}</span>
+            <span className='ot-sr-only ot-call-button-icon-label'>{t(MOBILE_LABELS[view.label])}</span>
         </>
     );
 }
@@ -179,7 +186,7 @@ export function CallButtonText(): ReactElement | null {
     if (!view.visible) {
         return null;
     }
-    return <>{t(LABELS[view.label])}</>;
+    return <>{t(MOBILE_LABELS[view.label])}</>;
 }
 
 export default CallButton;
