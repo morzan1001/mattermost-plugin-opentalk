@@ -22,6 +22,9 @@ export interface IncomingCall {
     hostUserID: string;
     hostName: string;
     receivedAt: number;
+
+    // Server ring identity, stable across channel- and user-scoped duplicate deliveries.
+    rungAt?: number;
     dismissed?: boolean;
 
     // The user tried to answer it; shown again after a failed attempt, it neither rings nor times out as a decline.
@@ -61,6 +64,10 @@ export function incomingCallsReducer(state: IncomingCallsState = initial, action
     switch (action.type) {
     case ACTION_TYPES.RECEIVED: {
         const {call} = action.payload as {call: IncomingCall};
+        const existing = state.byChannelID[call.channelID];
+        if (existing && call.rungAt !== undefined && existing.roomID === call.roomID && existing.rungAt === call.rungAt) {
+            return state;
+        }
         return {
             ...state,
             byChannelID: {

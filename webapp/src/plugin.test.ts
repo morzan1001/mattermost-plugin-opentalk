@@ -497,6 +497,41 @@ describe('Plugin', () => {
         expect(dispatchedReceived(s.dispatch)).toHaveLength(1);
     });
 
+    it('incoming_call handler ignores a duplicate delivery for the same room and rung_at', () => {
+        const s = setup();
+        (s.store.getState as jest.Mock).mockReturnValue(stateWith());
+        const handler = incomingHandler(s);
+
+        handler(foreignCallMsg({rung_at: 1700000000000}));
+        handler(foreignCallMsg({rung_at: 1700000000000}));
+
+        const received = dispatchedReceived(s.dispatch);
+        expect(received).toHaveLength(1);
+        expect(received[0][0].payload.call).toMatchObject({channelID: 'ch-1', roomID: 'room-1', rungAt: 1700000000000});
+    });
+
+    it('incoming_call handler delivers a genuine re-ring with a new rung_at', () => {
+        const s = setup();
+        (s.store.getState as jest.Mock).mockReturnValue(stateWith());
+        const handler = incomingHandler(s);
+
+        handler(foreignCallMsg({rung_at: 1700000000000}));
+        handler(foreignCallMsg({rung_at: 1700000000500}));
+
+        expect(dispatchedReceived(s.dispatch)).toHaveLength(2);
+    });
+
+    it('incoming_call handler keeps handling frames without rung_at', () => {
+        const s = setup();
+        (s.store.getState as jest.Mock).mockReturnValue(stateWith());
+        const handler = incomingHandler(s);
+
+        handler(foreignCallMsg());
+        handler(foreignCallMsg());
+
+        expect(dispatchedReceived(s.dispatch)).toHaveLength(2);
+    });
+
     it('incoming_call handler drops rings for calls hosted by myself', () => {
         const s = setup();
         (s.store.getState as jest.Mock).mockReturnValue(stateWith());

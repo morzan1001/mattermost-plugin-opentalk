@@ -84,6 +84,7 @@ interface IncomingCallMessage {
         room_id: string;
         host_user_id: string;
         host_name: string;
+        rung_at?: number;
         post_id?: string;
     };
 }
@@ -198,6 +199,7 @@ export default class Plugin {
                 }));
             },
         );
+        const seenRings = new Set<string>();
         registry.registerWebSocketEventHandler(
             `custom_${pluginId}_incoming_call`,
             (msg: IncomingCallMessage) => {
@@ -224,11 +226,27 @@ export default class Plugin {
                     return;
                 }
 
+                // DM/GM rings arrive channel-scoped and user-scoped; only a new rung_at is a new ring.
+                const ringKey = msg.data.rung_at === undefined ? undefined : `${msg.data.channel_id}:${msg.data.room_id}:${msg.data.rung_at}`;
+                if (ringKey !== undefined) {
+                    if (seenRings.has(ringKey)) {
+                        return;
+                    }
+                    seenRings.add(ringKey);
+                    if (seenRings.size > 200) {
+                        const oldest = seenRings.values().next().value;
+                        if (oldest !== undefined) {
+                            seenRings.delete(oldest);
+                        }
+                    }
+                }
+
                 store.dispatch(incomingCallReceived({
                     channelID: msg.data.channel_id,
                     roomID: msg.data.room_id,
                     hostUserID: msg.data.host_user_id,
                     hostName: msg.data.host_name,
+                    rungAt: msg.data.rung_at,
                     receivedAt: Date.now(),
                 }));
             },

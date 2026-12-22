@@ -61,6 +61,55 @@ describe('incomingCallsReducer', () => {
         expect(state.byChannelID[call1.channelID].dismissed).toBe(false);
     });
 
+    it('received — ignores a duplicate delivery for the same room and rung_at', () => {
+        const rung: IncomingCall = {...call1, rungAt: 5000};
+        const before = incomingCallsReducer(undefined, incomingCallReceived(rung));
+
+        const after = incomingCallsReducer(before, incomingCallReceived({
+            ...rung,
+            hostName: 'Alice Again',
+            receivedAt: rung.receivedAt + 5000,
+        }));
+
+        expect(after).toBe(before);
+        expect(after.byChannelID[call1.channelID].receivedAt).toBe(rung.receivedAt);
+    });
+
+    it('received — keeps a declined duplicate dismissed without resetting its deadline', () => {
+        const rung: IncomingCall = {...call1, rungAt: 5000};
+        let state = incomingCallsReducer(undefined, incomingCallReceived(rung));
+        state = incomingCallsReducer(state, incomingCallDismissed({channelID: call1.channelID}));
+
+        state = incomingCallsReducer(state, incomingCallReceived({...rung, receivedAt: rung.receivedAt + 5000}));
+
+        const stored = state.byChannelID[call1.channelID];
+        expect(stored.dismissed).toBe(true);
+        expect(stored.receivedAt).toBe(rung.receivedAt);
+        expect(incomingCallDeadline(stored)).toBe(rung.receivedAt + INCOMING_CALL_FRESHNESS_MS);
+    });
+
+    it('received — keeps an answered duplicate answered', () => {
+        const rung: IncomingCall = {...call1, rungAt: 5000};
+        let state = incomingCallsReducer(undefined, incomingCallReceived(rung));
+        state = incomingCallsReducer(state, incomingCallAnswered({channelID: call1.channelID, roomID: call1.roomID}));
+
+        state = incomingCallsReducer(state, incomingCallReceived({...rung, receivedAt: rung.receivedAt + 5000}));
+
+        expect(state.byChannelID[call1.channelID]).toMatchObject({answered: true, receivedAt: rung.receivedAt});
+    });
+
+    it('received — starts a new ring for a changed rung_at', () => {
+        const first: IncomingCall = {...call1, rungAt: 5000};
+        let state = incomingCallsReducer(undefined, incomingCallReceived(first));
+        state = incomingCallsReducer(state, incomingCallDismissed({channelID: call1.channelID}));
+        state = incomingCallsReducer(state, incomingCallAnswered({channelID: call1.channelID, roomID: call1.roomID}));
+
+        state = incomingCallsReducer(state, incomingCallReceived({...call1, rungAt: 6000, receivedAt: 9000}));
+
+        expect(state.byChannelID[call1.channelID]).toMatchObject({rungAt: 6000, receivedAt: 9000, dismissed: false});
+        expect(state.byChannelID[call1.channelID].answered).toBeUndefined();
+    });
+
     it('dismissed — flips the dismissed flag to true', () => {
         let state = incomingCallsReducer(undefined, incomingCallReceived(call1));
         state = incomingCallsReducer(state, incomingCallDismissed({channelID: call1.channelID}));
