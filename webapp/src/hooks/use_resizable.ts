@@ -1,7 +1,7 @@
 import {useState, useRef, useCallback, useEffect, useLayoutEffect} from 'react';
 import type React from 'react';
 
-import {lockPointerInteraction} from './use_draggable';
+import {lockPointerGesture} from './use_draggable';
 
 export interface ResizeHandle {
     onPointerDown: (e: React.PointerEvent) => void;
@@ -138,11 +138,15 @@ export function useResizable(opts: ResizeOpts): UseResizableResult {
             if (e.button !== 0 || resizeStartRef.current) {
                 return;
             }
+            const unlock = lockPointerGesture('ew-resize');
+            if (!unlock) {
+                return;
+            }
             e.preventDefault();
             const startPointerX = e.pageX;
             resizeStartRef.current = {pointerX: startPointerX, startWidth: widthRef.current};
             setIsResizing(true);
-            unlockRef.current = lockPointerInteraction('ew-resize');
+            unlockRef.current = unlock;
 
             const widthAt = (ev: MouseEvent) => {
                 const start = resizeStartRef.current;

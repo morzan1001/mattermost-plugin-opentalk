@@ -99,7 +99,7 @@
     display: flex;
     align-items: center;
     gap: var(--ot-space-2);
-    padding: var(--ot-space-2) 36px 12px 12px;
+    padding: var(--ot-space-2) 12px 12px;
 }
 
 .ot-mini-bar__status-text {
@@ -185,7 +185,7 @@
     --ot-tile-bg: var(--ot-hover-bg);
     --ot-tile-fg: var(--ot-text);
     --ot-tile-ring: var(--ot-accent-live-bg);
-    --ot-tile-label-bg: rgba(var(--center-channel-color-rgb), 0.72);
+    --ot-tile-label-bg: rgba(var(--center-channel-color-rgb), 0.8);
     --ot-tile-label-fg: var(--center-channel-bg);
 }
 

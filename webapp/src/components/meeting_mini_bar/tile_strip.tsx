@@ -8,6 +8,7 @@ import * as trackRegistry from '../../conference/livekit/track_registry';
 import {useAttachTrack} from '../../hooks/use_attach_track';
 import {WIDGET_DEFAULT_WIDTH} from '../../hooks/use_draggable';
 import type {ParticipantInfo} from '../../store/slice_participants';
+import {useT} from '../../util/i18n';
 import {initialsOf} from '../../util/initials';
 import {selectIsSpeaking, selectParticipantOrder, selectParticipantsById, selectTracksPerParticipant, selectLocalParticipantId} from '../../util/selectors';
 import type {ControlsTone} from '../controls_bar/component';
@@ -56,14 +57,18 @@ const VideoTile: React.FC<{trackId: string; participantId: string}> = ({trackId,
 
 const Tile: React.FC<{participant: ParticipantInfo; videoTrackId?: string}> = ({participant, videoTrackId}) => {
     const isSpeaking = useSelector((state: GlobalState) => selectIsSpeaking(state, participant.id));
+    const t = useT();
 
     // A muted camera keeps its subscribed track (LiveKit's default camera-off), which renders black.
     const hasRegistryTrack = videoTrackId != null && trackRegistry.get(videoTrackId) != null;
     const showVideo = videoTrackId != null && hasRegistryTrack && participant.cameraOff !== true;
     const name = participant.displayName || participant.id.slice(0, 8);
+    const label = isSpeaking ? `${name} ${t({de: 'spricht', en: 'speaking'})}` : name;
 
     return (
         <div
+            role='group'
+            aria-label={label}
             data-testid={`tile-${participant.id}`}
             data-speaking={isSpeaking ? 'true' : undefined}
             className='ot-tile'
@@ -74,7 +79,12 @@ const Tile: React.FC<{participant: ParticipantInfo; videoTrackId?: string}> = ({
                     participantId={participant.id}
                 />
             ) : (
-                <span className='ot-tile__initials'>{initialsOf(participant.displayName)}</span>
+                <span
+                    className='ot-tile__initials'
+                    aria-hidden='true'
+                >
+                    {initialsOf(participant.displayName)}
+                </span>
             )}
             <span className='ot-tile__name'>{name}</span>
         </div>

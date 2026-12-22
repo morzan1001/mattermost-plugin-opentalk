@@ -2,6 +2,7 @@ import {renderHook, act} from '@testing-library/react';
 import type React from 'react';
 
 import {defaultWidgetOffsets, useDraggable} from './use_draggable';
+import {useResizable} from './use_resizable';
 
 type DraggableResult = ReturnType<typeof renderHook<ReturnType<typeof useDraggable>, unknown>>['result'];
 
@@ -436,6 +437,51 @@ describe('useDraggable', () => {
         expect(windowListenerCalls(addSpy, 'pointerup')).toBe(1);
         expect(windowListenerCalls(removeSpy, 'pointerup')).toBe(1);
         expect(result.current.style.left).toBe(470);
+        expect(document.body.style.userSelect).toBe('');
+        expect(document.body.style.cursor).toBe('');
+    });
+
+    it('rejects a resize while dragging and a drag while resizing', () => {
+        const {result} = renderHook(() => ({
+            drag: useDraggable({storageKey: 'drag-overlap-key'}),
+            resize: useResizable({
+                storageKey: 'resize-overlap-key',
+                defaultWidth: 360,
+                minWidth: 280,
+                maxWidth: 1000,
+            }),
+        }));
+        const pointerDown = (handle: {onPointerDown: (e: React.PointerEvent) => void}, pageX: number) => {
+            const preventDefault = jest.fn();
+            act(() => {
+                handle.onPointerDown({
+                    pageX,
+                    pageY: 100,
+                    button: 0,
+                    preventDefault,
+                    stopPropagation: () => {},
+                } as unknown as React.PointerEvent);
+            });
+            return preventDefault;
+        };
+
+        expect(pointerDown(result.current.drag.handleProps, 100)).toHaveBeenCalled();
+        expect(document.body.style.cursor).toBe('grabbing');
+        expect(pointerDown(result.current.resize.handleProps, 100)).not.toHaveBeenCalled();
+        expect(result.current.resize.isResizing).toBe(false);
+        expect(document.body.style.cursor).toBe('grabbing');
+        fireWindowPointerEvent('pointerup', 100, 100);
+        expect(document.body.style.userSelect).toBe('');
+        expect(document.body.style.cursor).toBe('');
+
+        expect(pointerDown(result.current.resize.handleProps, 100)).toHaveBeenCalled();
+        expect(document.body.style.cursor).toBe('ew-resize');
+        expect(pointerDown(result.current.drag.handleProps, 100)).not.toHaveBeenCalled();
+        expect(result.current.drag.isDragging).toBe(false);
+        fireWindowPointerEvent('pointermove', 120, 100);
+        fireWindowPointerEvent('pointerup', 120, 100);
+        expect(result.current.resize.width).toBe(380);
+        expect(result.current.drag.isDragging).toBe(false);
         expect(document.body.style.userSelect).toBe('');
         expect(document.body.style.cursor).toBe('');
     });

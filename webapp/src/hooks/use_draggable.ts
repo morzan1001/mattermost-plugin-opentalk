@@ -34,7 +34,9 @@ interface DragStart {
 export const MARGIN = 16;
 export const WIDGET_GAP = 8;
 export const WIDGET_DEFAULT_WIDTH = 360;
-export const WIDGET_COMPACT_BELOW = 400;
+
+// Above the widest non-compact controls row (401px); otherwise crossing it raises the minimum past the width.
+export const WIDGET_COMPACT_BELOW = 420;
 export const DEFAULT_COMPOSER_INSET = 112;
 
 const MOBILE_BREAKPOINT = 768;
@@ -151,12 +153,19 @@ export function defaultWidgetOffsets(box: Box): Offsets {
     return clampOffsets(defaultLeftOffset(area), defaultBottomOffset(), box);
 }
 
-// Keeps page text and cursors unchanged while a pointer gesture runs outside the widget.
-export function lockPointerInteraction(cursor: string): () => void {
+let pointerGestureActive = false;
+
+// One pointer gesture at a time: drag and resize both lock body selection and cursor.
+export function lockPointerGesture(cursor: string): (() => void) | null {
+    if (pointerGestureActive) {
+        return null;
+    }
+    pointerGestureActive = true;
     const {userSelect, cursor: previousCursor} = document.body.style;
     document.body.style.userSelect = 'none';
     document.body.style.cursor = cursor;
     return () => {
+        pointerGestureActive = false;
         document.body.style.userSelect = userSelect;
         document.body.style.cursor = previousCursor;
     };
@@ -303,6 +312,10 @@ export function useDraggable(opts: {storageKey: string}): UseDraggableResult {
             if (e.button !== 0 || dragStartRef.current) {
                 return;
             }
+            const unlock = lockPointerGesture('grabbing');
+            if (!unlock) {
+                return;
+            }
             e.preventDefault();
             const startPointerX = e.pageX;
             const startPointerY = e.pageY;
@@ -321,7 +334,7 @@ export function useDraggable(opts: {storageKey: string}): UseDraggableResult {
 
             placedRef.current = true;
             setIsDragging(true);
-            unlockRef.current = lockPointerInteraction('grabbing');
+            unlockRef.current = unlock;
 
             const handlePointerUp = (ev: MouseEvent) => {
                 if (!dragStartRef.current) {

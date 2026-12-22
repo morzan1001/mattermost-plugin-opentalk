@@ -18,8 +18,9 @@ jest.mock('../../conference/livekit/track_registry', () => {
 });
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-function makeStore(participants: any, tracks: any = {}) {
+function makeStore(participants: any, tracks: any = {}, locale?: string) {
     return createStore(() => ({
+        entities: locale ? {users: {currentUserId: 'me', profiles: {me: {locale}}}} : {},
         [stateKey]: {
             participants,
             tracks: {perParticipant: {}, ...tracks},
@@ -168,7 +169,7 @@ describe('TileStrip', () => {
         expect(document.querySelector('.opentalk-tile-strip')).toHaveClass('ot-tile-strip--expanded');
     });
 
-    it('applies data-speaking="true" for a speaking participant', () => {
+    it('applies data-speaking="true" and names the speaking state for a speaking participant', () => {
         const byId = {
             sp1: {id: 'sp1', displayName: 'Alice Bob'},
             sp2: {id: 'sp2', displayName: 'Charlie Doe'},
@@ -177,8 +178,16 @@ describe('TileStrip', () => {
         renderStrip(store);
         const speakingTile = screen.getByTestId('tile-sp1');
         expect(speakingTile).toHaveAttribute('data-speaking', 'true');
+        expect(screen.getByRole('group', {name: 'Alice Bob speaking'})).toBe(speakingTile);
         const quietTile = screen.getByTestId('tile-sp2');
         expect(quietTile).not.toHaveAttribute('data-speaking');
+        expect(screen.getByRole('group', {name: 'Charlie Doe'})).toBe(quietTile);
+    });
+
+    it('localizes the speaking state in the accessible name', () => {
+        const byId = {sp1: {id: 'sp1', displayName: 'Alice'}};
+        renderStrip(makeStore({byId, order: ['sp1']}, {activeSpeakers: ['sp1']}, 'de'));
+        expect(screen.getByRole('group', {name: 'Alice spricht'})).toBeInTheDocument();
     });
 
     it('renders a <video> element when videoTrackId is in the store and registry has the track', () => {

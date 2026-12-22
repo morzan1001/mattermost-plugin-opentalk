@@ -17,6 +17,7 @@ import MeetingMiniBar from './component';
 import {DEFAULT_STRIP_WIDTH, OVERFLOW_TILE_WIDTH, TILE_GAP, TILE_WIDTH} from './tile_strip';
 
 import {leaveActiveConference, endActiveMeeting, toggleMic, toggleCam, toggleScreenShare} from '../../conference/controller';
+import {WIDGET_COMPACT_BELOW} from '../../hooks/use_draggable';
 import {setMinimized} from '../../store/slice_session';
 import {PLUGIN_STATE_KEY} from '../../util/selectors';
 import {LiveRegion, clearAnnouncements} from '../ui/live_region';
@@ -99,6 +100,13 @@ describe('MeetingMiniBar', () => {
         );
         expect(document.querySelector('.opentalk-mini-bar')).toHaveTextContent('Connecting to OpenTalk call…');
         expect(screen.getByRole('status')).toHaveTextContent('Connecting to OpenTalk call…');
+    });
+
+    it.each(['connecting', 'waiting'])('does not offer resizing while %s without a measured row minimum', (status) => {
+        renderBar(makeStore({session: {status, participantCount: 0}}));
+        expect(screen.queryByTestId('mini-bar-resize-handle')).not.toBeInTheDocument();
+        const bar = document.querySelector('.opentalk-mini-bar') as HTMLElement;
+        expect(bar.style.width).toBe('360px');
     });
 
     it('lets the user cancel a join that does not complete', () => {
@@ -267,6 +275,60 @@ describe('MeetingMiniBar', () => {
         fireEvent.keyDown(resize, {key: 'Home'});
         expect(bar.style.width).toBe('360px');
         expect(resize).toHaveAttribute('aria-valuenow', '360');
+    });
+
+    it('lets a host shrink back below the compact threshold and reset with Home', () => {
+        const scrollWidth = jest.spyOn(Element.prototype, 'scrollWidth', 'get').mockImplementation((function(this: Element) {
+            if (!this.classList.contains('ot-mini-bar__controls-row')) {
+                return 0;
+            }
+
+            // Host row widths: compact 8x32 buttons, non-compact 8x40, plus divider, gaps and row padding.
+            return this.querySelector('.ot-controls-bar--compact') ? 337 : 401;
+        }) as unknown as () => number);
+        let notifyResize = () => {};
+        class FakeResizeObserver {
+            constructor(callback: () => void) {
+                notifyResize = callback;
+            }
+            observe() {}
+            disconnect() {}
+        }
+        const notifyLayout = () => {
+            act(() => notifyResize());
+        };
+        const stubResizeObserver = globalThis.ResizeObserver;
+        globalThis.ResizeObserver = FakeResizeObserver as unknown as typeof ResizeObserver;
+        try {
+            renderBar(makeStore({session: {status: 'connected', participantCount: 1, isHost: true}}));
+            const bar = document.querySelector('.opentalk-mini-bar') as HTMLElement;
+            const resize = screen.getByTestId('mini-bar-resize-handle');
+            expect(bar.style.width).toBe('360px');
+
+            for (let i = 0; i < 8; i++) {
+                fireEvent.keyDown(resize, {key: 'ArrowRight'});
+                notifyLayout();
+            }
+            expect(parseInt(bar.style.width, 10)).toBeGreaterThanOrEqual(WIDGET_COMPACT_BELOW);
+            expect(bar.style.width).toBe('488px');
+            expect(bar.querySelector('.ot-controls-bar--compact')).toBeNull();
+
+            for (let i = 0; i < 8; i++) {
+                fireEvent.keyDown(resize, {key: 'ArrowLeft'});
+                notifyLayout();
+            }
+            expect(parseInt(bar.style.width, 10)).toBeLessThan(400);
+            expect(bar.style.width).toBe('360px');
+            expect(bar.querySelector('.ot-controls-bar--compact')).not.toBeNull();
+
+            fireEvent.keyDown(resize, {key: 'ArrowRight'});
+            notifyLayout();
+            fireEvent.keyDown(resize, {key: 'Home'});
+            expect(bar.style.width).toBe('360px');
+        } finally {
+            globalThis.ResizeObserver = stubResizeObserver;
+            scrollWidth.mockRestore();
+        }
     });
 
     it('lists the widget corner geometry as CSS custom properties for stacked panels', () => {
@@ -438,6 +500,7 @@ describe('MeetingMiniBar', () => {
             expect(screen.getByText('2:05')).toBeInTheDocument();
             expect(screen.getByTestId('mini-bar-reconnecting')).toHaveTextContent('Reconnecting (2/5)…');
             expect(screen.getByRole('status')).toHaveTextContent('Reconnecting (2/5)…');
+            expect(screen.getByTestId('mini-bar-resize-handle')).toBeInTheDocument();
 
             // Media toggles are explicitly disabled with the reconnect reason; leave stays available.
             const mic = screen.getByTestId('controls-mic');
