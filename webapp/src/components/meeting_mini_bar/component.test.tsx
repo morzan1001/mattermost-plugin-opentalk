@@ -376,6 +376,49 @@ describe('MeetingMiniBar', () => {
         }
     });
 
+    it('settles a single fast pointer drag below the compact threshold at the compact width', () => {
+        const scrollWidth = jest.spyOn(Element.prototype, 'scrollWidth', 'get').mockImplementation((function(this: Element) {
+            if (!this.classList.contains('ot-mini-bar__controls-row')) {
+                return 0;
+            }
+            return this.querySelector('.ot-controls-bar--compact') ? 337 : 401;
+        }) as unknown as () => number);
+        const pointerEvent = (type: 'pointerdown' | 'pointermove' | 'pointerup', pageX: number, buttons: number) => {
+            const ev = new MouseEvent(type, {bubbles: true, button: 0});
+            Object.defineProperty(ev, 'pageX', {value: pageX, configurable: true});
+            Object.defineProperty(ev, 'pageY', {value: 100, configurable: true});
+            Object.defineProperty(ev, 'buttons', {value: buttons, configurable: true});
+            return ev;
+        };
+        try {
+            localStorage.setItem('opentalk:widget-size:v10', JSON.stringify({width: 488}));
+            renderBar(makeStore({session: {status: 'connected', participantCount: 1, isHost: true}}));
+            const bar = document.querySelector('.opentalk-mini-bar') as HTMLElement;
+            const resize = screen.getByTestId('mini-bar-resize-handle');
+            expect(bar.style.width).toBe('488px');
+
+            act(() => {
+                resize.dispatchEvent(pointerEvent('pointerdown', 200, 1));
+            });
+            act(() => {
+                window.dispatchEvent(pointerEvent('pointermove', 72, 1));
+            });
+            expect(bar.style.width).toBe('360px');
+
+            act(() => {
+                window.dispatchEvent(pointerEvent('pointerup', 72, 0));
+            });
+            expect(bar.style.width).toBe('360px');
+            expect(bar.querySelector('.ot-controls-bar--compact')).not.toBeNull();
+            expect(JSON.parse(localStorage.getItem('opentalk:widget-size:v10') ?? 'null')).toEqual({width: 360});
+        } finally {
+            act(() => {
+                window.dispatchEvent(pointerEvent('pointerup', 72, 0));
+            });
+            scrollWidth.mockRestore();
+        }
+    });
+
     it('lists the widget corner geometry as CSS custom properties for stacked panels', () => {
         renderBar(makeStore({session: {status: 'connected', participantCount: 1}}));
         const root = document.documentElement.style;

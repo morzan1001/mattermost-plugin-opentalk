@@ -4,6 +4,7 @@ import {
     GAP,
     WIDGET_HEADER_HEIGHT,
     publishedNoticeRect,
+    publishedToastRect,
     publishedWaitingRect,
     spansOverlap,
     type OverlayRect,
@@ -100,13 +101,14 @@ function measureAnchor(column: {left: number; right: number}, usePublished: bool
     };
 }
 
-export interface FloatingLayout {
+interface FloatingLayout {
     viewportWidth: number;
     viewportHeight: number;
     columnRight: number;
     anchor: WidgetAnchor;
     notice: OverlayRect | null;
     waiting: OverlayRect | null;
+    toast: OverlayRect | null;
 }
 
 function measureLayout(usePublished: boolean): FloatingLayout {
@@ -118,6 +120,7 @@ function measureLayout(usePublished: boolean): FloatingLayout {
         anchor: measureAnchor(column, usePublished),
         notice: publishedNoticeRect(),
         waiting: publishedWaitingRect(),
+        toast: publishedToastRect(),
     };
 }
 
@@ -138,7 +141,8 @@ function sameLayout(a: FloatingLayout, b: FloatingLayout): boolean {
         a.anchor.height === b.anchor.height &&
         a.anchor.gap === b.anchor.gap &&
         sameRect(a.notice, b.notice) &&
-        sameRect(a.waiting, b.waiting);
+        sameRect(a.waiting, b.waiting) &&
+        sameRect(a.toast, b.toast);
 }
 
 export function useOverlayLayout(usePublished: boolean): FloatingLayout {
@@ -191,6 +195,40 @@ function clearOfBlockersTop(
     return top;
 }
 
+interface FreeGap {
+    top: number;
+    bottom: number;
+}
+
+function largestFreeGap(
+    top: number,
+    bottom: number,
+    xLeft: number,
+    xRight: number,
+    blockers: OverlayRect[],
+): FreeGap {
+    const intervals = blockers.
+        filter((blocker) => spansOverlap(xLeft, xRight, blocker.left, blocker.right)).
+        map((blocker) => ({
+            start: Math.max(top, blocker.top - GAP),
+            end: Math.min(bottom, blocker.bottom + GAP),
+        })).
+        filter((interval) => interval.end > interval.start).
+        sort((a, b) => a.start - b.start);
+    let gap: FreeGap = {top, bottom: top};
+    let cursor = top;
+    for (const interval of intervals) {
+        if (interval.start > cursor && interval.start - cursor > gap.bottom - gap.top) {
+            gap = {top: cursor, bottom: interval.start};
+        }
+        cursor = Math.max(cursor, interval.end);
+    }
+    if (bottom > cursor && bottom - cursor > gap.bottom - gap.top) {
+        gap = {top: cursor, bottom};
+    }
+    return gap;
+}
+
 interface WaitingRoomPlacement {
     left: number;
     bottom: number;
@@ -204,13 +242,14 @@ export function waitingRoomPlacement(
     columnRight: number,
     anchor: WidgetAnchor,
     notice: OverlayRect | null = null,
+    toast: OverlayRect | null = null,
 ): WaitingRoomPlacement {
     const rightEdge = Math.min(columnRight, viewportWidth) - FLOATING_VIEWPORT_MARGIN;
     const width = Math.max(0, Math.min(WAITING_PANEL_WIDTH, rightEdge - anchor.left));
     const sideLeft = anchor.left + anchor.width + anchor.gap;
     const sideWidth = Math.min(WAITING_PANEL_WIDTH, rightEdge - sideLeft);
     const sideBottomEdge = viewportHeight - anchor.bottom;
-    const blockers = notice ? [notice] : [];
+    const blockers = [notice, toast].filter((rect): rect is OverlayRect => rect !== null);
     const sideTop = clearOfBlockersTop(FLOATING_HEADER_CLEARANCE, sideBottomEdge, sideLeft, sideLeft + Math.max(0, sideWidth), blockers);
     const sideMaxHeight = Math.max(0, sideBottomEdge - sideTop);
     if (sideWidth >= WAITING_PANEL_MIN_SIDE_WIDTH && sideMaxHeight >= WAITING_PANEL_MIN_HEIGHT) {
@@ -234,20 +273,20 @@ export function waitingRoomPlacement(
         };
     }
 
-    // Too little room above the widget: cover it from below the header rather than collapse the panel.
+    // Too little room above the widget: cover it from the largest band left free between the header and the blockers.
     const coverBottomEdge = viewportHeight - FLOATING_VIEWPORT_MARGIN;
-    const coverTop = clearOfBlockersTop(FLOATING_HEADER_CLEARANCE, coverBottomEdge, anchor.left, anchor.left + width, blockers);
+    const gap = largestFreeGap(FLOATING_HEADER_CLEARANCE, coverBottomEdge, anchor.left, anchor.left + width, blockers);
     return {
         left: anchor.left,
-        bottom: FLOATING_VIEWPORT_MARGIN,
+        bottom: viewportHeight - gap.bottom,
         width,
-        maxHeight: Math.max(0, coverBottomEdge - coverTop),
+        maxHeight: Math.max(0, gap.bottom - gap.top),
     };
 }
 
 export function useWaitingRoomPlacement(): WaitingRoomPlacement {
-    const {viewportWidth, viewportHeight, columnRight, anchor, notice} = useOverlayLayout(true);
-    return waitingRoomPlacement(viewportWidth, viewportHeight, columnRight, anchor, notice);
+    const {viewportWidth, viewportHeight, columnRight, anchor, notice, toast} = useOverlayLayout(true);
+    return waitingRoomPlacement(viewportWidth, viewportHeight, columnRight, anchor, notice, toast);
 }
 
 interface RingStackPlacement {
@@ -255,10 +294,11 @@ interface RingStackPlacement {
     maxHeight: number;
 }
 
-export interface RingStackOptions {
+interface RingStackOptions {
     viewportWidth?: number;
     notice?: OverlayRect | null;
     waiting?: OverlayRect | null;
+    toast?: OverlayRect | null;
 }
 
 export function ringStackPlacement(
@@ -268,8 +308,8 @@ export function ringStackPlacement(
     anchor: WidgetAnchor,
     options: RingStackOptions = {},
 ): RingStackPlacement {
-    const {viewportWidth, notice = null, waiting = null} = options;
-    const blockers = [notice, waiting].filter((rect): rect is OverlayRect => rect !== null);
+    const {viewportWidth, notice = null, waiting = null, toast = null} = options;
+    const blockers = [notice, waiting, toast].filter((rect): rect is OverlayRect => rect !== null);
     const maxHeight = Math.max(0, viewportHeight - FLOATING_HEADER_CLEARANCE - RING_VIEWPORT_MARGIN);
     let stackWidth = RING_STACK_WIDTH;
     if (viewportWidth !== undefined) {
@@ -322,34 +362,15 @@ export function ringStackPlacement(
     const widgetTop = viewportHeight - anchor.bottom - anchor.height;
     const bodyTop = Math.max(FLOATING_HEADER_CLEARANCE, widgetTop + WIDGET_HEADER_HEIGHT);
     const bodyBottomEdge = viewportHeight - RING_VIEWPORT_MARGIN;
-    const bodyBlockers = blockers.filter((blocker) =>
-        spansOverlap(xLeft, xRight, blocker.left, blocker.right) && spansOverlap(bodyTop, bodyBottomEdge, blocker.top, blocker.bottom));
-    const intervals = bodyBlockers.map((blocker) => ({
-        start: Math.max(bodyTop, blocker.top - GAP),
-        end: Math.min(bodyBottomEdge, blocker.bottom + GAP),
-    }));
-    intervals.sort((a, b) => a.start - b.start);
-    let gapTop = bodyTop;
-    let gapBottom = bodyTop;
-    let cursor = bodyTop;
-    for (const interval of intervals) {
-        if (interval.start > cursor && interval.start - cursor > gapBottom - gapTop) {
-            gapTop = cursor;
-            gapBottom = interval.start;
-        }
-        cursor = Math.max(cursor, interval.end);
-    }
-    if (bodyBottomEdge > cursor && bodyBottomEdge - cursor > gapBottom - gapTop) {
-        gapTop = cursor;
-        gapBottom = bodyBottomEdge;
-    }
-    const bodySpace = Math.max(0, gapBottom - gapTop);
+    const bodyBlockers = blockers.filter((blocker) => spansOverlap(bodyTop, bodyBottomEdge, blocker.top, blocker.bottom));
+    const gap = largestFreeGap(bodyTop, bodyBottomEdge, xLeft, xRight, bodyBlockers);
+    const bodySpace = Math.max(0, gap.bottom - gap.top);
     if (aboveSpace >= bodySpace) {
         return {bottom: aboveBottom, maxHeight: aboveSpace};
     }
     const height = Math.min(contentHeight, bodySpace);
     return {
-        bottom: Math.max(RING_VIEWPORT_MARGIN, viewportHeight - gapTop - height),
+        bottom: Math.max(RING_VIEWPORT_MARGIN, viewportHeight - gap.top - height),
         maxHeight: bodySpace,
     };
 }

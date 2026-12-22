@@ -1,7 +1,13 @@
 import {act, renderHook} from '@testing-library/react';
 
 import {ringStackPlacement, useOverlayLayout, useWaitingRoomPlacement, useWidgetAnchor, waitingRoomPlacement} from './floating';
-import {publishNoticeRect, publishWaitingRect, type OverlayRect, type WidgetAnchor} from './overlay_layout';
+import {
+    publishNoticeRect,
+    publishToastRect,
+    publishWaitingRect,
+    type OverlayRect,
+    type WidgetAnchor,
+} from './overlay_layout';
 
 const WIDGET_VARS: Record<keyof WidgetAnchor, string> = {
     left: '--ot-widget-left',
@@ -48,6 +54,7 @@ afterEach(() => {
     setWidgetVars({});
     publishNoticeRect(document.documentElement.style, null);
     publishWaitingRect(document.documentElement.style, null);
+    publishToastRect(document.documentElement.style, null);
     document.getElementById('channel_view')?.remove();
     document.getElementById('sidebar-right')?.remove();
     document.querySelector('.app-bar')?.remove();
@@ -191,6 +198,22 @@ describe('overlay placement with a visible notice column', () => {
         expect(700 - placement.bottom - placement.maxHeight).toBeGreaterThanOrEqual(notice.bottom + 8);
     });
 
+    it('uses the free band above a below-widget notice when the waiting panel cannot fit beside or above the widget', () => {
+        const widget: WidgetAnchor = {left: 16, bottom: 127, width: 500, height: 209, gap: 8};
+        const notice: OverlayRect = {left: 0, right: 600, top: 341, bottom: 387};
+        const placement = waitingRoomPlacement(600, 460, 600, widget, notice);
+        expect(placement).toEqual({left: 16, bottom: 127, width: 320, maxHeight: 245});
+        expect(460 - placement.bottom).toBeLessThanOrEqual(notice.top - 8);
+    });
+
+    it('keeps the waiting panel below a visible hosted toast', () => {
+        const anchor: WidgetAnchor = {left: 16, bottom: 112, width: 360, height: 116, gap: 8};
+        const toast: OverlayRect = {left: 0, right: 600, top: 62, bottom: 94};
+        const placement = waitingRoomPlacement(600, 460, 600, anchor, null, toast);
+        expect(placement).toEqual({left: 384, bottom: 112, width: 200, maxHeight: 246});
+        expect(460 - placement.bottom - placement.maxHeight).toBeGreaterThanOrEqual(toast.bottom + 8);
+    });
+
     it('reads the published notice box through the overlay layout', async () => {
         setWidgetVars({left: 16, bottom: 112, width: 360, height: 116, gap: 8});
         const {result} = renderHook(() => useWaitingRoomPlacement());
@@ -220,6 +243,34 @@ describe('overlay placement with a visible notice column', () => {
         expect(460 - placement.bottom).toBeLessThanOrEqual(waiting.top - 8);
     });
 
+    it('keeps the switch prompt clear of a visible hosted toast at 600x460', () => {
+        const widget: WidgetAnchor = {left: 16, bottom: 112, width: 360, height: 116, gap: 8};
+        const toast: OverlayRect = {left: 0, right: 600, top: 62, bottom: 94};
+        const placement = ringStackPlacement('switch', 460, 135, widget, {viewportWidth: 600, toast});
+        const card = {
+            left: widget.left,
+            right: widget.left + 306,
+            top: 460 - placement.bottom - Math.min(135, placement.maxHeight),
+            bottom: 460 - placement.bottom,
+        };
+        expect(placement).toEqual({bottom: 17, maxHeight: 144});
+        expect(overlaps(card, toast)).toBe(false);
+    });
+
+    it('keeps the switch prompt out of the desktop toast band when the widget is dragged up', () => {
+        const widget: WidgetAnchor = {left: 345, bottom: 372, width: 219, height: 220, gap: 8};
+        const toast: OverlayRect = {left: 344, right: 565, top: 118, bottom: 150};
+        const placement = ringStackPlacement('switch', 700, 135, widget, {viewportWidth: 1024, toast});
+        const card = {
+            left: widget.left,
+            right: widget.left + 306,
+            top: 700 - placement.bottom - Math.min(135, placement.maxHeight),
+            bottom: 700 - placement.bottom,
+        };
+        expect(placement).toEqual({bottom: 381, maxHeight: 508});
+        expect(overlaps(card, toast)).toBe(false);
+    });
+
     it('reads the published waiting box through the overlay layout', async () => {
         const waiting: OverlayRect = {left: 345, right: 564, top: 161, bottom: 360};
         publishWaitingRect(document.documentElement.style, waiting);
@@ -231,6 +282,19 @@ describe('overlay placement with a visible notice column', () => {
             await Promise.resolve();
         });
         expect(result.current.waiting).toBeNull();
+    });
+
+    it('reads the published hosted toast box through the overlay layout', async () => {
+        const toast: OverlayRect = {left: 0, right: 600, top: 62, bottom: 94};
+        publishToastRect(document.documentElement.style, toast);
+        const {result} = renderHook(() => useOverlayLayout(true));
+        expect(result.current.toast).toEqual(toast);
+
+        await act(async () => {
+            publishToastRect(document.documentElement.style, null);
+            await Promise.resolve();
+        });
+        expect(result.current.toast).toBeNull();
     });
 });
 

@@ -9,7 +9,7 @@ import NoticeStack from './component';
 
 import {PLUGIN_STATE_KEY} from '../../util/selectors';
 import {setChannelToastHosted} from '../channel_call_toast/slot';
-import {clearNoticeRectVars, type WidgetAnchor} from '../incoming_call_modal/overlay_layout';
+import {clearNoticeRectVars, publishToastRect, type WidgetAnchor} from '../incoming_call_modal/overlay_layout';
 
 const WIDGET_VARS: Record<keyof WidgetAnchor, string> = {
     left: '--ot-widget-left',
@@ -88,6 +88,7 @@ describe('NoticeStack', () => {
     afterEach(async () => {
         setWidgetVars({});
         clearNoticeRectVars(document.documentElement.style);
+        publishToastRect(document.documentElement.style, null);
         Object.defineProperty(document, 'fullscreenElement', {configurable: true, get: () => null});
         await act(async () => {
             document.getElementById('channel_view')?.remove();
@@ -123,7 +124,7 @@ describe('NoticeStack', () => {
         expect(parseFloat(stack.style.bottom)).toBeGreaterThan(8);
     });
 
-    it('leaves the channel toast to Mattermost\'s post-list slot when it is hosted there', () => {
+    it('leaves the channel toast to Mattermost\'s post-list slot and reserves its band only while shown', () => {
         setChannelToastHosted(true);
         renderStack();
 
@@ -131,15 +132,17 @@ describe('NoticeStack', () => {
         expect(stack).not.toContainElement(screen.queryByTestId('channel-call-toast'));
         expect(stack).toContainElement(screen.getByTestId('opentalk-notice-banner'));
         expect(stack).toContainElement(screen.getByTestId('opentalk-enable-audio'));
-        expect(stack.style.top).toBe('150px');
+        expect(stack.style.top).toBe('108px');
     });
 
-    it('starts below the hosted channel toast band on desktop and mobile', () => {
+    it('starts below the visible hosted channel toast band on desktop and mobile', () => {
         setChannelToastHosted(true);
+        publishToastRect(document.documentElement.style, {left: 329, right: 980, top: 118, bottom: 150});
         const {unmount} = renderStack({status: 'idle'});
         expect(screen.getByTestId('opentalk-notice-stack').style.top).toBe('150px');
         unmount();
 
+        publishToastRect(document.documentElement.style, {left: 0, right: 600, top: 62, bottom: 94});
         setViewport(600, 460);
         renderStack({status: 'idle'});
         expect(screen.getByTestId('opentalk-notice-stack').style.top).toBe('94px');
@@ -178,10 +181,11 @@ describe('NoticeStack', () => {
         expect(css).toContain('.ot-notice-stack .ot-notice-banner__message, .ot-notice-stack .ot-reconnecting-banner__body, .ot-notice-stack .ot-enable-audio__text { flex: 1 1 100%; }');
     });
 
-    it('moves beside the widget at 600x460 when the hosted toast leaves less than one banner above it', () => {
+    it('moves beside the widget at 600x460 when the visible hosted toast leaves less than one banner above it', () => {
         setViewport(600, 460);
         setWidgetVars({left: 17, bottom: 127, width: 330, height: 209, gap: 8});
         setChannelToastHosted(true);
+        publishToastRect(document.documentElement.style, {left: 0, right: 600, top: 62, bottom: 94});
         addColumnElement('channel_view', rect(0, 600));
         renderStack();
 
@@ -198,6 +202,7 @@ describe('NoticeStack', () => {
         setViewport(600, 460);
         setWidgetVars({left: 16, bottom: 127, width: 500, height: 209, gap: 8});
         setChannelToastHosted(true);
+        publishToastRect(document.documentElement.style, {left: 0, right: 600, top: 62, bottom: 94});
         addColumnElement('channel_view', rect(0, 600));
         renderStack();
 

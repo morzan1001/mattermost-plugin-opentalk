@@ -17,11 +17,22 @@ export interface UseResizableResult {
 export interface ResizeOpts {
     storageKey: string;
     defaultWidth: number;
-    minWidth: number;
+    minWidth: number | ((width: number) => number);
     maxWidth: number | (() => number);
 }
 
 const RESIZE_STEP = 16;
+
+function resolveMinWidth(opts: ResizeOpts, width: number): number {
+    const {minWidth} = opts;
+    if (typeof minWidth !== 'function') {
+        return minWidth;
+    }
+
+    // A candidate at or past a layout boundary resolves to the other layout's minimum.
+    const first = minWidth(width);
+    return Math.max(first, minWidth(Math.max(first, width)));
+}
 
 function readStoredWidth(storageKey: string): number | null {
     try {
@@ -57,9 +68,9 @@ function persistWidth(storageKey: string, width: number): void {
 // Math.max outermost, so a viewport narrower than the content minimum keeps
 // the minimum instead of inverting the range into a negative width.
 function clampWidth(opts: ResizeOpts, width: number): number {
-    const {minWidth, maxWidth} = opts;
+    const {maxWidth} = opts;
     const max = typeof maxWidth === 'function' ? maxWidth() : maxWidth;
-    return Math.max(minWidth, Math.min(width, max));
+    return Math.max(resolveMinWidth(opts, width), Math.min(width, max));
 }
 
 function clampToMax(opts: ResizeOpts, width: number): number {

@@ -11,7 +11,7 @@ import WaitingRoomPanel from './component';
 
 import {admitAllWaiting, admitParticipant} from '../../conference/controller';
 import {PLUGIN_STATE_KEY} from '../../util/selectors';
-import {clearWaitingRectVars, publishNoticeRect} from '../incoming_call_modal/overlay_layout';
+import {clearWaitingRectVars, publishNoticeRect, publishToastRect} from '../incoming_call_modal/overlay_layout';
 
 const waiting = [
     {id: 'g1', displayName: 'Guest One'},
@@ -49,6 +49,7 @@ afterEach(() => {
         style.removeProperty(name);
     }
     publishNoticeRect(style, null);
+    publishToastRect(style, null);
     clearWaitingRectVars(style);
 });
 
@@ -192,6 +193,38 @@ describe('WaitingRoomPanel', () => {
             const panel = screen.getByTestId('waiting-room-panel');
             expect(panel).toHaveStyle({left: '384px', bottom: '112px', width: '200px', maxHeight: '200px'});
             expect(460 - 112 - 200).toBeGreaterThanOrEqual(140 + 8);
+        } finally {
+            Object.defineProperty(window, 'innerWidth', {value: 1024, configurable: true});
+            Object.defineProperty(window, 'innerHeight', {value: 768, configurable: true});
+        }
+    });
+
+    it('uses the free band above a below-widget notice instead of collapsing at 600x460', () => {
+        Object.defineProperty(window, 'innerWidth', {value: 600, configurable: true});
+        Object.defineProperty(window, 'innerHeight', {value: 460, configurable: true});
+        setWidgetVars({left: 16, bottom: 127, width: 500, height: 209, gap: 8});
+        publishNoticeRect(document.documentElement.style, {left: 0, right: 600, top: 341, bottom: 387});
+        try {
+            renderPanel({});
+            const panel = screen.getByTestId('waiting-room-panel');
+            expect(panel).toHaveStyle({left: '16px', bottom: '127px', width: '320px', maxHeight: '245px'});
+            expect(460 - 127).toBeLessThanOrEqual(341 - 8);
+        } finally {
+            Object.defineProperty(window, 'innerWidth', {value: 1024, configurable: true});
+            Object.defineProperty(window, 'innerHeight', {value: 768, configurable: true});
+        }
+    });
+
+    it('stays clear of a visible hosted channel toast at 600x460', () => {
+        Object.defineProperty(window, 'innerWidth', {value: 600, configurable: true});
+        Object.defineProperty(window, 'innerHeight', {value: 460, configurable: true});
+        setWidgetVars({left: 16, bottom: 112, width: 360, height: 116, gap: 8});
+        publishToastRect(document.documentElement.style, {left: 0, right: 600, top: 62, bottom: 94});
+        try {
+            renderPanel({});
+            const panel = screen.getByTestId('waiting-room-panel');
+            expect(panel).toHaveStyle({left: '384px', bottom: '112px', width: '200px', maxHeight: '246px'});
+            expect(460 - 112 - 246).toBeGreaterThanOrEqual(94 + 8);
         } finally {
             Object.defineProperty(window, 'innerWidth', {value: 1024, configurable: true});
             Object.defineProperty(window, 'innerHeight', {value: 768, configurable: true});

@@ -17,13 +17,13 @@ export interface NoticeStackInput {
     viewportHeight: number;
     column: ChannelColumn | null;
     widget: WidgetAnchor | null;
-    toastHosted: boolean;
+    toastVisible: boolean;
 }
 
 export function noticeStackPlacement(input: NoticeStackInput): NoticeStackPlacement {
     const {viewportHeight, column, widget} = input;
     const bottom = GAP;
-    const top = Math.min(noticeTopInset(input.viewportWidth, column, input.toastHosted), viewportHeight - bottom);
+    const top = Math.min(noticeTopInset(input.viewportWidth, column, input.toastVisible), viewportHeight - bottom);
     const boundsLeft = column ? column.left : 0;
     const boundsWidth = column ? column.width : input.viewportWidth;
     const boundsRight = boundsLeft + boundsWidth;

@@ -373,6 +373,21 @@ describe('useResizable', () => {
         expect(result.current.width).toBe(360);
     });
 
+    it('settles a single pointer drag across the compact threshold on the compact minimum', () => {
+        localStorage.setItem('k', JSON.stringify({width: 488}));
+        const minWidth = (width: number) => (width < 420 ? 337 : 401);
+        const {result} = renderResizable({minWidth, maxWidth: 1000});
+        expect(result.current.width).toBe(488);
+
+        firePointerDown(result, 200, 100);
+        fireWindowPointerEvent('pointermove', 72, 100);
+        expect(result.current.width).toBe(360);
+
+        fireWindowPointerEvent('pointerup', 72, 100);
+        expect(result.current.width).toBe(360);
+        expect(JSON.parse(localStorage.getItem('k') ?? 'null')).toEqual({width: 360});
+    });
+
     it('ignores unrelated keys on the resize handle', () => {
         const {result} = renderResizable();
 

@@ -13,7 +13,7 @@ import {selectIsExpanded, selectSessionStatus} from '../../util/selectors';
 import {EnableAudioPrompt} from '../audio_renderer/enable_audio_prompt';
 import ChannelCallToast from '../channel_call_toast/component';
 import {isChannelToastHosted} from '../channel_call_toast/slot';
-import {useWidgetAnchor} from '../incoming_call_modal/floating';
+import {useOverlayLayout} from '../incoming_call_modal/floating';
 import {clearNoticeRectVars, publishNoticeRect} from '../incoming_call_modal/overlay_layout';
 import NoticeBanner from '../notice_banner/component';
 import ReconnectingBanner from '../reconnecting_banner/component';
@@ -41,13 +41,13 @@ const NoticeStack: React.FC = () => {
     const expanded = useSelector(selectIsExpanded);
     const toastHosted = isChannelToastHosted();
     const withWidget = status !== 'idle' && !expanded;
-    const widget = useWidgetAnchor(withWidget);
+    const {anchor: widget, toast} = useOverlayLayout(withWidget);
     const placement = noticeStackPlacement({
         viewportWidth: viewport.width,
         viewportHeight: viewport.height,
         column,
         widget: withWidget ? widget : null,
-        toastHosted,
+        toastVisible: toast !== null,
     });
     const positionStyle: CSSProperties = {top: placement.top, bottom: placement.bottom};
     if (placement.mode === 'above' && !column) {

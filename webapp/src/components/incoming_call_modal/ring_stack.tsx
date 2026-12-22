@@ -297,6 +297,7 @@ export function RingStack({variant, calls, busyKey, onAccept, onDecline}: RingSt
         viewportWidth: layout.viewportWidth,
         notice: layout.notice,
         waiting: layout.waiting,
+        toast: layout.toast,
     });
 
     // A dismissed call leaves the stack while its request is in flight; only an action on a listed call locks the stack.

@@ -11,6 +11,7 @@ import {startConferenceConnection, switchConference} from '../../conference/cont
 import {activeMeetingDismissed} from '../../store/slice_active_meetings';
 import {KICKED_TOAST_SUPPRESS_MS} from '../../store/slice_session';
 import {PLUGIN_STATE_KEY} from '../../util/selectors';
+import {clearToastRectVars} from '../incoming_call_modal/overlay_layout';
 import * as liveRegion from '../ui/live_region';
 
 const stateKey = PLUGIN_STATE_KEY;
@@ -106,6 +107,7 @@ afterEach(() => {
     delete window.WebappUtils;
     document.getElementById('channel_view')?.remove();
     document.getElementById('sidebar-right')?.remove();
+    clearToastRectVars(document.documentElement.style);
 });
 
 describe('ChannelCallToast', () => {
@@ -218,6 +220,58 @@ describe('ChannelCallToast', () => {
             </Provider>,
         );
         expect(screen.getByTestId('channel-call-toast')).toHaveClass('ot-channel-toast', 'ot-channel-toast--inline');
+    });
+
+    it('publishes the hosted toast box for overlay placement and clears it on unmount', () => {
+        const rectSpy = jest.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue({
+            left: 344,
+            right: 565,
+            top: 118,
+            bottom: 150,
+            width: 221,
+            height: 32,
+            x: 344,
+            y: 118,
+            toJSON: () => ({}),
+        } as DOMRect);
+        try {
+            const {unmount} = renderToast(makeStore({channelType: 'O'}));
+            const style = document.documentElement.style;
+            expect(style.getPropertyValue('--ot-toast-left')).toBe('344px');
+            expect(style.getPropertyValue('--ot-toast-right')).toBe('565px');
+            expect(style.getPropertyValue('--ot-toast-top')).toBe('118px');
+            expect(style.getPropertyValue('--ot-toast-bottom')).toBe('150px');
+
+            unmount();
+            expect(style.getPropertyValue('--ot-toast-top')).toBe('');
+            expect(style.getPropertyValue('--ot-toast-bottom')).toBe('');
+        } finally {
+            rectSpy.mockRestore();
+        }
+    });
+
+    it('does not publish the inline fallback toast box', () => {
+        const rectSpy = jest.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue({
+            left: 0,
+            right: 600,
+            top: 52,
+            bottom: 84,
+            width: 600,
+            height: 32,
+            x: 0,
+            y: 52,
+            toJSON: () => ({}),
+        } as DOMRect);
+        try {
+            render(
+                <Provider store={makeStore({channelType: 'O'})}>
+                    <ChannelCallToast inline={true}/>
+                </Provider>,
+            );
+            expect(document.documentElement.style.getPropertyValue('--ot-toast-top')).toBe('');
+        } finally {
+            rectSpy.mockRestore();
+        }
     });
 
     it('click Join calls startConferenceConnection with (roomID, channelID, displayName, store)', async () => {
