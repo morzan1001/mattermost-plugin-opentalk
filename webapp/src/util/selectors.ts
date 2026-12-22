@@ -1,3 +1,5 @@
+import {displayNameOf} from './display_name';
+
 import {capturesVideo} from '../conference/signaling/modules/consent';
 import manifest from '../manifest';
 import {isConsentPending, type ConsentSliceState} from '../store/slice_consent';
@@ -354,25 +356,8 @@ function channelEntity(state: AnyState, channelId: string | undefined): ChannelE
     return channelId ? state?.entities?.channels?.channels?.[channelId] : undefined;
 }
 
-interface ProfileEntity {
-    nickname?: string;
-    first_name?: string;
-    last_name?: string;
-    username?: string;
-}
-
-// Display name of a user profile: nickname > first and last name > username.
 export function selectUserDisplayName(state: AnyState, userID: string): string | undefined {
-    const profile = state?.entities?.users?.profiles?.[userID] as ProfileEntity | undefined;
-    if (!profile) {
-        return undefined;
-    }
-    const nick = (profile.nickname ?? '').trim();
-    if (nick) {
-        return nick;
-    }
-    const full = `${profile.first_name ?? ''} ${profile.last_name ?? ''}`.trim();
-    return full || profile.username || undefined;
+    return displayNameOf(state?.entities?.users?.profiles?.[userID]);
 }
 
 export function selectChannel(state: AnyState, channelId: string | undefined): ChannelEntity | undefined {

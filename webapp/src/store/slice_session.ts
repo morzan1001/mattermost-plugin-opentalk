@@ -204,7 +204,6 @@ export function reconnectScheduled(payload: {attempt: number; retryAt: number}) 
     return {type: ACTION_TYPES.RECONNECT_SCHEDULED, payload};
 }
 
-// The rejoin loop ended; the call is no longer running.
 export function rejoinStopped() {
     return {type: ACTION_TYPES.REJOIN_STOPPED};
 }

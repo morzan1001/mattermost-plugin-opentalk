@@ -34,8 +34,6 @@ function isUnansweredDirectCall(state: unknown): boolean {
     return isDirect(selectSessionChannelType(state)) && session.status === 'connected' && session.participantCount <= 1;
 }
 
-// ── DM/GM calling state ──────────────────────────────────────────────────
-
 let ringTimer: ReturnType<typeof setTimeout> | undefined;
 
 export function clearOutgoingRing(): void {
@@ -62,8 +60,6 @@ export function syncOutgoingRing(store: AnyStore): void {
         store.dispatch(outgoingRingEnded());
     }, remaining);
 }
-
-// ── Server-side end of the call ───────────────────────────────────────────
 
 interface ClosedRoom {
     channelID: string;
