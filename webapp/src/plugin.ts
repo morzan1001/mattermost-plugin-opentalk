@@ -20,11 +20,11 @@ import {mountSessionRoot, registerCallHostComponents} from './root';
 import reducer from './store/reducer';
 import {activeMeetingStarted, activeMeetingEnded, activeMeetingSnapshot} from './store/slice_active_meetings';
 import {deviceConnectEnded, deviceConnectResync, isDeviceConnectEnd} from './store/slice_device_connect';
-import {incomingCallReceived, incomingCallCleared, incomingCallsReset} from './store/slice_incoming_calls';
+import {incomingCallReceived, incomingCallCleared} from './store/slice_incoming_calls';
 import {noticeSet} from './store/slice_notice';
 import {connectionSeeded, connectMethodSet, setConnected} from './store/slice_oauth';
 import type {PluginRegistry} from './types/mattermost-webapp';
-import {registerOpenTalkUserSettings, readRingtone, writeRingtone, applyRingtoneLocal} from './user_settings';
+import {registerOpenTalkUserSettings} from './user_settings';
 import {setModuleLocale, t} from './util/i18n';
 import {isPopoutWindow} from './util/popouts';
 import {
@@ -47,9 +47,6 @@ declare global {
             toggleScreenShare: typeof toggleScreenShare;
             leave: typeof leaveActiveConference;
             end: typeof endActiveMeeting;
-            ringtone: (enabled: boolean) => boolean;
-            ringtoneStatus: () => boolean;
-            killRing: () => void;
         };
     }
 }
@@ -105,13 +102,6 @@ interface IncomingCallDismissedMessage {
     };
 }
 
-interface RingSettingChangedMessage {
-    data: {
-        mm_user_id: string;
-        enabled: boolean;
-    };
-}
-
 // Only the copy addressed to the removed user (broadcast.user_id) carries data.channel_id.
 interface UserRemovedMessage {
     data: {
@@ -155,21 +145,6 @@ export default class Plugin {
             toggleScreenShare,
             leave: leaveActiveConference,
             end: endActiveMeeting,
-
-            ringtone: (enabled: boolean): boolean => {
-                writeRingtone(enabled);
-                return enabled;
-            },
-            ringtoneStatus: (): boolean => readRingtone(),
-
-            // Emergency stop: wipes the incoming-calls slice and disables
-            // the ringtone so any immediately-following event doesn't re-ring.
-            killRing: (): void => {
-                store.dispatch(incomingCallsReset());
-                writeRingtone(false);
-                // eslint-disable-next-line no-console
-                console.warn('[opentalk] killRing: incoming-calls slice cleared, ringtone disabled');
-            },
         };
 
         registry.registerWebSocketEventHandler(
@@ -246,19 +221,6 @@ export default class Plugin {
                     hostName: msg.data.host_name,
                     receivedAt: Date.now(),
                 }));
-            },
-        );
-
-        // Server-side ringtone changes (/opentalk ring on|off, other tabs)
-        // arrive here as authoritative echoes; applying them locally must not
-        // POST again or the broadcast would loop forever.
-        registry.registerWebSocketEventHandler(
-            `custom_${pluginId}_ring_setting_changed`,
-            (msg: RingSettingChangedMessage) => {
-                if (msg.data.mm_user_id !== selectCurrentUserId(store.getState())) {
-                    return;
-                }
-                applyRingtoneLocal(msg.data.enabled);
             },
         );
 
@@ -350,11 +312,6 @@ export default class Plugin {
                 store.dispatch(connectionSeeded(me.connected, since, me.email));
                 if (me.connect_method) {
                     store.dispatch(connectMethodSet(me.connect_method));
-                }
-
-                // Server snapshot is authoritative; apply without POSTing.
-                if (me.ringtone_enabled != null) {
-                    applyRingtoneLocal(me.ringtone_enabled);
                 }
                 retireReauthNotice(store);
             } catch (err) {

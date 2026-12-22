@@ -2,7 +2,6 @@ jest.mock('./client/rest', () => ({
     ...jest.requireActual('./client/rest'),
     getConnectionStatus: jest.fn(),
     getActiveMeeting: jest.fn(),
-    setRingtonePref: jest.fn(() => Promise.resolve()),
 }));
 
 jest.mock('./conference/controller', () => ({
@@ -23,14 +22,13 @@ import type {Action, Store} from 'redux';
 import type {PluginManifest} from '@mattermost/types/plugins';
 import type {GlobalState} from '@mattermost/types/store';
 
-import {getActiveMeeting, getConnectionStatus, setRingtonePref} from './client/rest';
+import {getActiveMeeting, getConnectionStatus} from './client/rest';
 import KeycloakClientExport from './components/keycloak_client_export/component';
 import {activeConferenceChannelID, activeConferenceRoomID, leaveActiveConference, leaveEndedMeeting} from './conference/controller';
 import manifest from './manifest';
 import Plugin from './plugin';
 import {mountSessionRoot, registerCallHostComponents} from './root';
 import type {PluginRegistry} from './types/mattermost-webapp';
-import {RINGTONE_CHANGED_EVENT, ringtoneSettingKey} from './user_settings';
 import {setModuleLocale, t} from './util/i18n';
 import {PLUGIN_STATE_KEY} from './util/selectors';
 
@@ -461,21 +459,6 @@ describe('Plugin', () => {
         });
     });
 
-    it('incoming_call handler dispatches even when ringtone is disabled', () => {
-        const s = setup();
-        (s.store.getState as jest.Mock).mockReturnValue(stateWith());
-        try {
-            window.localStorage.setItem(ringtoneSettingKey, 'false');
-            const handler = incomingHandler(s);
-
-            handler(foreignCallMsg());
-
-            expect(dispatchedReceived(s.dispatch)).toHaveLength(1);
-        } finally {
-            window.localStorage.removeItem(ringtoneSettingKey);
-        }
-    });
-
     it('incoming_call handler dispatches rings without a server timestamp (staleness is owned by the modal)', () => {
         const s = setup();
         (s.store.getState as jest.Mock).mockReturnValue(stateWith());
@@ -643,181 +626,75 @@ describe('Plugin', () => {
         return handler;
     }
 
-    describe('ringtone preference sync', () => {
-        let events: Array<CustomEvent<boolean>>;
-        const recordEvent = (e: Event) => {
-            events.push(e as CustomEvent<boolean>);
-        };
+    describe('connection seeding', () => {
         beforeEach(() => {
-            window.localStorage.clear();
-
             // Neutral seed default; individual tests override the payload.
             (getConnectionStatus as jest.Mock).mockResolvedValue({connected: false});
-            events = [];
-            window.addEventListener(RINGTONE_CHANGED_EVENT, recordEvent);
         });
 
-        afterEach(() => {
-            window.removeEventListener(RINGTONE_CHANGED_EVENT, recordEvent);
-            window.localStorage.clear();
+        it('initialize returns without waiting for the snapshot, which is applied once it arrives', async () => {
+            const s = setup();
+            let resolveMe: (me: {connected: boolean}) => void = () => {};
+            (getConnectionStatus as jest.Mock).mockReturnValue(new Promise((resolve) => {
+                resolveMe = resolve;
+            }));
+
+            expect(s.plugin.initialize(s.registry, s.store)).toBeUndefined();
+
+            expect(s.registerReducer).toHaveBeenCalledTimes(1);
+            expect(registerCallHostComponents).toHaveBeenCalledTimes(1);
+            expect(s.dispatch).not.toHaveBeenCalledWith(expect.objectContaining({type: 'opentalk/oauth/connection_seeded'}));
+
+            resolveMe({connected: true});
+            await flushPromises();
+
+            expect(s.dispatch).toHaveBeenCalledWith({type: 'opentalk/oauth/connection_seeded', connected: true, since: 0});
         });
 
-        describe('connection seeding', () => {
-            it('initialize returns without waiting for the snapshot, which is applied once it arrives', async () => {
-                const s = setup();
-                let resolveMe: (me: {connected: boolean}) => void = () => {};
-                (getConnectionStatus as jest.Mock).mockReturnValue(new Promise((resolve) => {
-                    resolveMe = resolve;
-                }));
+        it('tags the snapshot with the change count at request time, so a newer pushed change wins', async () => {
+            const s = setup();
+            (s.store.getState as jest.Mock).mockReturnValue(stateWith({[PLUGIN_STATE_KEY]: {session: {status: 'idle'}, oauth: {connection: 'connected', changes: 3}}}));
+            (getConnectionStatus as jest.Mock).mockResolvedValue({connected: false});
 
-                expect(s.plugin.initialize(s.registry, s.store)).toBeUndefined();
+            s.plugin.initialize(s.registry, s.store);
+            await flushPromises();
 
-                expect(s.registerReducer).toHaveBeenCalledTimes(1);
-                expect(registerCallHostComponents).toHaveBeenCalledTimes(1);
-                expect(s.dispatch).not.toHaveBeenCalledWith(expect.objectContaining({type: 'opentalk/oauth/connection_seeded'}));
-
-                resolveMe({connected: true});
-                await flushPromises();
-
-                expect(s.dispatch).toHaveBeenCalledWith({type: 'opentalk/oauth/connection_seeded', connected: true, since: 0});
-            });
-
-            it('tags the snapshot with the change count at request time, so a newer pushed change wins', async () => {
-                const s = setup();
-                (s.store.getState as jest.Mock).mockReturnValue(stateWith({[PLUGIN_STATE_KEY]: {session: {status: 'idle'}, oauth: {connection: 'connected', changes: 3}}}));
-                (getConnectionStatus as jest.Mock).mockResolvedValue({connected: false});
-
-                s.plugin.initialize(s.registry, s.store);
-                await flushPromises();
-
-                expect(s.dispatch).toHaveBeenCalledWith({type: 'opentalk/oauth/connection_seeded', connected: false, since: 3});
-            });
-
-            it('leaves the connection as it is when the lookup fails', async () => {
-                const s = setup();
-                const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
-                (getConnectionStatus as jest.Mock).mockRejectedValue(new Error('HTTP 503'));
-                try {
-                    s.plugin.initialize(s.registry, s.store);
-                    await flushPromises();
-                } finally {
-                    warn.mockRestore();
-                }
-
-                expect(s.dispatch).not.toHaveBeenCalledWith(expect.objectContaining({type: 'opentalk/oauth/connection_seeded'}));
-                expect(s.dispatch).not.toHaveBeenCalledWith(expect.objectContaining({type: 'opentalk/oauth/set_connected'}));
-            });
-
-            it('records how the admin lets users connect their OpenTalk account', async () => {
-                const s = setup();
-                (getConnectionStatus as jest.Mock).mockResolvedValue({connected: false, connect_method: 'device'});
-
-                s.plugin.initialize(s.registry, s.store);
-                await flushPromises();
-
-                expect(s.dispatch).toHaveBeenCalledWith({type: 'opentalk/oauth/connect_method_set', connectMethod: 'device'});
-            });
-
-            it('records the linked account', async () => {
-                const s = setup();
-                (getConnectionStatus as jest.Mock).mockResolvedValue({connected: true, email: 'alice@example.com'});
-
-                s.plugin.initialize(s.registry, s.store);
-                await flushPromises();
-
-                expect(s.dispatch).toHaveBeenCalledWith({type: 'opentalk/oauth/connection_seeded', connected: true, since: 0, email: 'alice@example.com'});
-            });
-
-            it('applies me.ringtone_enabled locally without echoing a POST', async () => {
-                const s = setup();
-                (getConnectionStatus as jest.Mock).mockResolvedValue({connected: true, ringtone_enabled: false});
-
-                s.plugin.initialize(s.registry, s.store);
-                await flushPromises();
-
-                expect(window.localStorage.getItem(ringtoneSettingKey)).toBe('false');
-                expect(events).toHaveLength(1);
-                expect(events[0].detail).toBe(false);
-                expect(setRingtonePref).not.toHaveBeenCalled();
-            });
-
-            it('seeds true when the server reports an enabled ringtone', async () => {
-                const s = setup();
-                (getConnectionStatus as jest.Mock).mockResolvedValue({connected: false, ringtone_enabled: true});
-
-                s.plugin.initialize(s.registry, s.store);
-                await flushPromises();
-
-                expect(window.localStorage.getItem(ringtoneSettingKey)).toBe('true');
-                expect(events[0].detail).toBe(true);
-            });
-
-            it('leaves the local setting untouched when me omits ringtone_enabled', async () => {
-                const s = setup();
-                (getConnectionStatus as jest.Mock).mockResolvedValue({connected: true});
-
-                s.plugin.initialize(s.registry, s.store);
-                await flushPromises();
-
-                expect(window.localStorage.getItem(ringtoneSettingKey)).toBeNull();
-                expect(events).toHaveLength(0);
-                expect(setRingtonePref).not.toHaveBeenCalled();
-            });
+            expect(s.dispatch).toHaveBeenCalledWith({type: 'opentalk/oauth/connection_seeded', connected: false, since: 3});
         });
 
-        describe('ring_setting_changed ws handler', () => {
-            it('stores the change locally for the own user without POSTing', () => {
-                const s = setup();
-                (s.store.getState as jest.Mock).mockReturnValue(stateWith());
-                const handler = wsHandler(s, 'ring_setting_changed');
+        it('leaves the connection as it is when the lookup fails', async () => {
+            const s = setup();
+            const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+            (getConnectionStatus as jest.Mock).mockRejectedValue(new Error('HTTP 503'));
+            try {
+                s.plugin.initialize(s.registry, s.store);
+                await flushPromises();
+            } finally {
+                warn.mockRestore();
+            }
 
-                handler({data: {mm_user_id: 'me', enabled: false}});
-
-                expect(window.localStorage.getItem(ringtoneSettingKey)).toBe('false');
-                expect(events).toHaveLength(1);
-                expect(events[0].detail).toBe(false);
-                expect(setRingtonePref).not.toHaveBeenCalled();
-            });
-
-            it('ignores changes for other users', () => {
-                const s = setup();
-                (s.store.getState as jest.Mock).mockReturnValue(stateWith());
-                const handler = wsHandler(s, 'ring_setting_changed');
-
-                handler({data: {mm_user_id: 'someone-else', enabled: false}});
-
-                expect(window.localStorage.getItem(ringtoneSettingKey)).toBeNull();
-                expect(events).toHaveLength(0);
-            });
+            expect(s.dispatch).not.toHaveBeenCalledWith(expect.objectContaining({type: 'opentalk/oauth/connection_seeded'}));
+            expect(s.dispatch).not.toHaveBeenCalledWith(expect.objectContaining({type: 'opentalk/oauth/set_connected'}));
         });
 
-        describe('window.opentalk handle', () => {
-            it('ringtone() persists and POSTs the preference', () => {
-                const s = setup();
-                (s.store.getState as jest.Mock).mockReturnValue(stateWith());
-                s.plugin.initialize(s.registry, s.store);
+        it('records how the admin lets users connect their OpenTalk account', async () => {
+            const s = setup();
+            (getConnectionStatus as jest.Mock).mockResolvedValue({connected: false, connect_method: 'device'});
 
-                const returned = window.opentalk?.ringtone(false);
+            s.plugin.initialize(s.registry, s.store);
+            await flushPromises();
 
-                expect(returned).toBe(false);
-                expect(window.localStorage.getItem(ringtoneSettingKey)).toBe('false');
-                expect(setRingtonePref).toHaveBeenCalledTimes(1);
-                expect(setRingtonePref).toHaveBeenCalledWith(false);
-            });
+            expect(s.dispatch).toHaveBeenCalledWith({type: 'opentalk/oauth/connect_method_set', connectMethod: 'device'});
+        });
 
-            it('killRing clears the slice and disables the ringtone persistently', () => {
-                const s = setup();
-                (s.store.getState as jest.Mock).mockReturnValue(stateWith());
-                s.plugin.initialize(s.registry, s.store);
+        it('records the linked account', async () => {
+            const s = setup();
+            (getConnectionStatus as jest.Mock).mockResolvedValue({connected: true, email: 'alice@example.com'});
 
-                window.opentalk?.killRing();
+            s.plugin.initialize(s.registry, s.store);
+            await flushPromises();
 
-                expect(s.dispatch).toHaveBeenCalledWith(
-                    expect.objectContaining({type: 'opentalk/incoming_calls/reset'}),
-                );
-                expect(window.localStorage.getItem(ringtoneSettingKey)).toBe('false');
-                expect(setRingtonePref).toHaveBeenCalledWith(false);
-            });
+            expect(s.dispatch).toHaveBeenCalledWith({type: 'opentalk/oauth/connection_seeded', connected: true, since: 0, email: 'alice@example.com'});
         });
     });
 });

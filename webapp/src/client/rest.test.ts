@@ -1,4 +1,4 @@
-import {apiURL, cancelDeviceConnect, createMeeting, dismissIncomingCall, endMeeting, getActiveMeeting, getConnectionStatus, getDeviceConnect, getOrCreateDeviceSecret, heartbeat, joinMeeting, MeetingActiveError, pluginURL, RestError, setRingtonePref, startDeviceConnect} from './rest';
+import {apiURL, cancelDeviceConnect, createMeeting, dismissIncomingCall, endMeeting, getActiveMeeting, getConnectionStatus, getDeviceConnect, getOrCreateDeviceSecret, heartbeat, joinMeeting, MeetingActiveError, pluginURL, RestError, startDeviceConnect} from './rest';
 
 describe('URLs under a Mattermost subpath', () => {
     afterEach(() => {
@@ -163,34 +163,6 @@ describe('createMeeting', () => {
     });
 });
 
-describe('setRingtonePref', () => {
-    const mockFetch = jest.fn();
-    beforeEach(() => {
-        global.fetch = mockFetch;
-        mockFetch.mockReset();
-    });
-
-    it('POSTs the enabled flag to /api/v1/ringtone with anti-CSRF headers', async () => {
-        mockFetch.mockResolvedValue({ok: true, json: async () => ({enabled: true})});
-
-        await setRingtonePref(true);
-
-        expect(mockFetch).toHaveBeenCalledTimes(1);
-        const [url, init] = mockFetch.mock.calls[0];
-        expect(url).toContain('/plugins/com.github.morzan1001.mattermost-plugin-opentalk/api/v1/ringtone');
-        expect(init.method).toBe('POST');
-        expect(init.credentials).toBe('include');
-        expect(init.headers['X-Requested-With']).toBe('XMLHttpRequest');
-        expect(init.headers['Content-Type']).toBe('application/json');
-        expect(JSON.parse(init.body)).toEqual({enabled: true});
-    });
-
-    it('throws on non-ok responses', async () => {
-        mockFetch.mockResolvedValue({ok: false, status: 500, json: async () => ({error: 'save failed'})});
-        await expect(setRingtonePref(false)).rejects.toMatchObject({status: 500});
-    });
-});
-
 describe('endMeeting', () => {
     const mockFetch = jest.fn();
     beforeEach(() => {
@@ -247,7 +219,6 @@ describe('state-changing requests', () => {
         ['heartbeat', () => heartbeat('ch-1', 'room-1')],
         ['dismissIncomingCall', () => dismissIncomingCall('ch-1', 'room-1')],
         ['endMeeting', () => endMeeting('ch-1')],
-        ['setRingtonePref', () => setRingtonePref(true)],
     ])('%s sends the MMCSRF cookie as X-CSRF-Token', async (_name, call) => {
         document.cookie = 'MMUSERID=user-1';
         document.cookie = 'MMCSRF=csrf-token';
@@ -263,7 +234,6 @@ describe('state-changing requests', () => {
         ['heartbeat', () => heartbeat('ch-1', 'room-1')],
         ['dismissIncomingCall', () => dismissIncomingCall('ch-1', 'room-1')],
         ['endMeeting', () => endMeeting('ch-1')],
-        ['setRingtonePref', () => setRingtonePref(true)],
     ])('%s rejects with the status and the error code', async (_name, call) => {
         mockFetch.mockResolvedValue({ok: false, status: 401, json: async () => ({error: 'unauthorized'})});
 

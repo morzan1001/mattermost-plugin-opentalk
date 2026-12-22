@@ -28,7 +28,6 @@ export type ConnectMethod = 'browser' | 'device' | 'both';
 export interface MeResponse {
     connected: boolean;
     email?: string;
-    ringtone_enabled?: boolean | null;
     connect_method?: ConnectMethod;
 }
 
@@ -230,13 +229,6 @@ export async function endMeeting(channelID: string): Promise<EndOutcome> {
 
 export async function dismissIncomingCall(channelID: string, roomID: string): Promise<void> {
     const r = await post('/api/v1/meetings/dismiss', {channel_id: channelID, room_id: roomID});
-    if (!r.ok) {
-        throw await restError(r);
-    }
-}
-
-export async function setRingtonePref(enabled: boolean): Promise<void> {
-    const r = await post('/api/v1/ringtone', {enabled});
     if (!r.ok) {
         throw await restError(r);
     }

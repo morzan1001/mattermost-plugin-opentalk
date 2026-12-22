@@ -54,10 +54,6 @@ const config = {
                 },
             },
             {
-                test: /\.ogg$/,
-                type: 'asset/inline',
-            },
-            {
                 test: /\.css$/,
                 use: ['style-loader', 'css-loader'],
             },

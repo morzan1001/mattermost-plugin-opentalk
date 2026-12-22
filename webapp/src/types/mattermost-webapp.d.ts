@@ -27,6 +27,24 @@ export interface WebappUtils {
         WithTooltip?: ComponentType<WithTooltipProps>;
     };
 
+    // Present on Mattermost 12.0.0; ring loops until stopRing.
+    notificationSounds?: {
+        ring?: (sound: string) => void;
+        stopRing?: () => void;
+    };
+
+    // mattermost-redux actions/notification_actions notifyMe; returns a thunk that has to be dispatched.
+    sendDesktopNotificationToMe?: (
+        title: string,
+        body: string,
+        channelId: string,
+        teamId: string,
+        silent: boolean,
+        soundName: string,
+        url: string,
+        postId?: string,
+    ) => unknown;
+
     // Present on Mattermost 12.0.0.
     popouts?: {
         isPopoutWindow?: () => boolean;

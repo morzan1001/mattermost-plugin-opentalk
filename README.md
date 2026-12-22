@@ -376,16 +376,11 @@ make watch        # webapp in watch mode
 
 The webapp suite covers components, store slices, the REST client, conference signaling and the LiveKit wrapper. The server suite covers the slash commands, HTTP handlers, OIDC and device flows, connections and token refresh, the meeting lifecycle, the OpenTalk client, the post builder, the reaper and the store.
 
-## Credits
-
-The incoming-call ringtone is ["Digital Phone Ring" by Perkin](https://freesound.org/people/Perkin/sounds/178377/), released under CC0 1.0.
-
 ## License
 
-Three licenses apply, identified per file via SPDX headers; full texts are in [`LICENSES/`](LICENSES/):
+Two licenses apply, identified per file via SPDX headers; full texts are in [`LICENSES/`](LICENSES/):
 
 - **Apache-2.0** — plugin code authored in this repository (default).
 - **EUPL-1.2** — files under `webapp/src/conference/signaling/` ported from the OpenTalk web frontend; each carries an SPDX header crediting OpenTalk GmbH.
-- **CC0-1.0** — `webapp/src/sounds/incoming_call.ogg`, declared via the adjacent `.license` sidecar.
 
 The top-level [`LICENSE`](LICENSE) file (Apache-2.0) is preserved at the root so GitHub auto-detection works.
