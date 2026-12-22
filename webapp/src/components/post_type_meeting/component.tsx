@@ -2,10 +2,12 @@ import type React from 'react';
 import {useEffect, useId, useState} from 'react';
 import {useStore, useSelector} from 'react-redux';
 
+import './post_type_meeting.css';
+
 import {activeConferenceRoomID, startConferenceConnection, switchConference} from '../../conference/controller';
 import {useT, type Translatable} from '../../util/i18n';
 import {isPopoutWindow} from '../../util/popouts';
-import {selectCurrentDisplayName, selectRoomID} from '../../util/selectors';
+import {selectCurrentDisplayName, selectSession} from '../../util/selectors';
 import {callEntryBlockText} from '../channel_header_button/action';
 import {Icon} from '../ui/icon';
 import {announce} from '../ui/live_region';
@@ -45,7 +47,6 @@ const cardStyle: React.CSSProperties = {
     width: 'min(600px, 100%)',
     maxWidth: '100%',
     boxSizing: 'border-box',
-    border: 'var(--border-default)',
     borderRadius: 'var(--ot-radius-s)',
     background: 'var(--ot-surface)',
     color: 'var(--ot-text)',
@@ -245,7 +246,7 @@ const PostTypeMeeting: React.FC<Props> = ({post}) => {
     const detailsId = useId();
 
     const currentDisplayName = useSelector(selectCurrentDisplayName);
-    const sessionRoomID = useSelector(selectRoomID);
+    const session = useSelector(selectSession);
 
     const [copied, setCopied] = useState(false);
     const [expanded, setExpanded] = useState(false);
@@ -258,7 +259,7 @@ const PostTypeMeeting: React.FC<Props> = ({post}) => {
 
     // Popouts do not mount the session surfaces, so a call started there would have no controls or audio.
     const popout = isPopoutWindow();
-    const activeRoomID = activeConferenceRoomID() ?? sessionRoomID;
+    const activeRoomID = activeConferenceRoomID() ?? session.roomID;
 
     // Shown, not linked: opening it here would join as a web guest instead of in Mattermost.
     const guestURL = `${p.frontend_url}/room/${p.room_id}`;
@@ -340,16 +341,16 @@ const PostTypeMeeting: React.FC<Props> = ({post}) => {
     if (!isLive) {
         return (
             <div
-                className={expanded ? 'ot-surface ot-post-card' : 'ot-surface ot-post-card ot-post-card--compact'}
+                className='ot-surface ot-post-card'
                 style={cardStyle}
                 data-testid='opentalk-post-card'
             >
                 <button
                     type='button'
-                    className='btn btn-quaternary ot-post-card__toggle'
+                    className='btn btn-quaternary'
                     style={expanded ? toggleHeaderStyle : toggleStyle}
                     aria-expanded={expanded}
-                    aria-controls={detailsId}
+                    aria-controls={expanded ? detailsId : undefined}
                     data-testid='opentalk-post-card-toggle'
                     onClick={() => setExpanded((v) => !v)}
                 >

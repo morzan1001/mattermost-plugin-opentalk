@@ -1,4 +1,4 @@
-import {fireEvent, render, screen} from '@testing-library/react';
+import {act, fireEvent, render, screen} from '@testing-library/react';
 import type {ComponentProps} from 'react';
 import {Provider} from 'react-redux';
 import {createStore} from 'redux';
@@ -12,6 +12,7 @@ jest.mock('../../conference/controller', () => ({
 import PostTypeMeeting from './component';
 
 import {activeConferenceRoomID, startConferenceConnection, switchConference} from '../../conference/controller';
+import {sessionReducer, setReconnectAttempt, type SessionState} from '../../store/slice_session';
 import {PLUGIN_STATE_KEY} from '../../util/selectors';
 import {clearAnnouncements, LiveRegion} from '../ui/live_region';
 
@@ -32,24 +33,35 @@ const basePost: MeetingPost = {
 
 interface RenderOptions {
     locale?: string;
-    session?: {status?: string; roomID?: string; participantCount?: number};
+    session?: Partial<SessionState>;
 }
 
-function makeStore(opts: RenderOptions = {}) {
-    return createStore(() => ({
+function buildState(session: SessionState, locale?: string) {
+    return {
         entities: {
             users: {
                 currentUserId: 'u1',
                 profiles: {
-                    u1: {username: 'tester', ...(opts.locale ? {locale: opts.locale} : {})},
+                    u1: {username: 'tester', ...(locale ? {locale} : {})},
                 },
             },
         },
         [PLUGIN_STATE_KEY]: {
             oauth: {connection: 'connected'},
-            session: {status: 'idle', participantCount: 0, ...opts.session},
+            session,
         },
-    }));
+    };
+}
+
+function makeStore(opts: RenderOptions = {}) {
+    type State = ReturnType<typeof buildState>;
+    const initialState = buildState({...sessionReducer(undefined, {type: '@@INIT'}), ...opts.session}, opts.locale);
+    return createStore((state: State = initialState, action: {type: string; payload?: unknown}): State => {
+        if (!action.type.startsWith('opentalk/session/')) {
+            return state;
+        }
+        return buildState(sessionReducer(state[PLUGIN_STATE_KEY].session, action), opts.locale);
+    });
 }
 
 function renderWithStore(post: MeetingPost, opts: RenderOptions = {}) {
@@ -93,14 +105,15 @@ describe('PostTypeMeeting', () => {
 
     describe('STARTED card', () => {
         it('renders the themed call card with the host display name and live badge', () => {
-            renderWithStore(basePost);
+            const {container} = renderWithStore(basePost);
 
             const card = screen.getByTestId('opentalk-post-card');
             expect(card).toHaveClass('ot-surface', 'ot-post-card');
-            expect(card.getAttribute('style')).not.toMatch(/#00B59C|#008F7A|63, 67, 80|63,67,80/);
+            expect(card.getAttribute('style')).toContain('var(--ot-radius-s)');
+            expect(screen.getByText('Alice Tester is inviting you to a call').getAttribute('style')).toContain('var(--ot-text-secondary)');
+            expect(container.innerHTML).not.toMatch(/#00b59c|#008f7a|rgba\(\s*63\s*,\s*67\s*,\s*80/i);
 
             expect(screen.getByText('OpenTalk call')).toBeInTheDocument();
-            expect(screen.getByText('Alice Tester is inviting you to a call')).toBeInTheDocument();
             expect(screen.getByText('Live')).toBeInTheDocument();
             expect(screen.queryByText(/OpenTalk meeting/i)).toBeNull();
         });
@@ -146,7 +159,9 @@ describe('PostTypeMeeting', () => {
         it('shows dial-in details while the call runs', () => {
             const post: MeetingPost = {...basePost, props: {...basePost.props, dial_in_number: '+49 30 555 1234', dial_in_id: '3786897603', dial_in_pin: '4242'}};
             renderWithStore(post);
-            expect(screen.getByText('Phone +49 30 555 1234 · Conference ID 3786897603 · PIN 4242')).toBeInTheDocument();
+            const dialIn = screen.getByText('Phone +49 30 555 1234 · Conference ID 3786897603 · PIN 4242');
+            expect(dialIn).toBeInTheDocument();
+            expect(dialIn.getAttribute('style')).toContain('var(--ot-font-family-mono)');
         });
 
         it('labels the guest link without a colon and copies it, announcing the copied state', async () => {
@@ -155,7 +170,9 @@ describe('PostTypeMeeting', () => {
             renderWithStore(basePost);
 
             expect(screen.getByText('Guest link')).toBeInTheDocument();
-            expect(screen.getByText('https://opentalk.example/room/room-1')).toBeInTheDocument();
+            const guestURL = screen.getByText('https://opentalk.example/room/room-1');
+            expect(guestURL).toBeInTheDocument();
+            expect(guestURL.getAttribute('style')).toContain('var(--ot-font-family-mono)');
             fireEvent.click(screen.getByRole('button', {name: 'Copy'}));
 
             expect(writeText).toHaveBeenCalledWith('https://opentalk.example/room/room-1');
@@ -245,6 +262,26 @@ describe('PostTypeMeeting', () => {
             renderWithStore(basePost, {locale: 'de', session: {status: 'connected', roomID: 'room-other'}});
             expect(screen.getByRole('button', {name: 'Anruf wechseln'})).toBeInTheDocument();
         });
+
+        it('leaves Already in call when a dropped call gives up reconnecting', () => {
+            (activeConferenceRoomID as jest.Mock).mockReturnValue('room-1');
+            const store = makeStore({session: {status: 'idle', reconnectAttempt: 2}});
+            render(
+                <Provider store={store}>
+                    <PostTypeMeeting post={basePost}/>
+                </Provider>,
+            );
+
+            expect(screen.getByRole('button', {name: 'Already in call'})).toBeInTheDocument();
+
+            (activeConferenceRoomID as jest.Mock).mockReturnValue(undefined);
+            act(() => {
+                store.dispatch(setReconnectAttempt(0));
+            });
+
+            const join = screen.getByRole('button', {name: 'Join call'});
+            expect(join).not.toHaveAttribute('aria-disabled');
+        });
     });
 
     describe('popout window', () => {
@@ -268,9 +305,10 @@ describe('PostTypeMeeting', () => {
             renderWithStore(endedPost());
 
             const toggle = screen.getByTestId('opentalk-post-card-toggle');
-            expect(screen.getByTestId('opentalk-post-card')).toHaveClass('ot-post-card--compact');
+            expect(screen.getByTestId('opentalk-post-card')).toHaveClass('ot-surface', 'ot-post-card');
             expect(toggle).toHaveClass('btn', 'btn-quaternary');
             expect(toggle).toHaveAttribute('aria-expanded', 'false');
+            expect(toggle).not.toHaveAttribute('aria-controls');
             expect(toggle).toHaveTextContent('OpenTalk call');
             expect(toggle).toHaveTextContent('Call ended · Duration 15:00');
             expect(toggle.querySelector('i.icon-chevron-down')).toBeInTheDocument();
@@ -280,6 +318,9 @@ describe('PostTypeMeeting', () => {
             fireEvent.click(toggle);
 
             expect(toggle).toHaveAttribute('aria-expanded', 'true');
+            const controls = toggle.getAttribute('aria-controls');
+            expect(controls).toBeTruthy();
+            expect(document.getElementById(controls!)).toBeInTheDocument();
             expect(toggle).toHaveTextContent('Started by Alice Tester');
             expect(toggle).toHaveTextContent('Ended');
             expect(toggle.querySelector('i.icon-chevron-up')).toBeInTheDocument();
@@ -288,6 +329,7 @@ describe('PostTypeMeeting', () => {
             fireEvent.click(toggle);
 
             expect(toggle).toHaveAttribute('aria-expanded', 'false');
+            expect(toggle).not.toHaveAttribute('aria-controls');
             expect(screen.queryByText('Started by Alice Tester')).toBeNull();
         });
 
