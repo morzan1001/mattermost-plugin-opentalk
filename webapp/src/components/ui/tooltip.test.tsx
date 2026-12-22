@@ -1,0 +1,147 @@
+import {act, fireEvent, render, screen} from '@testing-library/react';
+
+import {Tooltip} from './tooltip';
+
+import type {WithTooltipProps} from '../../types/mattermost-webapp';
+
+function clearHost(): void {
+    delete window.WebappUtils;
+}
+
+describe('Tooltip', () => {
+    afterEach(() => {
+        clearHost();
+        jest.useRealTimers();
+    });
+
+    it('uses the host WithTooltip when Mattermost publishes it', () => {
+        const received: WithTooltipProps[] = [];
+        function HostWithTooltip(props: WithTooltipProps) {
+            received.push(props);
+            return <div data-testid='host-tooltip'>{props.children}</div>;
+        }
+        window.WebappUtils = {components: {WithTooltip: HostWithTooltip}};
+
+        render(
+            <Tooltip
+                title='Mute'
+                hint='Mutes your microphone'
+                shortcut={{default: ['Ctrl', 'Shift', 'Space']}}
+                placement='bottom'
+                disabled={false}
+            >
+                <button type='button'>{'Mic'}</button>
+            </Tooltip>,
+        );
+
+        expect(screen.getByTestId('host-tooltip')).toBeInTheDocument();
+        expect(screen.getByRole('button', {name: 'Mic'})).toBeInTheDocument();
+        expect(received).toHaveLength(1);
+        expect(received[0].title).toBe('Mute');
+        expect(received[0].hint).toBe('Mutes your microphone');
+        expect(received[0].shortcut).toEqual({default: ['Ctrl', 'Shift', 'Space']});
+        expect(received[0].forcedPlacement).toBe('bottom');
+        expect(received[0].disabled).toBe(false);
+    });
+
+    it('opens the fallback tooltip on focus and closes it on blur and Escape', () => {
+        const windowKeydown = jest.fn();
+        window.addEventListener('keydown', windowKeydown);
+
+        render(
+            <Tooltip
+                title='Mute'
+                hint='Mutes your microphone'
+                shortcut={{default: ['Ctrl', 'Shift', 'Space']}}
+            >
+                <button
+                    type='button'
+                    aria-describedby='existing'
+                >{'Mic'}</button>
+            </Tooltip>,
+        );
+        const button = screen.getByRole('button', {name: 'Mic'});
+        expect(screen.queryByRole('tooltip')).not.toBeInTheDocument();
+        expect(button).toHaveAttribute('aria-describedby', 'existing');
+
+        fireEvent.focus(button);
+        const tooltip = screen.getByRole('tooltip');
+        expect(tooltip).toHaveTextContent('Mute');
+        expect(tooltip).toHaveTextContent('Mutes your microphone');
+        expect(tooltip).toHaveTextContent('Ctrl');
+        expect(tooltip).toHaveTextContent('Shift');
+        expect(tooltip).toHaveTextContent('Space');
+        expect(button).toHaveAttribute('aria-describedby', `existing ${tooltip.id}`);
+
+        fireEvent.blur(button);
+        expect(screen.queryByRole('tooltip')).not.toBeInTheDocument();
+        expect(button).toHaveAttribute('aria-describedby', 'existing');
+
+        fireEvent.focus(button);
+        expect(screen.getByRole('tooltip')).toBeInTheDocument();
+        fireEvent.keyDown(button, {key: 'Escape'});
+        expect(screen.queryByRole('tooltip')).not.toBeInTheDocument();
+
+        // Escape closed only the tooltip, not the overlay underneath.
+        expect(windowKeydown).not.toHaveBeenCalled();
+        window.removeEventListener('keydown', windowKeydown);
+    });
+
+    it('opens after the hover delay and closes when the pointer leaves', () => {
+        jest.useFakeTimers();
+        render(
+            <Tooltip title='Camera'>
+                <button type='button'>{'Camera'}</button>
+            </Tooltip>,
+        );
+        const button = screen.getByRole('button', {name: 'Camera'});
+
+        fireEvent.mouseEnter(button);
+        act(() => {
+            jest.advanceTimersByTime(399);
+        });
+        expect(screen.queryByRole('tooltip')).not.toBeInTheDocument();
+
+        act(() => {
+            jest.advanceTimersByTime(1);
+        });
+        expect(screen.getByRole('tooltip')).toHaveTextContent('Camera');
+
+        fireEvent.mouseLeave(button);
+        expect(screen.queryByRole('tooltip')).not.toBeInTheDocument();
+    });
+
+    it('keeps the trigger handlers and renders nothing while disabled', () => {
+        const onClick = jest.fn();
+        const {rerender} = render(
+            <Tooltip
+                title='Mute'
+                disabled={true}
+            >
+                <button
+                    type='button'
+                    onClick={onClick}
+                >{'Mic'}</button>
+            </Tooltip>,
+        );
+        const button = screen.getByRole('button', {name: 'Mic'});
+
+        fireEvent.focus(button);
+        expect(screen.queryByRole('tooltip')).not.toBeInTheDocument();
+        expect(button).not.toHaveAttribute('aria-describedby');
+
+        fireEvent.click(button);
+        expect(onClick).toHaveBeenCalledTimes(1);
+
+        rerender(
+            <Tooltip title='Mute'>
+                <button
+                    type='button'
+                    onClick={onClick}
+                >{'Mic'}</button>
+            </Tooltip>,
+        );
+        fireEvent.click(screen.getByRole('button', {name: 'Mic'}));
+        expect(onClick).toHaveBeenCalledTimes(2);
+    });
+});

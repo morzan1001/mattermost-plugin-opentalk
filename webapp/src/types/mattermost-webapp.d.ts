@@ -1,7 +1,29 @@
-import type {ComponentType, ReactNode} from 'react';
+import type {ComponentType, ReactElement, ReactNode} from 'react';
 import type {Reducer} from 'redux';
 
 import type {AdminConfig} from '@mattermost/types/config';
+
+// Published from Mattermost 12.2.0 (webapp/channels/src/plugins/published_components.ts); absent on 12.0/12.1.
+export interface WithTooltipProps {
+    title: string | ReactNode;
+    hint?: string | ReactNode;
+    shortcut?: {default: Array<string | {id: string; defaultMessage?: string}>; mac?: Array<string | {id: string; defaultMessage?: string}>};
+    forcedPlacement?: 'top' | 'bottom' | 'left' | 'right';
+    disabled?: boolean;
+    children: ReactElement;
+}
+
+export interface WebappUtils {
+    components?: {
+        WithTooltip?: ComponentType<WithTooltipProps>;
+    };
+}
+
+declare global {
+    interface Window {
+        WebappUtils?: WebappUtils;
+    }
+}
 
 // The props Mattermost 12 passes to a custom System Console setting (schema_admin_settings.tsx) that this plugin reads.
 export interface AdminConsoleCustomSettingProps {

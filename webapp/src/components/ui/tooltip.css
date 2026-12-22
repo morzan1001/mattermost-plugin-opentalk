@@ -1,0 +1,44 @@
+.ot-tooltip {
+    position: fixed;
+    z-index: var(--ot-z-tooltip);
+    max-width: 220px;
+    padding: 4px 8px;
+    border-radius: var(--ot-radius-s);
+    background: #000;
+    box-shadow: var(--ot-shadow-tooltip);
+    color: #ffffff;
+    font-family: var(--ot-font-family-body);
+    font-size: 12px;
+    font-weight: 600;
+    line-height: 15px;
+    text-align: center;
+    pointer-events: none;
+    word-break: break-word;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 4px;
+}
+
+.ot-tooltip__hint {
+    color: rgba(255, 255, 255, 0.64);
+    font-size: 11px;
+    font-weight: 600;
+    line-height: 16px;
+}
+
+.ot-tooltip__shortcut {
+    display: flex;
+    gap: 2px;
+}
+
+.ot-tooltip__key {
+    padding: 0 4px;
+    border: 1px solid rgba(255, 255, 255, 0.24);
+    border-radius: 2px;
+    background: transparent;
+    color: #ffffff;
+    font-family: inherit;
+    font-size: 11px;
+    line-height: 16px;
+}
