@@ -30,3 +30,8 @@
         top: calc(44px + 10px + 32px + 8px);
     }
 }
+
+/* The full-width mobile RHS starts its own 56px header at the top of the viewport; sit below it. */
+.ot-notice-stack[data-host='rhs'] {
+    top: calc(56px + 8px);
+}

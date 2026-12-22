@@ -132,7 +132,7 @@ describe('NoticeStack', () => {
         expect(stack).toHaveAttribute('data-host', 'channel');
     });
 
-    it('moves into a full-width overlay RHS at the 600px mobile layout', () => {
+    it('moves into the full-width overlay RHS below its header at the 600px mobile layout', () => {
         addColumnElement('channel_view', rect(0, 600));
         addColumnElement('sidebar-right', rect(0, 600));
         renderStack();
@@ -141,6 +141,9 @@ describe('NoticeStack', () => {
         expect(stack).toHaveAttribute('data-host', 'rhs');
         expect(stack.style.left).toBe('0px');
         expect(stack.style.width).toBe('600px');
+
+        const css = readFileSync(resolve(__dirname, 'component.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '').replace(/\s+/g, ' ');
+        expect(css).toContain('.ot-notice-stack[data-host=\'rhs\'] { top: calc(56px + 8px); }');
     });
 
     it('moves into the channel column once it mounts after the admin route', async () => {
