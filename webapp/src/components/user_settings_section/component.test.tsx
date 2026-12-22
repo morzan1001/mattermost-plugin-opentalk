@@ -72,6 +72,12 @@ describe('OpenTalkSettingsSection', () => {
         expect(localStorage.getItem('opentalk:call-shortcuts:v1')).toBe('true');
     });
 
+    it('scopes the section in the plugin surface tokens', () => {
+        const {container} = renderSection();
+
+        expect(container.firstChild).toHaveClass('ot-surface');
+    });
+
     it('renders both device selects with theme form-control values and a matching color scheme', () => {
         document.documentElement.style.setProperty('--center-channel-bg', '#191b1f');
         const {container} = renderSection();
@@ -144,6 +150,16 @@ describe('OpenTalkSettingsSection device pickers', () => {
 
         const button = screen.getByRole('button', {name: 'Show device names'});
         expect(button).toHaveAccessibleDescription('This asks once for microphone and camera access.');
+    });
+
+    it('labels the device-names button briefly in German and explains the permission prompt below it', async () => {
+        devices = [{kind: 'audioinput', deviceId: '', label: ''}, {kind: 'videoinput', deviceId: '', label: ''}];
+        await act(async () => {
+            renderSection('de');
+        });
+
+        const button = screen.getByRole('button', {name: 'Gerätenamen anzeigen'});
+        expect(button).toHaveAccessibleDescription('Dafür wird einmalig der Zugriff auf Mikrofon und Kamera angefragt.');
     });
 
     it('asks for access only when the user wants the device names', async () => {

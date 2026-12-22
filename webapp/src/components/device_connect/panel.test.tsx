@@ -58,6 +58,24 @@ beforeEach(() => {
 });
 
 describe('DeviceConnectPanel', () => {
+    it('keeps every phase inside the plugin surface tokens', async () => {
+        const choice = renderPanel(makeStore(), true);
+        expect(choice.container.firstChild).toHaveClass('ot-device-connect', 'ot-surface');
+        choice.unmount();
+
+        const store = makeStore();
+        const panel = renderPanel(store);
+        expect(panel.container.firstChild).toHaveClass('ot-device-connect', 'ot-surface');
+
+        await screen.findByTestId('opentalk-device-code');
+        expect(panel.container.firstChild).toHaveClass('ot-device-connect', 'ot-surface');
+
+        act(() => {
+            store.dispatch(deviceConnectEnded('expired'));
+        });
+        expect(panel.container.firstChild).toHaveClass('ot-device-connect', 'ot-surface');
+    });
+
     it('requests a code and shows it with the sign-in page and the countdown', async () => {
         renderPanel(makeStore());
         expect(screen.getByRole('status')).toHaveTextContent('Requesting a code');

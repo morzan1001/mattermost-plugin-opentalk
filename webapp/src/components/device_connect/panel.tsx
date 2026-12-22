@@ -218,7 +218,7 @@ export const DeviceConnectPanel: React.FC<Props> = ({offerBrowser, onClose}) => 
             <div
                 ref={panelRef}
                 tabIndex={-1}
-                className='ot-device-connect'
+                className='ot-device-connect ot-surface'
             >
                 <p className='ot-device-connect__text ot-device-connect__secondary'>
                     {t({
@@ -253,7 +253,7 @@ export const DeviceConnectPanel: React.FC<Props> = ({offerBrowser, onClose}) => 
             <div
                 ref={panelRef}
                 tabIndex={-1}
-                className='ot-device-connect'
+                className='ot-device-connect ot-surface'
             >
                 <p
                     role='status'
@@ -271,7 +271,7 @@ export const DeviceConnectPanel: React.FC<Props> = ({offerBrowser, onClose}) => 
             <div
                 ref={panelRef}
                 tabIndex={-1}
-                className='ot-device-connect'
+                className='ot-device-connect ot-surface'
             >
                 <p
                     role='alert'
@@ -321,7 +321,7 @@ export const DeviceConnectPanel: React.FC<Props> = ({offerBrowser, onClose}) => 
         <div
             ref={panelRef}
             tabIndex={-1}
-            className='ot-device-connect'
+            className='ot-device-connect ot-surface'
         >
             <p className='ot-device-connect__text'>
                 {t({de: 'Öffne die Anmeldeseite, melde dich bei OpenTalk an und bestätige diesen Code:', en: 'Open the sign-in page, sign in to OpenTalk and confirm this code:'})}

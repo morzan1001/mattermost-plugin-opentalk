@@ -28,7 +28,7 @@ function makeStore(method: ConnectMethod, connectedAs?: string) {
 }
 
 function renderSection(store: ReturnType<typeof makeStore>) {
-    render(
+    return render(
         <Provider store={store}>
             <ConnectionSettingsSection/>
         </Provider>,
@@ -44,6 +44,15 @@ beforeEach(() => {
 });
 
 describe('ConnectionSettingsSection', () => {
+    it('scopes connected and disconnected states in the plugin surface tokens', () => {
+        const disconnected = renderSection(makeStore('browser'));
+        expect(disconnected.container.firstChild).toHaveClass('ot-surface');
+        disconnected.unmount();
+
+        const connected = renderSection(makeStore('browser', 'alice@example.com'));
+        expect(connected.container.firstChild).toHaveClass('ot-surface');
+    });
+
     it('names the linked account and offers to replace it', () => {
         renderSection(makeStore('browser', 'alice@example.com'));
 
