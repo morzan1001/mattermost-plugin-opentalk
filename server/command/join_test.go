@@ -17,7 +17,11 @@ func TestJoin_NoActiveMeeting(t *testing.T) {
 	api.On("KVGet", mock.AnythingOfType("string")).Return([]byte(nil), nil)
 	h := newHandler(api)
 	resp, _ := h.Execute(&model.CommandArgs{UserId: "u", ChannelId: "ch", Command: "/opentalk join"})
-	assert.Contains(t, resp.Text, "no active meeting")
+	assert.Contains(t, resp.Text, "no active call")
+
+	h.LocaleOf = func(string) string { return "de" }
+	resp, _ = h.Execute(&model.CommandArgs{UserId: "u", ChannelId: "ch", Command: "/opentalk join"})
+	assert.Equal(t, "In diesem Kanal läuft kein Anruf. Mit /opentalk start beginnst du einen.", resp.Text)
 }
 
 func TestJoin_PrintsRoomURL(t *testing.T) {
@@ -33,5 +37,9 @@ func TestJoin_PrintsRoomURL(t *testing.T) {
 	h.FrontendURL = "https://opentalk.example"
 
 	resp, _ := h.Execute(&model.CommandArgs{UserId: "u", ChannelId: "ch", Command: "/opentalk join"})
-	assert.Contains(t, resp.Text, "https://opentalk.example/room/room-9")
+	assert.Equal(t, "[Join call](https://opentalk.example/room/room-9)", resp.Text)
+
+	h.LocaleOf = func(string) string { return "de" }
+	resp, _ = h.Execute(&model.CommandArgs{UserId: "u", ChannelId: "ch", Command: "/opentalk join"})
+	assert.Equal(t, "[Anruf beitreten](https://opentalk.example/room/room-9)", resp.Text)
 }

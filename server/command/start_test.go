@@ -28,7 +28,7 @@ func TestStart_CreatesMeeting(t *testing.T) {
 	}}
 
 	resp, _ := h.Execute(&model.CommandArgs{UserId: "u1", ChannelId: "ch-7", Command: "/opentalk start"})
-	assert.Contains(t, resp.Text, "Meeting started")
+	assert.Contains(t, resp.Text, "Call started")
 	assert.Contains(t, resp.Text, "room-1")
 	assert.Equal(t, "ch-7", capturedChannel)
 	assert.Equal(t, "u1", capturedHost)
@@ -41,8 +41,8 @@ func TestStart_ExplainsFailuresWithoutUpstreamDetails(t *testing.T) {
 		err  error
 		text string
 	}{
-		{store.ErrMeetingAlreadyActive, "/opentalk join"},
-		{meeting.ErrForbidden, "cannot start a meeting in this channel"},
+		{store.ErrMeetingAlreadyActive, "A call is already running in this channel. Use /opentalk join to join it."},
+		{meeting.ErrForbidden, "cannot start a call in this channel"},
 		{connection.ErrNotConnected, "not connected to OpenTalk"},
 		{fmt.Errorf("%w: invalid_grant", connection.ErrReauthRequired), "has expired"},
 		{fmt.Errorf("%w: %w", connection.ErrTokenRejected, upstream), "audience mapper"},
@@ -77,4 +77,38 @@ func TestStart_GermanFailure(t *testing.T) {
 
 	resp, _ := h.Execute(&model.CommandArgs{UserId: "u1", ChannelId: "ch", Command: "/opentalk start"})
 	assert.Contains(t, resp.Text, "nicht erreichbar")
+}
+
+func TestStart_GermanReplies(t *testing.T) {
+	upstream := &opentalk.APIError{Method: "POST", Path: "/v1/events", Status: http.StatusInternalServerError, Body: "x"}
+	cases := []struct {
+		name string
+		err  error
+		text string
+	}{
+		{"started", nil, "Anruf gestartet (Raum room-1)."},
+		{"already running", store.ErrMeetingAlreadyActive, "In diesem Kanal läuft schon ein Anruf. Mit /opentalk join trittst du bei."},
+		{"forbidden", meeting.ErrForbidden, "In diesem Kanal kannst du keinen Anruf starten."},
+		{"guests not allowed", &opentalk.APIError{Status: http.StatusForbidden, Code: "feature_disabled", Body: "x"}, "Dein OpenTalk-Tarif erlaubt keine Gäste. Anrufe aus Mattermost brauchen aber Gäste. Bitte wende dich an deine Systemadministration."},
+		{"reauth", fmt.Errorf("%w: invalid_grant", connection.ErrReauthRequired), "Deine OpenTalk-Verbindung ist abgelaufen. Mit /opentalk connect verbindest du dich erneut."},
+		{"failure", upstream, "Der Anruf konnte nicht gestartet werden. Wenn das wieder passiert, bitte deine Systemadministration, das Server-Log zu prüfen."},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			api := &plugintest.API{}
+			api.On("LogWarn", mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return().Maybe()
+			h := newHandler(api)
+			h.LocaleOf = func(string) string { return "de" }
+			h.Meetings = stubMeetings{create: func(string, string, string) (*meeting.Started, error) {
+				if tc.err != nil {
+					return nil, tc.err
+				}
+				return &meeting.Started{Meeting: &store.ActiveMeeting{EventID: "event-1", RoomID: "room-1"}}, nil
+			}}
+
+			resp, _ := h.Execute(&model.CommandArgs{UserId: "u1", ChannelId: "ch", Command: "/opentalk start"})
+
+			assert.Equal(t, tc.text, resp.Text)
+		})
+	}
 }

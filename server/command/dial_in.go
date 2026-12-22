@@ -11,16 +11,16 @@ func (h *Handler) dialIn(args *model.CommandArgs) (*model.CommandResponse, *mode
 	locale := h.LocaleOf(args.UserId)
 
 	am, resp := h.requireActiveMeeting(args.ChannelId, locale, i18n.Translatable{
-		DE: "In diesem Channel läuft kein aktives Meeting.",
-		EN: "There is no active meeting in this channel.",
+		DE: "In diesem Kanal läuft kein Anruf.",
+		EN: "There is no active call in this channel.",
 	})
 	if resp != nil {
 		return resp, nil
 	}
 	if am.DialInNumber == "" {
 		return ephemeral(i18n.T(locale, i18n.Translatable{
-			DE: "Für dieses Meeting gibt es keine Einwahl per Telefon.",
-			EN: "This meeting has no phone dial-in.",
+			DE: "Für diesen Anruf gibt es keine Einwahl per Telefon.",
+			EN: "This call has no phone dial-in.",
 		})), nil
 	}
 	return ephemeral(post.DialInLine(am, locale)), nil

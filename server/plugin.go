@@ -26,7 +26,7 @@ const pluginID = "com.github.morzan1001.mattermost-plugin-opentalk"
 const (
 	botUsername    = "opentalk-bot"
 	botDisplayName = "OpenTalk Bot"
-	botDescription = "Posts about OpenTalk meetings created from Mattermost."
+	botDescription = "Posts about OpenTalk calls created from Mattermost."
 )
 
 type Plugin struct {
@@ -68,8 +68,8 @@ func (p *Plugin) OnActivate() error {
 	if err := p.API.RegisterCommand(&model.Command{
 		Trigger:          command.Trigger,
 		AutoComplete:     true,
-		AutoCompleteDesc: "OpenTalk plugin commands",
-		AutoCompleteHint: "[connect|disconnect|info|start|dial-in|end|join|ring|help]",
+		AutoCompleteDesc: i18n.T(serverLocale, i18n.Translatable{DE: "OpenTalk-Plugin-Befehle", EN: "OpenTalk plugin commands"}),
+		AutoCompleteHint: "[connect|disconnect|info|start|dial-in|end|join|help]",
 		AutocompleteData: command.AutocompleteData(serverLocale),
 	}); err != nil {
 		return fmt.Errorf("register command: %w", err)
@@ -114,10 +114,7 @@ func (p *Plugin) ExecuteCommand(c *plugin.Context, args *model.CommandArgs) (*mo
 		BotUserID:     p.botUserID,
 		ConnectMethod: cfg.ConnectMethod,
 		Meetings:      p.meetings(rc),
-		Broadcaster: func(event string, payload map[string]any, b *model.WebsocketBroadcast) {
-			p.API.PublishWebSocketEvent(event, payload, b)
-		},
-		LocaleOf: p.localeOf,
+		LocaleOf:      p.localeOf,
 	}
 	return h.Execute(args)
 }
@@ -208,18 +205,17 @@ func splitScopes(s string) []string {
 // ServeHTTP routes plugin HTTP requests through the gorilla/mux-Router in
 // server/http. Returns 503 while no valid configuration has been loaded.
 func (p *Plugin) ServeHTTP(c *plugin.Context, w nethttp.ResponseWriter, r *nethttp.Request) {
+	oauthStartURL := strings.TrimRight(p.getSiteURL(), "/") + "/plugins/" + pluginID + "/oauth/start"
 	rc := p.runtime.Load()
 	if rc == nil || p.store == nil {
-		pluginhttp.NotConfigured(w, r, p.localeOf(r.Header.Get("Mattermost-User-ID")))
+		pluginhttp.NotConfigured(w, r, p.localeOf(r.Header.Get("Mattermost-User-ID")), oauthStartURL)
 		return
 	}
 
 	handlers := &pluginhttp.Handlers{
-		Store: p.store,
-		OIDC:  rc.oidc,
-		BroadcastFunc: func(event string, payload map[string]any, b *model.WebsocketBroadcast) {
-			p.API.PublishWebSocketEvent(event, payload, b)
-		},
+		Store:         p.store,
+		OIDC:          rc.oidc,
+		OAuthStartURL: oauthStartURL,
 		Connections:   p.connections(rc),
 		Meetings:      p.meetings(rc),
 		ConnectMethod: rc.cfg.ConnectMethod,

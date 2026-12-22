@@ -9,6 +9,7 @@ import (
 	"github.com/mattermost/mattermost/server/public/plugin/plugintest"
 	"github.com/mattermost/mattermost/server/public/plugin/plugintest/mock"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 
 	"github.com/morzan1001/mattermost-plugin-opentalk/server/connection"
 	"github.com/morzan1001/mattermost-plugin-opentalk/server/oidc"
@@ -20,11 +21,14 @@ func TestPlugin_OnActivate(t *testing.T) {
 	t.Run("ensures opentalk-bot user", func(t *testing.T) {
 		api := &plugintest.API{}
 		api.On("EnsureBotUser", mock.MatchedBy(func(b *model.Bot) bool {
-			return b.Username == botUsername && b.DisplayName == botDisplayName
+			return b.Username == botUsername && b.DisplayName == botDisplayName &&
+				b.Description == "Posts about OpenTalk calls created from Mattermost."
 		})).Return("bot-user-id", nil)
 		api.On("GetConfig").Return(&model.Config{})
 		api.On("RegisterCommand", mock.MatchedBy(func(cmd *model.Command) bool {
-			return cmd.Trigger == "opentalk"
+			return cmd.Trigger == "opentalk" &&
+				cmd.AutoCompleteDesc == "OpenTalk plugin commands" &&
+				cmd.AutoCompleteHint == "[connect|disconnect|info|start|dial-in|end|join|help]"
 		})).Return(nil)
 		api.On("KVList", 0, 200).Return([]string{"user_info_0123456789abcdef", store.UserInfoKey("u1")}, nil)
 		api.On("KVDelete", "user_info_0123456789abcdef").Return(nil).Once()
@@ -39,6 +43,33 @@ func TestPlugin_OnActivate(t *testing.T) {
 		api.AssertExpectations(t)
 
 		// Stop the reaper so its goroutine doesn't outlive the test.
+		_ = p.OnDeactivate()
+	})
+
+	t.Run("localizes the command description and autocomplete", func(t *testing.T) {
+		api := &plugintest.API{}
+		api.On("EnsureBotUser", mock.Anything).Return("bot-user-id", nil)
+		german := "de"
+		api.On("GetConfig").Return(&model.Config{
+			LocalizationSettings: model.LocalizationSettings{DefaultServerLocale: &german},
+		})
+		var registered *model.Command
+		api.On("RegisterCommand", mock.Anything).Run(func(args mock.Arguments) {
+			registered = args.Get(0).(*model.Command)
+		}).Return(nil)
+		api.On("KVList", 0, 200).Return([]string{}, nil)
+
+		p := &Plugin{}
+		p.SetAPI(api)
+
+		err := p.OnActivate()
+		assert.NoError(t, err)
+		require.NotNil(t, registered)
+		assert.Equal(t, "OpenTalk-Plugin-Befehle", registered.AutoCompleteDesc)
+		assert.Equal(t, "OpenTalk-Plugin-Befehle", registered.AutocompleteData.HelpText)
+		assert.NotContains(t, registered.AutoCompleteHint, "ring")
+		api.AssertExpectations(t)
+
 		_ = p.OnDeactivate()
 	})
 
@@ -66,8 +97,16 @@ func TestPlugin_ReaperWaitsForAConfiguration(t *testing.T) {
 	assert.NotNil(t, p.currentMeetings())
 }
 
-func TestPlugin_ServeHTTPWithoutAConfigurationAnswersWithACode(t *testing.T) {
+func newUnconfiguredPlugin() *Plugin {
+	api := &plugintest.API{}
+	api.On("GetConfig").Return(&model.Config{})
 	p := &Plugin{}
+	p.SetAPI(api)
+	return p
+}
+
+func TestPlugin_ServeHTTPWithoutAConfigurationAnswersWithACode(t *testing.T) {
+	p := newUnconfiguredPlugin()
 	rr := httptest.NewRecorder()
 
 	p.ServeHTTP(nil, rr, httptest.NewRequest(nethttp.MethodGet, "/api/v1/me", nil))
@@ -80,7 +119,7 @@ func TestPlugin_ServeHTTPWithoutAConfigurationAnswersWithACode(t *testing.T) {
 func TestPlugin_ServeHTTPWithoutAConfigurationShowsAPageOnTheOAuthRoutes(t *testing.T) {
 	for _, path := range []string{"/oauth/start", "/oauth/callback?state=s&code=c"} {
 		t.Run(path, func(t *testing.T) {
-			p := &Plugin{}
+			p := newUnconfiguredPlugin()
 			rr := httptest.NewRecorder()
 
 			p.ServeHTTP(nil, rr, httptest.NewRequest(nethttp.MethodGet, path, nil))
@@ -88,6 +127,7 @@ func TestPlugin_ServeHTTPWithoutAConfigurationShowsAPageOnTheOAuthRoutes(t *test
 			assert.Equal(t, nethttp.StatusServiceUnavailable, rr.Code)
 			assert.Equal(t, "text/html; charset=utf-8", rr.Header().Get("Content-Type"))
 			assert.Contains(t, rr.Body.String(), "The OpenTalk plugin is not set up yet.")
+			assert.Contains(t, rr.Body.String(), `href="/plugins/com.github.morzan1001.mattermost-plugin-opentalk/oauth/start"`)
 		})
 	}
 }

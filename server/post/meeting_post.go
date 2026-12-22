@@ -46,8 +46,8 @@ const (
 // isDM controls whether the Decline action button is included on the attachment.
 func BuildMeetingPost(am *store.ActiveMeeting, frontendURL, hostUsername, hostDisplayName, locale string, isDM bool) *model.Post {
 	msg := i18n.T(locale, i18n.Translatable{
-		DE: "OpenTalk-Meeting",
-		EN: "OpenTalk meeting",
+		DE: "OpenTalk-Anruf",
+		EN: "OpenTalk call",
 	})
 
 	props := model.StringInterface{
@@ -78,7 +78,7 @@ func BuildMeetingPost(am *store.ActiveMeeting, frontendURL, hostUsername, hostDi
 func DialInLine(am *store.ActiveMeeting, locale string) string {
 	return i18n.T(locale, i18n.Translatable{
 		DE: fmt.Sprintf("Einwahl: %s · Konferenz-ID %s · PIN %s", am.DialInNumber, am.DialInID, am.DialInPIN),
-		EN: fmt.Sprintf("Dial-in: %s · conference ID %s · PIN %s", am.DialInNumber, am.DialInID, am.DialInPIN),
+		EN: fmt.Sprintf("Dial-in: %s · Conference ID %s · PIN %s", am.DialInNumber, am.DialInID, am.DialInPIN),
 	})
 }
 
@@ -88,15 +88,18 @@ func buildStartedAttachment(am *store.ActiveMeeting, frontendURL, hostDisplayNam
 	roomURL := fmt.Sprintf("%s/room/%s", frontendURL, am.RoomID)
 
 	title := i18n.T(locale, i18n.Translatable{
-		DE: "OpenTalk-Meeting",
-		EN: "OpenTalk meeting",
+		DE: "OpenTalk-Anruf",
+		EN: "OpenTalk call",
 	})
 
 	// No start time: the post's own timestamp shows it, and the attachment text is stored, not rendered per viewer.
-	hostLine := fmt.Sprintf("Host: %s", hostDisplayName)
+	hostLine := i18n.T(locale, i18n.Translatable{
+		DE: fmt.Sprintf("Gastgeber: %s", hostDisplayName),
+		EN: fmt.Sprintf("Host: %s", hostDisplayName),
+	})
 	joinLine := i18n.T(locale, i18n.Translatable{
-		DE: fmt.Sprintf("**[Meeting beitreten](%s)**", roomURL),
-		EN: fmt.Sprintf("**[Join meeting](%s)**", roomURL),
+		DE: fmt.Sprintf("**[Anruf beitreten](%s)**", roomURL),
+		EN: fmt.Sprintf("**[Join call](%s)**", roomURL),
 	})
 
 	body := hostLine
@@ -108,8 +111,8 @@ func buildStartedAttachment(am *store.ActiveMeeting, frontendURL, hostDisplayNam
 	body += "\n\n" + joinLine + "\n"
 
 	endLabel := i18n.T(locale, i18n.Translatable{
-		DE: "Meeting beenden",
-		EN: "End meeting",
+		DE: "Anruf beenden",
+		EN: "End call",
 	})
 
 	// Slack-attachment actions are not per-viewer. Every channel member sees
@@ -169,31 +172,40 @@ func ApplyEndedStatus(p *model.Post, endedAt time.Time, locale string) {
 	p.AddProp("ended_at", endedAt.Unix())
 	p.AddProp("duration_seconds", duration)
 
-	text := i18n.T(locale, i18n.Translatable{DE: "Beendet.", EN: "Ended."})
+	status := i18n.T(locale, i18n.Translatable{DE: "Anruf beendet", EN: "Call ended"})
 	if duration > 0 {
-		text = i18n.T(locale, i18n.Translatable{
-			DE: fmt.Sprintf("Beendet, Dauer %s.", formatDuration(duration)),
-			EN: fmt.Sprintf("Ended, duration %s.", formatDuration(duration)),
+		status = i18n.T(locale, i18n.Translatable{
+			DE: fmt.Sprintf("Anruf beendet · Dauer %s", formatDuration(duration)),
+			EN: fmt.Sprintf("Call ended · Duration %s", formatDuration(duration)),
 		})
 	}
 	p.AddProp("attachments", []*model.MessageAttachment{{
-		Title: i18n.T(locale, i18n.Translatable{DE: "OpenTalk-Meeting (beendet)", EN: "OpenTalk meeting (ended)"}),
-		Text:  text,
+		Title: i18n.T(locale, i18n.Translatable{DE: "OpenTalk-Anruf (beendet)", EN: "OpenTalk call (ended)"}),
+		Text:  startedByLine(p, locale, status),
 		Color: "#9e9e9e",
 	}})
 }
 
 // ApplyMissedStatus mutates the post in place to mark a DM or GM call that every recipient declined.
 func ApplyMissedStatus(p *model.Post, at time.Time, locale string) {
+	p.AddProp("status", "MISSED")
+	p.AddProp("ended_at", at.Unix())
+	status := i18n.T(locale, i18n.Translatable{DE: "Verpasster Anruf · niemand ist beigetreten", EN: "Missed call · nobody joined"})
+	p.AddProp("attachments", []*model.MessageAttachment{{
+		Title: i18n.T(locale, i18n.Translatable{DE: "OpenTalk-Anruf (verpasst)", EN: "OpenTalk call (missed)"}),
+		Text:  startedByLine(p, locale, status),
+		Color: "#9e9e9e",
+	}})
+}
+
+func startedByLine(p *model.Post, locale, status string) string {
 	hostName, _ := p.GetProp("host_display_name").(string)
 	if hostName == "" {
 		hostName, _ = p.GetProp("host_username").(string)
 	}
-	p.AddProp("status", "MISSED")
-	p.AddProp("ended_at", at.Unix())
-	p.AddProp("attachments", []*model.MessageAttachment{{
-		Title: i18n.T(locale, i18n.Translatable{DE: "OpenTalk-Meeting (verpasst)", EN: "OpenTalk meeting (missed)"}),
-		Text:  i18n.T(locale, i18n.Translatable{DE: fmt.Sprintf("Verpasster Anruf von %s.", hostName), EN: fmt.Sprintf("Missed call from %s.", hostName)}),
-		Color: "#9e9e9e",
-	}})
+	if hostName == "" {
+		return status
+	}
+	prefix := i18n.T(locale, i18n.Translatable{DE: "Gestartet von " + hostName, EN: "Started by " + hostName})
+	return prefix + "\n" + status
 }

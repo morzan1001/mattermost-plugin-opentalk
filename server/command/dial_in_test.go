@@ -17,7 +17,11 @@ func TestDialIn_NoActiveMeeting(t *testing.T) {
 	api.On("KVGet", mock.AnythingOfType("string")).Return([]byte(nil), nil)
 	h := newHandler(api)
 	resp, _ := h.Execute(&model.CommandArgs{UserId: "u", ChannelId: "ch", Command: "/opentalk dial-in"})
-	assert.Contains(t, resp.Text, "no active meeting")
+	assert.Contains(t, resp.Text, "no active call")
+
+	h.LocaleOf = func(string) string { return "de" }
+	resp, _ = h.Execute(&model.CommandArgs{UserId: "u", ChannelId: "ch", Command: "/opentalk dial-in"})
+	assert.Equal(t, "In diesem Kanal läuft kein Anruf.", resp.Text)
 }
 
 func TestDialIn_ShowsTheCallInDetails(t *testing.T) {
@@ -32,7 +36,7 @@ func TestDialIn_ShowsTheCallInDetails(t *testing.T) {
 	api.On("KVGet", mock.AnythingOfType("string")).Return(storedMeeting(t, am), nil)
 	h := newHandler(api)
 	resp, _ := h.Execute(&model.CommandArgs{UserId: "u", ChannelId: "ch", Command: "/opentalk dial-in"})
-	assert.Equal(t, "Dial-in: +49 30 555 1234 · conference ID 1234567890 · PIN 4242", resp.Text)
+	assert.Equal(t, "Dial-in: +49 30 555 1234 · Conference ID 1234567890 · PIN 4242", resp.Text)
 }
 
 func TestDialIn_WithoutCallInDetails(t *testing.T) {
@@ -41,5 +45,5 @@ func TestDialIn_WithoutCallInDetails(t *testing.T) {
 	api.On("KVGet", mock.AnythingOfType("string")).Return(storedMeeting(t, am), nil)
 	h := newHandler(api)
 	resp, _ := h.Execute(&model.CommandArgs{UserId: "u", ChannelId: "ch", Command: "/opentalk dial-in"})
-	assert.Contains(t, resp.Text, "no phone dial-in")
+	assert.Equal(t, "This call has no phone dial-in.", resp.Text)
 }

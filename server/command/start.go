@@ -25,8 +25,8 @@ func (h *Handler) start(args *model.CommandArgs) (*model.CommandResponse, *model
 		return ephemeral(i18n.T(locale, startFailure(err))), nil
 	}
 	return ephemeral(fmt.Sprintf(i18n.T(locale, i18n.Translatable{
-		DE: "Meeting gestartet (Raum %s).",
-		EN: "Meeting started (room %s).",
+		DE: "Anruf gestartet (Raum %s).",
+		EN: "Call started (room %s).",
 	}), started.Meeting.RoomID)), nil
 }
 
@@ -35,26 +35,26 @@ func startFailure(err error) i18n.Translatable {
 	switch {
 	case errors.Is(err, store.ErrMeetingAlreadyActive):
 		return i18n.Translatable{
-			DE: "In diesem Channel läuft schon ein Meeting. /opentalk join zum Beitreten.",
-			EN: "A meeting is already running in this channel. Use /opentalk join to join it.",
+			DE: "In diesem Kanal läuft schon ein Anruf. Mit /opentalk join trittst du bei.",
+			EN: "A call is already running in this channel. Use /opentalk join to join it.",
 		}
 	case errors.Is(err, meeting.ErrForbidden):
 		return i18n.Translatable{
-			DE: "In diesem Channel kannst du kein Meeting starten.",
-			EN: "You cannot start a meeting in this channel.",
+			DE: "In diesem Kanal kannst du keinen Anruf starten.",
+			EN: "You cannot start a call in this channel.",
 		}
 	case errors.Is(err, connection.ErrNotConnected):
 		return notConnected
 	case opentalk.KindOf(err) == opentalk.KindFeatureDisabled:
 		return i18n.Translatable{
-			DE: "Dein OpenTalk-Tarif erlaubt keine Gäste, Meetings aus Mattermost brauchen sie aber. Bitte wende dich an deine Systemadministration.",
-			EN: "Your OpenTalk tariff does not allow guests, which meetings from Mattermost need. Please contact your system administrator.",
+			DE: "Dein OpenTalk-Tarif erlaubt keine Gäste. Anrufe aus Mattermost brauchen aber Gäste. Bitte wende dich an deine Systemadministration.",
+			EN: "Your OpenTalk tariff does not allow guests, but calls from Mattermost need guests. Please contact your system administrator.",
 		}
 	}
 	switch connection.Classify(err) {
 	case connection.FailureReauth:
 		return i18n.Translatable{
-			DE: "Deine OpenTalk-Verbindung ist abgelaufen. /opentalk connect zum erneuten Verbinden.",
+			DE: "Deine OpenTalk-Verbindung ist abgelaufen. Mit /opentalk connect verbindest du dich erneut.",
 			EN: "Your OpenTalk connection has expired. Use /opentalk connect to connect again.",
 		}
 	case connection.FailureTokenRejected:
@@ -69,7 +69,7 @@ func startFailure(err error) i18n.Translatable {
 		}
 	}
 	return i18n.Translatable{
-		DE: "Das Meeting konnte nicht erstellt werden. Wenn das wieder passiert, bitte deine Systemadministration, das Server-Log zu prüfen.",
-		EN: "The meeting could not be created. If this happens again, ask your system administrator to check the server log.",
+		DE: "Der Anruf konnte nicht gestartet werden. Wenn das wieder passiert, bitte deine Systemadministration, das Server-Log zu prüfen.",
+		EN: "The call could not be started. If this happens again, ask your system administrator to check the server log.",
 	}
 }
