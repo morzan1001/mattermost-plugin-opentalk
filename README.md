@@ -1,6 +1,6 @@
 # OpenTalk for Mattermost
 
-A Mattermost plugin that brings OpenTalk video meetings into Mattermost. Start a meeting from any channel or direct message, take part without leaving Mattermost, and ring the other side of a direct message like a phone call. Audio, video and screen sharing run on the OpenTalk stack (the controller with its room server, and LiveKit); Mattermost carries no media.
+A Mattermost plugin that brings OpenTalk video calls into Mattermost. Start a call from any channel or direct message, take part without leaving Mattermost, and ring the other side of a direct message like a phone call. Audio, video and screen sharing run on the OpenTalk stack (the controller with its room server, and LiveKit); Mattermost carries no media.
 
 ## Supported versions
 
@@ -16,23 +16,23 @@ A Mattermost plugin that brings OpenTalk video meetings into Mattermost. Start a
 
 ## Features
 
-- Start a meeting from the channel header button (or the App Bar) or with `/opentalk start`. A floating widget holds microphone, camera, screen share, raise hand, minimize, expand and leave; drag it anywhere and resize it.
+- Start a call from the channel header call button or with `/opentalk start`. A floating widget holds microphone, camera, screen share, raise hand, minimize, expand and leave; drag it anywhere and resize it.
 - Expanded view with speaker, grid and screen-focus layouts, a participant panel and keyboard shortcuts: M microphone, V camera, S screen share, H hand, F fullscreen, 1-3 layouts. Pinning a participant affects only your own view.
-- Calls in direct and group messages ring: an incoming-call prompt with a ringtone and a 30-second auto-decline, a switch prompt when you are already in a meeting, and a push notification per recipient that follows their Mattermost push settings, Do Not Disturb included. A call that every recipient declines ends as missed.
-- A notice in other channels while a meeting runs there, and a meeting card with Join, a guest link to share, dial-in details and End / Decline buttons. The buttons also work in the Mattermost mobile app.
+- Calls in direct and group messages ring: an incoming-call prompt with a 30-second auto-decline, a switch prompt when you are already in a call, and a push notification per recipient that follows their Mattermost push settings, Do Not Disturb included. Ringing plays Mattermost's call notification sound and follows the user's notification settings. A call that every recipient declines ends as missed.
+- A notice in other channels while a call runs there, and a call card with Join, a guest link to share, dial-in details and End / Decline buttons. The buttons also work in the Mattermost mobile app.
 - Moderation for the host: mute, remove, grant screen sharing, lower hands, and admit people from the waiting room.
-- Ending a meeting closes the OpenTalk room for every participant, whether they joined from Mattermost or from the OpenTalk web app.
+- Ending a call closes the OpenTalk room for every participant, whether they joined from Mattermost or from the OpenTalk web app.
 - On OpenTalk 26.4, a consent prompt when a recording, stream or transcription starts. Microphone and camera stay off until you agree.
 - Two ways to connect an OpenTalk account: browser sign-in, and a device code that also works from the mobile app.
-- Native screen picker in Mattermost Desktop; custom status "In an OpenTalk meeting" while you are in one.
+- Native screen picker in Mattermost Desktop; custom status "In an OpenTalk call" while you are in one.
 - German and English, following each user's Mattermost language.
 
 ## How it works
 
-- **Server (Go).** Talks to Keycloak and the OpenTalk controller on behalf of users. It creates each meeting as an ad-hoc OpenTalk event owned by the host, posts the meeting card, rings recipients, fetches single-use signaling tokens and deletes the event to end the meeting. Each user's OpenTalk tokens are stored encrypted in the plugin's KV store.
-- **Webapp (TypeScript, React).** Runs the meeting inside Mattermost: the user's browser or Desktop app opens the OpenTalk signaling WebSocket and the LiveKit media connection itself.
-- **Accounts.** Only people who start meetings need a connected OpenTalk account: the meeting is an event they own, and they join it as owner and moderator. Everyone else joins from Mattermost as an OpenTalk guest under their Mattermost display name, without an OpenTalk account.
-- **Lifetime.** While someone takes part from Mattermost, their webapp sends a heartbeat every 30 seconds. A meeting ends when the host ends it, when every recipient of a direct or group call declines, or when the reaper finds it stale: no heartbeat from the host or anyone who joined from Mattermost for 5 minutes, or no heartbeat at all within 30 minutes of the start. Ending deletes the OpenTalk event, which closes the room for everyone in it. People who joined from the mobile app, by phone or with the guest link send no heartbeats, so a meeting that only they attend ends when these limits run out.
+- **Server (Go).** Talks to Keycloak and the OpenTalk controller on behalf of users. It creates each call as an ad-hoc OpenTalk event owned by the host, posts the call card, rings recipients, fetches single-use signaling tokens and deletes the event to end the call. Each user's OpenTalk tokens are stored encrypted in the plugin's KV store.
+- **Webapp (TypeScript, React).** Runs the call inside Mattermost: the user's browser or Desktop app opens the OpenTalk signaling WebSocket and the LiveKit media connection itself.
+- **Accounts.** Only people who start calls need a connected OpenTalk account: the call is an event they own, and they join it as owner and moderator. Everyone else joins from Mattermost as an OpenTalk guest under their Mattermost display name, without an OpenTalk account.
+- **Lifetime.** While someone takes part from Mattermost, their webapp sends a heartbeat every 30 seconds. A call ends when the host ends it, when every recipient of a direct or group call declines, or when the reaper finds it stale: no heartbeat from the host or anyone who joined from Mattermost for 5 minutes, or no heartbeat at all within 30 minutes of the start. Ending deletes the OpenTalk event, which closes the room for everyone in it. People who joined from the mobile app, by phone or with the guest link send no heartbeats, so a call that only they attend ends when these limits run out.
 
 ## Installation
 
@@ -54,7 +54,7 @@ This produces `dist/com.github.morzan1001.mattermost-plugin-opentalk-<version>.t
 3. Create the plugin's client in the OpenTalk Keycloak realm, preferably by importing the file the System Console generates ([Keycloak client](#keycloak-client)).
 4. Copy the client's secret into **OIDC Client Secret** and save.
 5. Check the [OpenTalk requirements](#opentalk-requirements): the host's tariff, call-in, screen sharing for guests, the reverse proxy.
-6. Users who start meetings connect their OpenTalk account once: the first click on the header button offers it, or `/opentalk connect`, or **Settings > OpenTalk > OpenTalk account**.
+6. Users who start calls connect their OpenTalk account once: the first click on the call button offers it, or `/opentalk connect`, or **Settings > OpenTalk > OpenTalk account**.
 
 Mattermost's **Site URL** (Environment > Web Server) must be an absolute http(s) URL: the sign-in redirect URI is built from it. The plugin refuses a configuration without one.
 
@@ -160,31 +160,33 @@ A confidential client (client authentication on, secret in **OIDC Client Secret*
 
 | Requirement | Why |
 |---|---|
-| The tariff of everyone who starts meetings includes `core::guests_allowed` | Every plugin meeting lets guests in, and everyone but the host joins as a guest. Without the feature, creating a meeting fails with `guests_not_allowed`. |
-| For dial-in: `[call_in]` configured in `controller.toml`, the host's tariff includes `core::call_in`, and **Show dial-in details** is on | Only then does the controller hand out a number, conference ID and PIN for the meeting. |
-| `[roomserver.conference] signaling_salt` in `controller.toml` has at least 24 characters | A guest keeps their place in the meeting across reconnects only while the salt stays the same. The room server replaces a shorter one by a random salt at every start. |
+| The tariff of everyone who starts calls includes `core::guests_allowed` | Every plugin call lets guests in, and everyone but the host joins as a guest. Without the feature, creating a call fails with `guests_not_allowed`. |
+| For dial-in: `[call_in]` configured in `controller.toml`, the host's tariff includes `core::call_in`, and **Show dial-in details** is on | Only then does the controller hand out a number, conference ID and PIN for the call. |
+| `[roomserver.conference] signaling_salt` in `controller.toml` has at least 24 characters | A guest keeps their place in the call across reconnects only while the salt stays the same. The room server replaces a shorter one by a random salt at every start. |
 | For screen sharing by guests: `screen_share_requires_permission = false` under `[roomserver.defaults]` in `controller.toml` | The room server's default is `true`: only moderators share, unless the host grants it per participant from the participant menu. |
 | The reverse proxy in front of the controller passes `Host` and `X-Forwarded-Proto` and upgrades WebSockets on `/v1/signaling/` | With the embedded room server, the controller builds the signaling address it hands out from the plugin's own request. See [Signaling URL override](#signaling-url-override). |
-| Optional: the controller's `adhoc-event-cleanup` job is scheduled | It removes ad-hoc events a while after creation (one day by default), including events the plugin could not delete when a meeting ended. |
+| Optional: the controller's `adhoc-event-cleanup` job is scheduled | It removes ad-hoc events a while after creation (one day by default), including events the plugin could not delete when a call ended. |
 
 ## Plugin settings
 
 All settings are in **System Console > Plugins > OpenTalk**.
 
+The settings page labels and help texts come from the plugin manifest and are English-only in every System Console language; only the **Keycloak client** section rendered by the plugin follows the user's language.
+
 | Setting | Key | Default | Meaning |
 |---|---|---|---|
 | Controller URL | `OpenTalkControllerURL` | | Base URL of the controller as the Mattermost server reaches it, e.g. `https://controller.opentalk.example`. Required. |
-| Frontend URL | `OpenTalkFrontendURL` | | Base URL of the OpenTalk web app. Meeting cards link to `<Frontend URL>/room/<room id>`. Required. |
+| Frontend URL | `OpenTalkFrontendURL` | | Base URL of the OpenTalk web app. Call cards link to `<Frontend URL>/room/<room id>`. Required. |
 | Signaling URL override | `SignalingURLOverride` | empty | Optional base URL (http, https, ws or wss) on which browsers open the signaling WebSocket. Empty uses the address the controller returns. See [Signaling URL override](#signaling-url-override). |
 | OIDC Authority | `OIDCAuthority` | | Issuer of the Keycloak realm. It must equal the issuer the controller trusts character for character; `GET <controller>/v1/auth/login` shows it as `oidc.url`, e.g. `https://accounts.example.com/auth/realms/opentalk`. Changing it disconnects every user. Required. |
 | OIDC Client ID | `OIDCClientID` | `mattermost-plugin-opentalk` | The plugin's Keycloak client. Changing it disconnects every user. |
 | OIDC Client Secret | `OIDCClientSecret` | empty | The client's secret; empty for a public client. |
 | OIDC Scopes | `OIDCScopes` | `openid email profile offline_access` | Space-separated. Must include `openid` and `offline_access`, or the plugin refuses the configuration. |
-| Token Encryption Key | `TokenEncryptionKey` | generated | Encrypts the stored tokens and meeting records; at least 32 characters. **Regenerate** disconnects every user, and meetings running at that moment can no longer be ended from Mattermost, so rotate it while no meeting runs. |
+| Token Encryption Key | `TokenEncryptionKey` | generated | Encrypts the stored tokens and meeting records; at least 32 characters. **Regenerate** disconnects every user, and calls running at that moment can no longer be ended from Mattermost, so rotate it while no call runs. |
 | Connect method | `ConnectMethod` | `browser` | `browser` (Browser sign-in), `device` (Device code) or `both`. See [Connect methods](#connect-methods). |
 | Require matching email | `RequireMatchingEmail` | on | Only an OpenTalk account whose email equals the user's Mattermost email (case-insensitive) can be connected. |
 | Keycloak client | `KeycloakClientExport` | | The download of the plugin's Keycloak client; stores nothing. |
-| Show dial-in details | `ShowDialInDetails` | off | Shows phone number, conference ID and PIN on the meeting card and in `/opentalk dial-in`, when the controller provides them. |
+| Show dial-in details | `ShowDialInDetails` | off | Shows phone number, conference ID and PIN on the call card and in `/opentalk dial-in`, when the controller provides them. |
 | Enable waiting room by default | `DefaultWaitingRoom` | off | Off: everyone enters directly. On: everyone but the host waits until a moderator admits them. See [Waiting room](#waiting-room). |
 
 An invalid configuration is not applied; the server log names the reason (`invalid plugin configuration: ...`). If the plugin has had no valid configuration since it was enabled, every plugin route answers `not_configured` and `/opentalk` replies that the plugin is not set up. Otherwise it keeps running with the last valid settings.
@@ -194,15 +196,15 @@ An invalid configuration is not applied; the server log names the reason (`inval
 | 0.0.7 setting | 0.0.8 |
 |---|---|
 | `OpenTalkRoomserverURL` (required) | removed. The controller now returns the signaling address; the optional `SignalingURLOverride` replaces it only where needed. The old value is not carried over. |
-| `DefaultEnableSIP` | replaced by `ShowDialInDetails`: OpenTalk gives every plugin meeting call-in details when call-in is configured, so the setting only decides whether Mattermost shows them. |
-| `InviteExpirationHours` | removed: OpenTalk 26.3 has no invite links any more; the meeting link is the room link. |
+| `DefaultEnableSIP` | replaced by `ShowDialInDetails`: OpenTalk gives every plugin call call-in details when call-in is configured, so the setting only decides whether Mattermost shows them. |
+| `InviteExpirationHours` | removed: OpenTalk 26.3 has no invite links any more; the call link is the room link. |
 | `DefaultWaitingRoom` | kept, with a new meaning: it decides whether guests wait for admission. |
 
-Values of removed settings that remain in Mattermost's configuration are ignored.
+Values of removed settings that remain in Mattermost's configuration are ignored. `/opentalk ring` and the plugin's ringtone toggle were removed as well: incoming calls play Mattermost's call notification sound and follow Mattermost's notification settings, including Do Not Disturb.
 
 ## Connect methods
 
-A user connects their OpenTalk account once; the plugin then refreshes the tokens in the background. Only users who start meetings need a connection.
+A user connects their OpenTalk account once; the plugin then refreshes the tokens in the background. Only users who start calls need a connection.
 
 - **Browser sign-in** (`browser`). The plugin opens `<Site URL>/plugins/com.github.morzan1001.mattermost-plugin-opentalk/oauth/start` in a new tab (Mattermost Desktop: in its popup window for plugin pages), the user signs in at Keycloak, and Keycloak redirects the browser back to the plugin's callback. The sign-in must end in a browser that is signed in to Mattermost with the same account that started it. Keycloak needs the redirect URI registered, but it never connects to Mattermost: the return is a redirect in the user's browser.
 - **Device code** (`device`). The plugin shows a code and a link to Keycloak's device page; the user opens it on any device, for example their phone, signs in and confirms the code there. The plugin polls Keycloak until the user approved, denied or the code expired. No redirect URI is involved, and the code is shown only to the user who asked for it: in a dialog, or in an ephemeral bot message for `/opentalk connect`.
@@ -242,13 +244,13 @@ With the embedded room server (the default in ot-setup and opentalk-compose), th
 ### Mattermost Desktop
 
 - Browser sign-in opens in Desktop's popup window for plugin pages; the Keycloak login runs inside it.
-- Mattermost Desktop 6.2.3 and later cancel requests from Mattermost windows to hosts that are `localhost` or resolve to a private, loopback, link-local or unique-local address, unless the host is the Mattermost server's own origin. If the controller, LiveKit or Keycloak resolve to such addresses for your users (internal DNS, split-horizon setups), meetings and the browser sign-in fail in Desktop while they work in a browser. Device code links open in the system browser and are not affected.
+- Mattermost Desktop 6.2.3 and later cancel requests from Mattermost windows to hosts that are `localhost` or resolve to a private, loopback, link-local or unique-local address, unless the host is the Mattermost server's own origin. If the controller, LiveKit or Keycloak resolve to such addresses for your users (internal DNS, split-horizon setups), calls and the browser sign-in fail in Desktop while they work in a browser. Device code links open in the system browser and are not affected.
 
-## Meetings
+## Calls
 
 ### Joining
 
-- **The host** starts the meeting and joins it as owner and moderator. `/opentalk start` creates the meeting without joining; the card's Join button joins it.
+- **The host** starts the call and joins it as owner and moderator. `/opentalk start` creates the call without joining; the card's Join button joins it.
 - **Everyone else in Mattermost** joins as an OpenTalk guest under their Mattermost display name (nickname, else full name, else username). On OpenTalk 26.3 guests cannot be made moderators or banned; the host can remove them.
 - **Mobile app users** tap Join on the card, which opens the OpenTalk web app in the system browser.
 - **External guests** use the card's guest link, `<Frontend URL>/room/<room id>`.
@@ -258,16 +260,16 @@ With the embedded room server (the default in ot-setup and opentalk-compose), th
 
 | Enable waiting room by default | Effect |
 |---|---|
-| Off | The meeting allows direct guest access: everyone with the link or from Mattermost enters right away. |
+| Off | The call allows direct guest access: everyone with the link or from Mattermost enters right away. |
 | On | Everyone but the host waits in the waiting room. The host sees a panel with **Admit** per person and **Admit all**; Admit all also turns the waiting room off for later arrivals. |
 
-The setting applies to meetings created after the change. When a moderator removes someone, OpenTalk turns the waiting room on for guests of that meeting, so later guests wait for admission even with the setting off; the host's panel shows them.
+The setting applies to calls created after the change. When a moderator removes someone, OpenTalk turns the waiting room on for guests of that call, so later guests wait for admission even with the setting off; the host's panel shows them.
 
 ### Ending
 
-- The host ends a meeting for everyone with **End meeting for everyone** in the leave prompt, the card's End button or `/opentalk end`. The plugin deletes the OpenTalk event, and OpenTalk closes the room for every participant.
-- If OpenTalk cannot be told (the host's OpenTalk connection is gone, the controller is down or refuses), the meeting still ends in Mattermost. When the host ends it from the meeting, their client dismisses everyone in the room itself; from the card or the slash command, the reply says that people already in the OpenTalk room stay connected. The event is left behind for the `adhoc-event-cleanup` job, or for the host to end in OpenTalk.
-- The reaper ends meetings without heartbeats, as described under [How it works](#how-it-works).
+- The host ends a call for everyone with **End call for everyone** in the leave prompt, the card's End button or `/opentalk end`. The plugin deletes the OpenTalk event, and OpenTalk closes the room for every participant.
+- If OpenTalk cannot be told (the host's OpenTalk connection is gone, the controller is down or refuses), the call still ends in Mattermost. When the host ends it from the call, their client dismisses everyone in the room itself; from the card or the slash command, the reply says that people already in the OpenTalk room stay connected. The event is left behind for the `adhoc-event-cleanup` job, or for the host to end in OpenTalk.
+- The reaper ends calls without heartbeats, as described under [How it works](#how-it-works).
 
 ### Consent (OpenTalk 26.4)
 
@@ -279,12 +281,11 @@ When a moderator starts a recording, a stream or a transcription in OpenTalk 26.
 |---|---|
 | `/opentalk connect` | Connect your OpenTalk account, by browser sign-in or device code depending on Connect method. Connecting again replaces the current connection. |
 | `/opentalk disconnect` | Remove the connection and revoke its refresh token at Keycloak. |
-| `/opentalk info` | Show the connected OpenTalk account, its OpenTalk user ID and subject, and since when it is connected. |
-| `/opentalk start` | Start a meeting in the current channel. |
-| `/opentalk join` | Show the OpenTalk web link of the channel's running meeting. |
-| `/opentalk end` | End the channel's meeting for everyone (host only). |
-| `/opentalk dial-in` | Show number, conference ID and PIN of the channel's meeting (needs Show dial-in details). |
-| `/opentalk ring on\|off\|status` | Turn the ringtone for incoming calls on or off, or show it. |
+| `/opentalk info` | Show the connected OpenTalk account, its OpenTalk user ID and subject, and since when it is connected. `/opentalk status` is an alias. |
+| `/opentalk start` | Start a call in the current channel. |
+| `/opentalk join` | Join the channel's running call; the OpenTalk browser link is the fallback. |
+| `/opentalk end` | End the channel's call for everyone (host only). |
+| `/opentalk dial-in` | Show number, conference ID and PIN of the channel's call (needs Show dial-in details). |
 | `/opentalk help` | Show the command list. |
 
 ## Troubleshooting
@@ -299,28 +300,28 @@ Start with the Mattermost server log, filtered for `[opentalk]`: every failure b
 | `bad_request` | 400 | The request body is malformed or misses a field, typically a browser still running the webapp of an older plugin version. | Reload Mattermost (Ctrl+Shift+R). |
 | `not_configured` | 503 | No valid plugin configuration is loaded. | Fix the setting the log names (`invalid plugin configuration: ...`) and save. |
 | `internal_error` | 500 | A failure inside Mattermost, such as the KV store. | The log line of the request (`[opentalk] MeetingsCreate`, `MeetingsJoin`, ...) has the cause. |
-| `meeting_active` | 409 | The channel already has a running meeting. | Not an error: the webapp joins that meeting instead. |
+| `meeting_active` | 409 | The channel already has a running call. | Not an error: the webapp joins that call instead. |
 | `reauth_required` | 401 | The user has no usable OpenTalk connection: never connected, or the plugin removed the connection (log: `removed an unusable OpenTalk connection`, with the reason). | The user connects again; the webapp offers it. Reasons in the log: `invalid_grant` from Keycloak (offline session expired or revoked, client recreated), `tokens were issued by ... to client ...` (OIDC Authority or Client ID changed), `does not decrypt with the current encryption key` (key regenerated). |
 | `opentalk_token_rejected` | 502 | The controller refused a token that Keycloak had just issued. Log: `the OpenTalk controller rejected a token fresh from the IdP`, with the controller's `WWW-Authenticate` header. | Add the [Audience mapper](#audience-mapper-mandatory) and check that OIDC Authority equals the controller's issuer. Keycloak reports the missing audience as event `INTROSPECT_TOKEN_ERROR` with reason `Client '<controller client>' is not in the token audience`. |
 | `opentalk_unavailable` | 503 (end: 502) | Keycloak or the controller could not be reached or timed out, the controller answered 502, 503 or 504, or Keycloak answered with a server error or 429. | Check connectivity from the Mattermost server; the log line has the URL and the error. |
 | `opentalk_error` | 502 | Keycloak or the controller refused the request. | The log line has the answer. Common ones are listed [below](#keycloak-and-controller-answers). |
-| `forbidden` | 403 | Not allowed: not a member of the channel, no permission to post in it, an archived channel, a non-host ending the meeting, or a room password someone set in OpenTalk. | Check the user's channel membership and permissions; plugin meetings have no password, so remove one set in OpenTalk. |
-| `not_found` | 404 | The meeting is no longer running: the channel has no meeting to end or join, the room is not the channel's current meeting, or the controller refused a guest start because the room is gone, its guest access was turned off, or the host's tariff no longer has `core::guests_allowed`. | The webapp shows "This meeting is no longer running" and drops the ring and notice of that meeting. |
-| `guests_not_allowed` | 403 | Creating the meeting failed: the host's tariff lacks `core::guests_allowed` (controller answer `feature_disabled`). | Enable the feature in the host's tariff. |
-| `banned` | 403 | A moderator banned this account from the meeting. | |
+| `forbidden` | 403 | Not allowed: not a member of the channel, no permission to post in it, an archived channel, a non-host ending the call, or a room password someone set in OpenTalk. | Check the user's channel membership and permissions; plugin calls have no password, so remove one set in OpenTalk. |
+| `not_found` | 404 | The call is no longer running: the channel has no call to end or join, the room is not the channel's current call, or the controller refused a guest start because the room is gone, its guest access was turned off, or the host's tariff no longer has `core::guests_allowed`. | The webapp shows "This call is no longer running" and drops the ring and notice of that call. |
+| `guests_not_allowed` | 403 | Creating the call failed: the host's tariff lacks `core::guests_allowed` (controller answer `feature_disabled`). | Enable the feature in the host's tariff. |
+| `banned` | 403 | A moderator banned this account from the call. | |
 | `too_many_requests` | 429 | A device code was requested less than 10 seconds after the previous one. | Wait a few seconds. |
 | `device_connect_unavailable` | 503 | Device code login is off: Connect method is Browser sign-in, or Keycloak does not offer the device grant to the plugin's client. Log: `the IdP does not offer the device authorization grant to the plugin's client`. | Switch on **OAuth 2.0 Device Authorization Grant** on the client, or use Browser sign-in. |
 
-`room_full` is not a REST code: when the room has reached its participant limit, OpenTalk refuses the join in signaling, and the webapp shows "The meeting is full".
+`room_full` is not a REST code: when the room has reached its participant limit, OpenTalk refuses the join in signaling, and the webapp shows "The call is full. Try again later".
 
-An end that answers 502 (`opentalk_unavailable` or `opentalk_error`) has ended the meeting in Mattermost all the same; see [Ending](#ending). The log says `the host is not connected to OpenTalk, so the OpenTalk meeting stays open ...` or `deleting the OpenTalk event failed, so the OpenTalk meeting stays open ...`.
+An end that answers 502 (`opentalk_unavailable` or `opentalk_error`) has ended the call in Mattermost all the same; see [Ending](#ending). The log says `the host is not connected to OpenTalk, so the OpenTalk meeting stays open ...` or `deleting the OpenTalk event failed, so the OpenTalk meeting stays open ...`.
 
 ### Sign-in pages and device codes
 
 | Message | Cause |
 |---|---|
-| Open the link in a browser where you are signed in to Mattermost. | The browser sign-in was opened without a Mattermost session, typically from the mobile app. Use a device code. |
-| This sign-in link has expired or was already used. | A sign-in link is valid for 10 minutes and once. Start again. |
+| Go back to Mattermost and click Connect again in a browser where you are signed in to Mattermost. | The browser sign-in was opened without a Mattermost session, typically from the mobile app. Use a device code. |
+| This sign-in link has expired or was already used. Go back to Mattermost and click Connect again. | A sign-in link is valid for 10 minutes and once. |
 | This sign-in was started by a different Mattermost account. | The sign-in ended in a browser signed in to another Mattermost account. |
 | The sign-in was cancelled. | The user cancelled at Keycloak. |
 | This OpenTalk account has a different email address than your Mattermost account. | Require matching email refused the account. Sign in with the account of the Mattermost email address, or switch the setting off if the addresses legitimately differ. If the addresses are the same, the plugin's Keycloak client does not deliver the `email` claim: add the `email` default scope. |
@@ -328,6 +329,8 @@ An end that answers 502 (`opentalk_unavailable` or `opentalk_error`) has ended t
 | OpenTalk cannot be reached right now. | Keycloak or the controller is unreachable from the Mattermost server. |
 | Device code: declined, expired, cancelled | The user denied the sign-in at Keycloak, did not confirm the code in time, or cancelled it in Mattermost. |
 | Device code: Connecting to OpenTalk failed. | Keycloak or the controller refused the finished sign-in; log: `device connect failed at the IdP` or `device connect could not be completed`. |
+
+Each result page has a **Try again** link that starts a new sign-in and a **Close** button; the success page no longer closes itself. After signing in, go back to Mattermost to continue.
 
 ### Keycloak and controller answers
 
@@ -348,7 +351,7 @@ These appear in the `err` field of the plugin's log lines.
 | `the IdP did not grant offline_access; the connection ends with the user's IdP session` | A warning: the connection works until the user's Keycloak browser session ends. Make `offline_access` available to the client. |
 | `OIDC discovery failed; it is retried when a sign-in or token refresh needs it` | Keycloak was unreachable when the configuration loaded, or OIDC Authority is wrong. The plugin retries on the next sign-in or refresh. |
 | `Connect method offers a device code, but the IdP announces no device_authorization_endpoint` | Keycloak's discovery lacks the device endpoint; device code login cannot work. |
-| `removed a meeting record that no longer decrypts` | The Token Encryption Key was regenerated, or the record dates from plugin 0.0.7. That meeting's card stays as it was, and its OpenTalk meeting is not ended. |
+| `removed a meeting record that no longer decrypts` | The Token Encryption Key was regenerated, or the record dates from plugin 0.0.7. That call's card stays as it was, and its OpenTalk room is not closed. |
 
 ### After changing Keycloak
 
@@ -359,9 +362,9 @@ These appear in the `err` field of the plugin's log lines.
 ## Upgrading from 0.0.7
 
 1. **OpenTalk.** 0.0.8 needs OpenTalk 26.3 or 26.4; 0.0.7 does not work with either.
-2. **End running meetings first.** 0.0.8 cannot read the meeting records of 0.0.7 and deletes them on start (`removed a meeting record that no longer decrypts`). Cards of meetings that ran during the upgrade stay in the started state, and their OpenTalk rooms are not closed; joining such a card reports that the meeting is no longer running.
+2. **End running calls first.** 0.0.8 cannot read the meeting records of 0.0.7 and deletes them on start (`removed a meeting record that no longer decrypts`). Cards of calls that ran during the upgrade stay in the started state, and their OpenTalk rooms are not closed; joining such a card reports that the call is no longer running.
 3. **Keycloak.** Add the [Audience mapper](#audience-mapper-mandatory) and the [mirrored mappers](#mirrored-claim-mappers) to the plugin's client, check that lightweight access tokens are off, and switch on the device grant if you plan to offer device codes. Alternatively import a fresh client from the System Console and point OIDC Client ID and Secret at it.
-4. **Settings.** See [Removed and renamed in 0.0.8](#removed-and-renamed-in-008). Check the new ones: Connect method (defaults to Browser sign-in), Require matching email (on by default), Show dial-in details (off by default: switch it on to keep showing dial-in), and the new meaning of Enable waiting room by default. OIDC Scopes must now include `openid` and `offline_access`, and Mattermost's Site URL must be set; otherwise the plugin refuses the configuration.
+4. **Settings.** See [Removed and renamed in 0.0.8](#removed-and-renamed-in-008). Check the new ones: Connect method (defaults to Browser sign-in), Require matching email (on by default), Show dial-in details (off by default: switch it on to keep showing dial-in), and the new meaning of Enable waiting room by default. OIDC Scopes must now include `openid` and `offline_access`, and Mattermost's Site URL must be set; otherwise the plugin refuses the configuration. `/opentalk ring` is gone; ringing follows Mattermost's notification settings.
 5. **Everyone connects again.** 0.0.8 stores connections in a new format bound to the Keycloak issuer and client, and deletes the 0.0.7 connections on activation (`removed OpenTalk connections of an earlier plugin version`). Their offline sessions in Keycloak are not revoked and expire with Offline Session Idle. Users are offered to connect on their next start.
 6. **Reload.** Users reload Mattermost in the browser, so that no tab runs the 0.0.7 webapp against the new server.
 
