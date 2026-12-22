@@ -172,31 +172,41 @@ func ApplyEndedStatus(p *model.Post, endedAt time.Time, locale string) {
 	p.AddProp("ended_at", endedAt.Unix())
 	p.AddProp("duration_seconds", duration)
 
-	text := i18n.T(locale, i18n.Translatable{DE: "Beendet.", EN: "Ended."})
+	status := i18n.T(locale, i18n.Translatable{DE: "Anruf beendet", EN: "Call ended"})
 	if duration > 0 {
-		text = i18n.T(locale, i18n.Translatable{
-			DE: fmt.Sprintf("Beendet, Dauer %s.", formatDuration(duration)),
-			EN: fmt.Sprintf("Ended, duration %s.", formatDuration(duration)),
+		status = i18n.T(locale, i18n.Translatable{
+			DE: fmt.Sprintf("Anruf beendet · Dauer %s", formatDuration(duration)),
+			EN: fmt.Sprintf("Call ended · Duration %s", formatDuration(duration)),
 		})
 	}
 	p.AddProp("attachments", []*model.MessageAttachment{{
 		Title: i18n.T(locale, i18n.Translatable{DE: "OpenTalk-Anruf (beendet)", EN: "OpenTalk call (ended)"}),
-		Text:  text,
+		Text:  startedByLine(p, locale, status),
 		Color: "#9e9e9e",
 	}})
 }
 
 // ApplyMissedStatus mutates the post in place to mark a DM or GM call that every recipient declined.
 func ApplyMissedStatus(p *model.Post, at time.Time, locale string) {
+	p.AddProp("status", "MISSED")
+	p.AddProp("ended_at", at.Unix())
+	status := i18n.T(locale, i18n.Translatable{DE: "Verpasster Anruf · niemand ist beigetreten", EN: "Missed call · nobody joined"})
+	p.AddProp("attachments", []*model.MessageAttachment{{
+		Title: i18n.T(locale, i18n.Translatable{DE: "OpenTalk-Anruf (verpasst)", EN: "OpenTalk call (missed)"}),
+		Text:  startedByLine(p, locale, status),
+		Color: "#9e9e9e",
+	}})
+}
+
+// startedByLine puts who started the call above the ended or missed status, as the card header does.
+func startedByLine(p *model.Post, locale, status string) string {
 	hostName, _ := p.GetProp("host_display_name").(string)
 	if hostName == "" {
 		hostName, _ = p.GetProp("host_username").(string)
 	}
-	p.AddProp("status", "MISSED")
-	p.AddProp("ended_at", at.Unix())
-	p.AddProp("attachments", []*model.MessageAttachment{{
-		Title: i18n.T(locale, i18n.Translatable{DE: "OpenTalk-Anruf (verpasst)", EN: "OpenTalk call (missed)"}),
-		Text:  i18n.T(locale, i18n.Translatable{DE: fmt.Sprintf("Verpasster Anruf von %s.", hostName), EN: fmt.Sprintf("Missed call from %s.", hostName)}),
-		Color: "#9e9e9e",
-	}})
+	if hostName == "" {
+		return status
+	}
+	prefix := i18n.T(locale, i18n.Translatable{DE: "Gestartet von " + hostName, EN: "Started by " + hostName})
+	return prefix + "\n" + status
 }

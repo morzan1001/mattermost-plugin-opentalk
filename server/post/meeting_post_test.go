@@ -81,12 +81,20 @@ func TestMeetingCardTextHasNoRelativeTimes(t *testing.T) {
 	assert.Equal(t, "Host: Alice\n\n**[Join call](https://o.example/room/r)**\n", p.Attachments()[0].Text)
 
 	ApplyEndedStatus(p, started.Add(35*time.Minute), "en")
-	assert.Equal(t, "Ended, duration 35m.", p.Attachments()[0].Text)
+	assert.Equal(t, "Started by Alice\nCall ended · Duration 35m", p.Attachments()[0].Text)
 
 	p = BuildMeetingPost(&store.ActiveMeeting{ChannelID: "ch-1", RoomID: "r", CreatedAt: started},
 		"https://o.example", "u", "Alice", "de", true)
 	ApplyEndedStatus(p, started, "de")
-	assert.Equal(t, "Beendet.", p.Attachments()[0].Text)
+	assert.Equal(t, "Gestartet von Alice\nAnruf beendet", p.Attachments()[0].Text)
+
+	ApplyMissedStatus(p, started, "de")
+	assert.Equal(t, "Gestartet von Alice\nVerpasster Anruf · niemand ist beigetreten", p.Attachments()[0].Text)
+
+	p = BuildMeetingPost(&store.ActiveMeeting{ChannelID: "ch-1", RoomID: "r", CreatedAt: started},
+		"https://o.example", "u", "Alice", "en", true)
+	ApplyMissedStatus(p, started, "en")
+	assert.Equal(t, "Started by Alice\nMissed call · nobody joined", p.Attachments()[0].Text)
 }
 
 func TestApplyEndedStatus_UpdatesProps(t *testing.T) {
@@ -115,7 +123,7 @@ func TestApplyMissedStatus_SetsStatus(t *testing.T) {
 
 // TestBuildMeetingPost_AttachmentSTARTED_Channel verifies that a non-DM
 // meeting post carries one Slack attachment with the join markdown link,
-// an "End meeting" action button, and NO "Decline" action.
+// an "End call" action button, and NO "Decline" action.
 func TestBuildMeetingPost_AttachmentSTARTED_Channel(t *testing.T) {
 	am := &store.ActiveMeeting{
 		ChannelID:    "ch-1",
