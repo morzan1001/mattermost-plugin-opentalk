@@ -113,8 +113,9 @@ func (s *Service) Create(ctx context.Context, channelID, hostID, deviceSecret st
 		return nil, err
 	}
 
+	// A ring is a direct invitation to the one person called, so a DM callee never waits for admission.
 	guestAccess := opentalk.GuestAccessDirectAccess
-	if s.WaitingRoom {
+	if s.WaitingRoom && ch.Type != model.ChannelTypeDirect {
 		guestAccess = opentalk.GuestAccessWaitingRoom
 	}
 	var event *opentalk.Event

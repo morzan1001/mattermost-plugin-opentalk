@@ -116,13 +116,27 @@ func TestCreate_WithoutDeviceSecretLeavesTheHostUnstarted(t *testing.T) {
 }
 
 func TestCreate_WaitingRoomHoldsGuests(t *testing.T) {
+	for _, channelID := range []string{"town", "gm"} {
+		t.Run(channelID, func(t *testing.T) {
+			e := newEnv(t)
+			e.svc.WaitingRoom = true
+
+			_, err := e.svc.Create(ctx, channelID, "host", "")
+			require.NoError(t, err)
+
+			assert.Equal(t, "waiting_room", e.ctl.callsTo(http.MethodPost, "/v1/events")[0].body["guest_access"])
+		})
+	}
+}
+
+func TestCreate_WaitingRoomDoesNotHoldTheCalleeOfADirectMessage(t *testing.T) {
 	e := newEnv(t)
 	e.svc.WaitingRoom = true
 
-	_, err := e.svc.Create(ctx, "town", "host", "")
+	_, err := e.svc.Create(ctx, "dm", "host", "")
 	require.NoError(t, err)
 
-	assert.Equal(t, "waiting_room", e.ctl.callsTo(http.MethodPost, "/v1/events")[0].body["guest_access"])
+	assert.Equal(t, "direct_access", e.ctl.callsTo(http.MethodPost, "/v1/events")[0].body["guest_access"])
 }
 
 func TestCreate_DialInDetailsOnlyWhenShown(t *testing.T) {
