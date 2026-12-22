@@ -5,10 +5,9 @@ import {useDispatch, useSelector} from 'react-redux';
 import './component.css';
 
 import {startConnectFlow} from '../../client/connect';
-import {retryFailedConference} from '../../conference/controller';
 import {noticeCleared} from '../../store/slice_notice';
 import {useT} from '../../util/i18n';
-import {selectConnectMethod, selectNotice, selectOAuthConnection} from '../../util/selectors';
+import {selectConnectMethod, selectNotice, selectOAuthConnection, selectReconnectFailed} from '../../util/selectors';
 import {Icon} from '../ui/icon';
 import {Tooltip} from '../ui/tooltip';
 
@@ -21,6 +20,7 @@ const NoticeBanner: React.FC = () => {
     const notice = useSelector(selectNotice);
     const connectMethod = useSelector(selectConnectMethod);
     const connected = useSelector(selectOAuthConnection) === 'connected';
+    const reconnectFailed = useSelector(selectReconnectFailed);
 
     useEffect(() => {
         if (!notice.message || notice.kind !== 'info') {
@@ -32,7 +32,8 @@ const NoticeBanner: React.FC = () => {
         // seq changes on every fresh notice, restarting the timer.
     }, [notice.seq, notice.message, notice.kind, dispatch]);
 
-    if (!notice.message) {
+    // The reconnect banner owns the retry offer and shows the same failure.
+    if (!notice.message || (notice.action === 'rejoin' && reconnectFailed)) {
         return null;
     }
 
@@ -55,20 +56,10 @@ const NoticeBanner: React.FC = () => {
                     {t({de: 'Neu verbinden', en: 'Reconnect'})}
                 </button>
             )}
-            {notice.action === 'rejoin' && (
-                <button
-                    type='button'
-                    data-testid='opentalk-notice-rejoin'
-                    className='btn btn-primary btn-sm'
-                    onClick={() => retryFailedConference()}
-                >
-                    {t({de: 'Erneut beitreten', en: 'Join again'})}
-                </button>
-            )}
             <Tooltip title={t({de: 'Verwerfen', en: 'Dismiss'})}>
                 <button
                     type='button'
-                    className='btn btn-icon btn-sm ot-notice-banner__dismiss'
+                    className='btn btn-icon btn-sm'
                     onClick={() => dispatch(noticeCleared())}
                     aria-label={t({de: 'Verwerfen', en: 'Dismiss'})}
                 >

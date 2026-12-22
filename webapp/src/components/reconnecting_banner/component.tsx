@@ -1,17 +1,21 @@
 import type {ReactElement} from 'react';
 import {useEffect, useState} from 'react';
-import {useDispatch, useSelector} from 'react-redux';
+import {useSelector, useStore} from 'react-redux';
 
 import './component.css';
 
 import type {GlobalState} from '@mattermost/types/store';
 
 import {leaveActiveConference, retryFailedConference} from '../../conference/controller';
-import {reconnectFailureCleared} from '../../store/slice_session';
-import {useT} from '../../util/i18n';
-import {selectReconnect, selectReconnectFailed} from '../../util/selectors';
+import {clearFailedOffer} from '../../conference/rejoin';
+import {useT, type Translatable} from '../../util/i18n';
+import {selectNotice, selectReconnect, selectReconnectFailed} from '../../util/selectors';
 import {Icon} from '../ui/icon';
+import {announce} from '../ui/live_region';
 import {Tooltip} from '../ui/tooltip';
+
+const RESTORING: Translatable = {de: 'Verbindung wird wiederhergestellt…', en: 'Restoring connection…'};
+const RESTORE_FAILED: Translatable = {de: 'Verbindung zum Anruf konnte nicht wiederhergestellt werden', en: 'Could not restore the call connection'};
 
 function useReconnectState() {
     const active = useSelector((state: GlobalState) => selectReconnect(state).active);
@@ -39,19 +43,40 @@ function RetryWait({retryAt}: {retryAt: number}): ReactElement | null {
 }
 
 const ReconnectingBanner: React.FC = () => {
-    const dispatch = useDispatch();
+    const store = useStore();
     const t = useT();
     const {active, attempt, maxAttempts, retryAt} = useReconnectState();
     const failed = useSelector(selectReconnectFailed);
+    const notice = useSelector(selectNotice);
+
+    const rejoinNotice = notice.action === 'rejoin' ? notice.message : null;
+    const failedText = rejoinNotice ?? t(RESTORE_FAILED);
+    const scheduled = retryAt !== undefined;
+    const nextAttempt = Math.min(maxAttempts, attempt + (scheduled ? 1 : 0));
+
+    let announcement: string | null = null;
+    if (failed) {
+        announcement = failedText;
+    } else if (active) {
+        const restoring = t(RESTORING);
+        const attemptLabel = t({de: `Versuch ${nextAttempt} von ${maxAttempts}`, en: `Attempt ${nextAttempt} of ${maxAttempts}`});
+        announcement = nextAttempt > 0 ? `${restoring} ${attemptLabel}` : restoring;
+    }
+
+    // The visible countdown ticks every second, so only state and attempt changes are announced.
+    useEffect(() => {
+        if (announcement) {
+            announce(announcement, {assertive: failed !== null});
+        }
+    }, [announcement, failed]);
 
     if (failed) {
         return (
             <div
                 data-testid='reconnecting-banner'
-                role='status'
                 className='ot-reconnecting-banner ot-z-widget'
             >
-                <span className='ot-reconnecting-banner__text'>{t({de: 'Verbindung zum Anruf konnte nicht wiederhergestellt werden', en: 'Could not restore the call connection'})}</span>
+                <span className='ot-reconnecting-banner__text'>{failedText}</span>
                 <Tooltip title={t({de: 'Erneut beitreten', en: 'Join again'})}>
                     <button
                         type='button'
@@ -68,7 +93,7 @@ const ReconnectingBanner: React.FC = () => {
                         data-testid='reconnecting-banner-dismiss'
                         className='btn btn-icon btn-sm'
                         aria-label={t({de: 'Verwerfen', en: 'Dismiss'})}
-                        onClick={() => dispatch(reconnectFailureCleared())}
+                        onClick={() => clearFailedOffer(store)}
                     >
                         <Icon
                             name='close'
@@ -84,17 +109,13 @@ const ReconnectingBanner: React.FC = () => {
         return null;
     }
 
-    const scheduled = retryAt !== undefined;
-    const nextAttempt = Math.min(maxAttempts, attempt + (scheduled ? 1 : 0));
-
     return (
         <div
             data-testid='reconnecting-banner'
-            role='status'
             className='ot-reconnecting-banner ot-z-widget'
         >
             <span className='ot-reconnecting-banner__body'>
-                <span className='ot-reconnecting-banner__text'>{t({de: 'Verbindung wird wiederhergestellt…', en: 'Restoring connection…'})}</span>
+                <span className='ot-reconnecting-banner__text'>{t(RESTORING)}</span>
                 <span className='ot-reconnecting-banner__meta'>
                     {nextAttempt > 0 && (
                         <span>{t({de: `Versuch ${nextAttempt} von ${maxAttempts}`, en: `Attempt ${nextAttempt} of ${maxAttempts}`})}</span>

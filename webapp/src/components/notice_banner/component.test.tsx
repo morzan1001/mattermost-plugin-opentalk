@@ -2,16 +2,12 @@ import {fireEvent, render, screen} from '@testing-library/react';
 import {Provider} from 'react-redux';
 import {createStore} from 'redux';
 
-jest.mock('../../conference/controller', () => ({
-    retryFailedConference: jest.fn(),
-}));
-
 import NoticeBanner from './component';
 
-import {retryFailedConference} from '../../conference/controller';
 import reducer from '../../store/reducer';
 import {noticeSet} from '../../store/slice_notice';
 import {connectMethodSet, setConnected} from '../../store/slice_oauth';
+import {reconnectFailed} from '../../store/slice_session';
 import {PLUGIN_STATE_KEY, selectDeviceConnectOpen, selectNotice} from '../../util/selectors';
 
 function makeStore() {
@@ -93,17 +89,24 @@ describe('NoticeBanner', () => {
         expect(screen.queryByTestId('opentalk-notice-connect')).not.toBeInTheDocument();
     });
 
-    it('offers Join again for a failed rejoin', () => {
+    it('leaves the failed-rejoin offer and its notice to the reconnect banner', () => {
+        const store = makeStore();
+        store.dispatch(reconnectFailed({channelID: 'ch-1', roomID: 'room-1', reason: 'attempts_exhausted'}));
+        store.dispatch(noticeSet({kind: 'error', message: 'Could not restore the call connection: The connection to OpenTalk failed', action: 'rejoin'}));
+        const {container} = renderBanner(store);
+
+        expect(container.firstChild).toBeNull();
+        expect(screen.queryByTestId('opentalk-notice-banner')).not.toBeInTheDocument();
+        expect(screen.queryByTestId('opentalk-notice-rejoin')).not.toBeInTheDocument();
+    });
+
+    it('shows a rejoin notice without a retry button once no reconnect offer is pending', () => {
         const store = makeStore();
         store.dispatch(noticeSet({kind: 'error', message: 'Could not restore the call connection', action: 'rejoin'}));
         renderBanner(store);
 
-        const rejoin = screen.getByTestId('opentalk-notice-rejoin');
-        expect(rejoin).toHaveTextContent('Join again');
-        expect(rejoin).toHaveClass('btn', 'btn-primary', 'btn-sm');
-        fireEvent.click(rejoin);
-
-        expect(retryFailedConference).toHaveBeenCalledTimes(1);
+        expect(screen.getByRole('alert')).toHaveTextContent('Could not restore the call connection');
+        expect(screen.queryByTestId('opentalk-notice-rejoin')).not.toBeInTheDocument();
     });
 
     it('announces an error at once and an info notice politely', () => {

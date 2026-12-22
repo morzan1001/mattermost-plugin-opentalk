@@ -6,13 +6,20 @@ jest.mock('../../conference/controller', () => ({
     leaveActiveConference: jest.fn().mockResolvedValue(undefined),
     retryFailedConference: jest.fn(),
 }));
+jest.mock('../ui/live_region', () => ({
+    announce: jest.fn(),
+}));
 
 import ReconnectingBanner from './component';
 
 import {leaveActiveConference, retryFailedConference} from '../../conference/controller';
 import reducer from '../../store/reducer';
+import {noticeSet} from '../../store/slice_notice';
 import {reconnectFailed, reconnectScheduled, setReconnectAttempt} from '../../store/slice_session';
-import {PLUGIN_STATE_KEY, selectReconnectFailed} from '../../util/selectors';
+import {PLUGIN_STATE_KEY, selectNotice, selectReconnectFailed} from '../../util/selectors';
+import {announce} from '../ui/live_region';
+
+const mockAnnounce = announce as jest.Mock;
 
 function makeStore() {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -38,9 +45,10 @@ describe('ReconnectingBanner', () => {
         const {container} = renderBanner(makeStore());
         expect(screen.queryByTestId('reconnecting-banner')).not.toBeInTheDocument();
         expect(container.firstChild).toBeNull();
+        expect(mockAnnounce).not.toHaveBeenCalled();
     });
 
-    it('renders the restoring notice during a rejoin attempt', () => {
+    it('renders the restoring notice during a rejoin attempt and announces it once', () => {
         const store = makeStore();
         renderBanner(store);
         act(() => {
@@ -48,13 +56,14 @@ describe('ReconnectingBanner', () => {
         });
 
         const banner = screen.getByTestId('reconnecting-banner');
-        expect(banner).toHaveRole('status');
         expect(banner).toHaveClass('ot-reconnecting-banner', 'ot-z-widget');
         expect(screen.getByText('Restoring connection…')).toBeInTheDocument();
         expect(screen.getByText('Attempt 2 of 5')).toBeInTheDocument();
+        expect(mockAnnounce).toHaveBeenCalledTimes(1);
+        expect(mockAnnounce).toHaveBeenCalledWith('Restoring connection… Attempt 2 of 5', {assertive: false});
     });
 
-    it('shows the next attempt number and the wait until it is due', () => {
+    it('shows the next attempt number and the wait until it is due without re-announcing the countdown', () => {
         jest.useFakeTimers();
         jest.setSystemTime(10_000);
         const store = makeStore();
@@ -65,11 +74,27 @@ describe('ReconnectingBanner', () => {
 
         expect(screen.getByText('Attempt 3 of 5')).toBeInTheDocument();
         expect(screen.getByText('Next attempt in 5 s')).toBeInTheDocument();
+        expect(mockAnnounce).toHaveBeenCalledTimes(1);
+        expect(mockAnnounce).toHaveBeenCalledWith('Restoring connection… Attempt 3 of 5', {assertive: false});
 
         act(() => {
             jest.advanceTimersByTime(2000);
         });
         expect(screen.getByText('Next attempt in 3 s')).toBeInTheDocument();
+        expect(mockAnnounce).toHaveBeenCalledTimes(1);
+    });
+
+    it('keeps the ticking wait out of any live region', () => {
+        jest.useFakeTimers();
+        jest.setSystemTime(10_000);
+        const store = makeStore();
+        renderBanner(store);
+        act(() => {
+            store.dispatch(reconnectScheduled({attempt: 2, retryAt: 15_000}));
+        });
+
+        expect(screen.queryByRole('status')).not.toBeInTheDocument();
+        expect(screen.queryByRole('alert')).not.toBeInTheDocument();
     });
 
     it('lets the user stop reconnecting through a tooltip-labelled control', () => {
@@ -95,8 +120,9 @@ describe('ReconnectingBanner', () => {
         renderBanner(store);
 
         const banner = screen.getByTestId('reconnecting-banner');
-        expect(banner).toHaveRole('status');
         expect(banner).toHaveTextContent('Could not restore the call connection');
+        expect(mockAnnounce).toHaveBeenCalledTimes(1);
+        expect(mockAnnounce).toHaveBeenCalledWith('Could not restore the call connection', {assertive: true});
 
         const retry = screen.getByTestId('reconnecting-banner-retry');
         expect(retry).toHaveTextContent('Join again');
@@ -105,9 +131,21 @@ describe('ReconnectingBanner', () => {
         expect(retryFailedConference).toHaveBeenCalledTimes(1);
     });
 
-    it('dismisses the give-up offer', () => {
+    it('shows the reason carried by the rejoin notice instead of the generic failure text', () => {
+        const store = makeStore();
+        store.dispatch(reconnectFailed({channelID: 'ch-1', roomID: 'room-1', reason: 'attempts_exhausted'}));
+        store.dispatch(noticeSet({kind: 'error', message: 'Could not restore the call connection: The connection to OpenTalk failed', action: 'rejoin'}));
+        renderBanner(store);
+
+        expect(screen.getByTestId('reconnecting-banner')).toHaveTextContent('Could not restore the call connection: The connection to OpenTalk failed');
+        expect(mockAnnounce).toHaveBeenCalledTimes(1);
+        expect(mockAnnounce).toHaveBeenCalledWith('Could not restore the call connection: The connection to OpenTalk failed', {assertive: true});
+    });
+
+    it('dismisses the give-up offer and its rejoin notice', () => {
         const store = makeStore();
         store.dispatch(reconnectFailed({channelID: 'ch-1', roomID: 'room-1', reason: 'too_many_drops'}));
+        store.dispatch(noticeSet({kind: 'error', message: 'The call connection keeps dropping.', action: 'rejoin'}));
         renderBanner(store);
 
         const dismiss = screen.getByTestId('reconnecting-banner-dismiss');
@@ -116,6 +154,7 @@ describe('ReconnectingBanner', () => {
         fireEvent.click(dismiss);
 
         expect(selectReconnectFailed(store.getState())).toBeNull();
+        expect(selectNotice(store.getState()).message).toBeNull();
         expect(screen.queryByTestId('reconnecting-banner')).not.toBeInTheDocument();
     });
 });

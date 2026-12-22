@@ -111,7 +111,7 @@ function ChannelCallToast({inline = false}: ChannelToastProps): ReactElement | n
     const joinButton = (
         <button
             type='button'
-            className='btn btn-primary btn-xs'
+            className={popout ? 'btn btn-primary btn-xs ot-channel-toast__join--blocked' : 'btn btn-primary btn-xs'}
             onClick={onJoin}
             disabled={joining}
             aria-disabled={popout ? true : undefined}

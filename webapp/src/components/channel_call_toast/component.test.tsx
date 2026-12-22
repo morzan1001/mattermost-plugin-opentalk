@@ -144,6 +144,7 @@ describe('ChannelCallToast', () => {
         expect(screen.getByText('OpenTalk call running · started by')).toHaveClass('ot-channel-toast__prefix');
         expect(screen.getByText('Alice')).toHaveClass('ot-channel-toast__host');
         expect(screen.getByText('Join')).toHaveClass('btn', 'btn-primary', 'btn-xs');
+        expect(screen.getByText('Join')).not.toHaveClass('ot-channel-toast__join--blocked');
         const dismiss = screen.getByLabelText('Dismiss notification');
         expect(dismiss).toHaveClass('btn', 'btn-icon', 'btn-xs');
     });
@@ -291,6 +292,7 @@ describe('ChannelCallToast', () => {
 
         const join = screen.getByText('Join');
         expect(join).toHaveAttribute('aria-disabled', 'true');
+        expect(join).toHaveClass('ot-channel-toast__join--blocked');
         fireEvent.focus(join);
         expect(screen.getByRole('tooltip')).toHaveTextContent('OpenTalk calls are only available in the main window.');
         fireEvent.click(join);

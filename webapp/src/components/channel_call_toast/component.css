@@ -65,3 +65,13 @@
     flex-shrink: 0;
     white-space: nowrap;
 }
+
+.ot-channel-toast.ot-surface .btn.btn-primary.ot-channel-toast__join--blocked,
+.ot-channel-toast.ot-surface .btn.btn-primary.ot-channel-toast__join--blocked:hover,
+.ot-channel-toast.ot-surface .btn.btn-primary.ot-channel-toast__join--blocked:active,
+.ot-channel-toast.ot-surface .btn.btn-primary.ot-channel-toast__join--blocked:focus {
+    background-color: var(--ot-hover-bg);
+    color: var(--ot-text-disabled);
+    opacity: 1;
+    cursor: not-allowed;
+}

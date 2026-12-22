@@ -31,12 +31,21 @@ function measureChannelColumn(): ColumnSpan | null {
     return {left: view.left, width: right - view.left};
 }
 
+const COLUMN_SELECTOR = '#channel_view, #sidebar-right';
+
+function isColumnNode(node: Node): boolean {
+    if (node.nodeType !== Node.ELEMENT_NODE) {
+        return false;
+    }
+    const el = node as Element;
+    return el.matches(COLUMN_SELECTOR) || el.querySelector(COLUMN_SELECTOR) !== null;
+}
+
 function useChannelColumn(): ColumnSpan | null {
     const [span, setSpan] = useState<ColumnSpan | null>(null);
 
     useEffect(() => {
-        let observer: ResizeObserver | undefined;
-        let retry: number | undefined;
+        let resizeObserver: ResizeObserver | undefined;
         let observedView: Element | null = null;
         let observedRhs: Element | null = null;
         const update = () => {
@@ -44,27 +53,38 @@ function useChannelColumn(): ColumnSpan | null {
             setSpan((cur) => (cur?.left === next?.left && cur?.width === next?.width ? cur : next));
             const view = document.getElementById('channel_view');
             if (!view) {
-                // The channel view mounts after the plugin root and is absent on admin routes.
-                retry = window.setTimeout(update, 1000);
                 return;
             }
             const rhs = document.getElementById('sidebar-right');
             if (view !== observedView || rhs !== observedRhs) {
-                observer?.disconnect();
-                observer = new ResizeObserver(update);
-                observer.observe(view);
+                resizeObserver?.disconnect();
+                resizeObserver = new ResizeObserver(update);
+                resizeObserver.observe(view);
                 if (rhs) {
-                    observer.observe(rhs);
+                    resizeObserver.observe(rhs);
                 }
                 observedView = view;
                 observedRhs = rhs;
             }
         };
+
+        // The column mounts after the body-level root, is absent on admin routes, gets replaced on team switches
+        // and gains the RHS as a sibling or overlay.
+        const mutationObserver = new MutationObserver((records) => {
+            const columnChanged = records.some((record) =>
+                Array.from(record.addedNodes).some(isColumnNode) ||
+                Array.from(record.removedNodes).some(isColumnNode),
+            );
+            if (columnChanged) {
+                update();
+            }
+        });
+        mutationObserver.observe(document.body, {childList: true, subtree: true});
         update();
         window.addEventListener('resize', update);
         return () => {
-            window.clearTimeout(retry);
-            observer?.disconnect();
+            mutationObserver.disconnect();
+            resizeObserver?.disconnect();
             window.removeEventListener('resize', update);
         };
     }, []);

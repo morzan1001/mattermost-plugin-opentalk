@@ -50,10 +50,13 @@ describe('NoticeStack', () => {
         setChannelToastHosted(false);
     });
 
-    afterEach(() => {
+    afterEach(async () => {
         Object.defineProperty(document, 'fullscreenElement', {configurable: true, get: () => null});
-        document.getElementById('channel_view')?.remove();
-        document.getElementById('sidebar-right')?.remove();
+        await act(async () => {
+            document.getElementById('channel_view')?.remove();
+            document.getElementById('sidebar-right')?.remove();
+            await Promise.resolve();
+        });
     });
 
     it('stacks the notice, the audio prompt and the fallback toast in one column below the header', () => {
@@ -105,6 +108,58 @@ describe('NoticeStack', () => {
         const stack = screen.getByTestId('opentalk-notice-stack');
         expect(stack.style.left).toBe('240px');
         expect(stack.style.width).toBe('800px');
+    });
+
+    it('moves into the channel column once it mounts after the admin route', async () => {
+        renderStack();
+        const stack = screen.getByTestId('opentalk-notice-stack');
+        expect(stack.style.left).toBe('0px');
+        expect(stack.style.right).toBe('0px');
+
+        await act(async () => {
+            addColumnElement('channel_view', rect(240, 800));
+            await Promise.resolve();
+        });
+
+        expect(stack.style.left).toBe('240px');
+        expect(stack.style.width).toBe('800px');
+    });
+
+    it('narrows when an overlay RHS appears without resizing the channel column', async () => {
+        addColumnElement('channel_view', rect(240, 800));
+        renderStack();
+        const stack = screen.getByTestId('opentalk-notice-stack');
+        expect(stack.style.width).toBe('800px');
+
+        await act(async () => {
+            addColumnElement('sidebar-right', rect(640, 400));
+            await Promise.resolve();
+        });
+
+        expect(stack.style.left).toBe('240px');
+        expect(stack.style.width).toBe('400px');
+    });
+
+    it('follows a replaced channel view and recentres once it is gone', async () => {
+        const first = addColumnElement('channel_view', rect(240, 800));
+        renderStack();
+        const stack = screen.getByTestId('opentalk-notice-stack');
+        expect(stack.style.left).toBe('240px');
+
+        await act(async () => {
+            first.remove();
+            addColumnElement('channel_view', rect(280, 700));
+            await Promise.resolve();
+        });
+        expect(stack.style.left).toBe('280px');
+        expect(stack.style.width).toBe('700px');
+
+        await act(async () => {
+            document.getElementById('channel_view')?.remove();
+            await Promise.resolve();
+        });
+        expect(stack.style.left).toBe('0px');
+        expect(stack.style.right).toBe('0px');
     });
 
     it('moves into the fullscreen call view, which hides everything else', () => {
