@@ -171,7 +171,7 @@ A confidential client (client authentication on, secret in **OIDC Client Secret*
 
 All settings are in **System Console > Plugins > OpenTalk**.
 
-The settings page labels and help texts come from the plugin manifest and are English-only in every System Console language; only the **Keycloak client** section rendered by the plugin follows the user's language.
+The plugin's settings page is English-only in every System Console language: its labels and help texts come from the plugin manifest, and the **Keycloak client** section keeps to English as well. Only the controls Mattermost itself renders (for example the Regenerate button and the True/False switches) follow the admin's language.
 
 | Setting | Key | Default | Meaning |
 |---|---|---|---|

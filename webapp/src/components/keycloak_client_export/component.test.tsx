@@ -151,19 +151,19 @@ describe('KeycloakClientExport', () => {
         expect(downloadButton()).toHaveAccessibleDescription("Enter the OpenTalk controller's client ID.");
     });
 
-    it('speaks German to a German admin', () => {
+    it('stays English for a German admin like the manifest settings around it', () => {
         renderExport(adminConfig('https://chat.example.com'), 'de');
 
-        expect(screen.getByRole('button', {name: 'Keycloak-Client herunterladen'})).toBeInTheDocument();
-        expect(screen.getByText(/ot-setup verwendet OtBackend, opentalk-compose verwendet Controller\./)).toBeInTheDocument();
-        const checkbox = screen.getByRole('checkbox', {name: 'Anmeldung per Gerätecode aktivieren'});
-        expect(checkbox).toHaveAccessibleDescription('Wird für die Verbindungsart Device code oder Both gebraucht.');
+        expect(downloadButton()).toBeInTheDocument();
+        expect(screen.getByText(/ot-setup uses OtBackend, opentalk-compose uses Controller\./)).toBeInTheDocument();
+        const checkbox = screen.getByRole('checkbox', {name: 'Include device code login in the client'});
+        expect(checkbox).toHaveAccessibleDescription('Needed when Connect method is Device code or Both. Preset from the saved Connect method.');
     });
 
     it('explains below the checkbox when device code login is needed', () => {
         renderExport(adminConfig('https://chat.example.com'));
 
-        const checkbox = screen.getByRole('checkbox', {name: 'Enable device code login'});
-        expect(checkbox).toHaveAccessibleDescription('Needed when the connect method is Device code or Both.');
+        const checkbox = screen.getByRole('checkbox', {name: 'Include device code login in the client'});
+        expect(checkbox).toHaveAccessibleDescription('Needed when Connect method is Device code or Both. Preset from the saved Connect method.');
     });
 });

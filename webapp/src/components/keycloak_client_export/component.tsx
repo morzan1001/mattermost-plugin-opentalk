@@ -7,7 +7,6 @@ import {DEFAULT_CONTROLLER_CLIENT_ID, keycloakClient} from './keycloak_client';
 
 import manifest from '../../manifest';
 import type {AdminConsoleCustomSettingProps} from '../../types/mattermost-webapp';
-import {useT} from '../../util/i18n';
 
 const pluginManifest: PluginManifest = manifest;
 
@@ -29,8 +28,8 @@ function isAbsoluteHTTPURL(raw: string): boolean {
     }
 }
 
+// The manifest settings are English only; this block stays English for the same page.
 const KeycloakClientExport: React.FC<AdminConsoleCustomSettingProps> = ({id, config}) => {
-    const t = useT();
     const [controllerInput, setControllerInput] = useState(DEFAULT_CONTROLLER_CLIENT_ID);
     const [deviceGrantChoice, setDeviceGrantChoice] = useState<boolean>();
 
@@ -41,11 +40,11 @@ const KeycloakClientExport: React.FC<AdminConsoleCustomSettingProps> = ({id, con
 
     let blocker: string | undefined;
     if (!isAbsoluteHTTPURL(siteURL)) {
-        blocker = t({de: 'Zuerst unter Umgebung > Webserver eine absolute Seiten-URL festlegen.', en: 'Set an absolute Site URL under Environment > Web Server first.'});
+        blocker = 'Set an absolute Site URL under Environment > Web Server first.';
     } else if (!clientID) {
-        blocker = t({de: 'Zuerst eine OIDC Client ID speichern.', en: 'Save an OIDC Client ID first.'});
+        blocker = 'Save an OIDC Client ID first.';
     } else if (!controllerClientID) {
-        blocker = t({de: 'Die Client-ID des OpenTalk-Controllers eingeben.', en: "Enter the OpenTalk controller's client ID."});
+        blocker = "Enter the OpenTalk controller's client ID.";
     }
 
     const download = () => {
@@ -67,7 +66,7 @@ const KeycloakClientExport: React.FC<AdminConsoleCustomSettingProps> = ({id, con
                     id={`${id}-controller-label`}
                     htmlFor={id}
                 >
-                    {t({de: 'Client-ID des OpenTalk-Controllers', en: 'OpenTalk controller client ID'})}
+                    {'OpenTalk controller client ID'}
                 </label>
 
                 {/* Mattermost's setting title is a second label for this id; aria-labelledby keeps it out of the field's name. */}
@@ -84,10 +83,7 @@ const KeycloakClientExport: React.FC<AdminConsoleCustomSettingProps> = ({id, con
                     id={`${id}-controller-hint`}
                     className='help-text'
                 >
-                    {t({
-                        de: 'Der Client, mit dem der Controller Tokens prüft: client_id unter [oidc.controller] in controller.toml. ot-setup verwendet OtBackend, opentalk-compose verwendet Controller.',
-                        en: 'The client the controller checks tokens with: client_id under [oidc.controller] in controller.toml. ot-setup uses OtBackend, opentalk-compose uses Controller.',
-                    })}
+                    {'The client the controller checks tokens with: client_id under [oidc.controller] in controller.toml. ot-setup uses OtBackend, opentalk-compose uses Controller.'}
                 </div>
             </div>
             <div style={{display: 'flex', flexDirection: 'column', gap: 4}}>
@@ -98,13 +94,13 @@ const KeycloakClientExport: React.FC<AdminConsoleCustomSettingProps> = ({id, con
                         onChange={(e) => setDeviceGrantChoice(e.target.checked)}
                         aria-describedby={`${id}-device-grant-hint`}
                     />
-                    <span>{t({de: 'Anmeldung per Gerätecode aktivieren', en: 'Enable device code login'})}</span>
+                    <span>{'Include device code login in the client'}</span>
                 </label>
                 <div
                     id={`${id}-device-grant-hint`}
                     className='help-text'
                 >
-                    {t({de: 'Wird für die Verbindungsart Device code oder Both gebraucht.', en: 'Needed when the connect method is Device code or Both.'})}
+                    {'Needed when Connect method is Device code or Both. Preset from the saved Connect method.'}
                 </div>
             </div>
             <button
@@ -114,7 +110,7 @@ const KeycloakClientExport: React.FC<AdminConsoleCustomSettingProps> = ({id, con
                 disabled={Boolean(blocker)}
                 aria-describedby={blocker ? `${id}-blocker` : undefined}
             >
-                {t({de: 'Keycloak-Client herunterladen', en: 'Download Keycloak client'})}
+                {'Download Keycloak client'}
             </button>
             {blocker && (
                 <div
