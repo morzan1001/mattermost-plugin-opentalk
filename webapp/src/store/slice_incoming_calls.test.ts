@@ -6,6 +6,7 @@ import {
     incomingCallCleared,
     incomingCallsExpired,
     incomingCallsReset,
+    incomingCallDeadline,
     INCOMING_CALL_FRESHNESS_MS,
 } from './slice_incoming_calls';
 import type {IncomingCall} from './slice_incoming_calls';
@@ -125,5 +126,10 @@ describe('incomingCallsReducer', () => {
 
         state = incomingCallsReducer(state, incomingCallsReset());
         expect(state).toEqual({byChannelID: {}});
+    });
+
+    it('gives every ring its own deadline from its arrival', () => {
+        expect(incomingCallDeadline(call1)).toBe(call1.receivedAt + INCOMING_CALL_FRESHNESS_MS);
+        expect(incomingCallDeadline(call2)).toBe(call2.receivedAt + INCOMING_CALL_FRESHNESS_MS);
     });
 });

@@ -16,7 +16,7 @@ describe('OpenTalk custom status', () => {
                 const props = customStatus ? {customStatus: JSON.stringify(customStatus)} : {};
                 return Promise.resolve({ok: true, json: async () => ({props})});
             }
-            const isRestore = init?.method === 'PUT' && !init.body?.includes('In an OpenTalk meeting');
+            const isRestore = init?.method === 'PUT' && !init.body?.includes('In an OpenTalk call');
             return Promise.resolve({ok: restoreOK || !isRestore});
         });
     }

@@ -28,8 +28,10 @@ type ActiveMeeting struct {
 	RungAt time.Time `json:"rung_at"`
 	// Joiners are the users other than the host who asked to join. A call someone answered can no longer be missed.
 	Joiners []string `json:"joiners,omitempty"`
-	// Dismissed are the recipients who declined the call.
+	// Dismissed are the recipients who dismissed the call, by declining or by letting it ring out.
 	Dismissed []string `json:"dismissed,omitempty"`
+	// Declined are the recipients of Dismissed who explicitly declined the call.
+	Declined []string `json:"declined,omitempty"`
 	// DialInNumber, DialInID and DialInPIN are the event's call-in details, set only when they are shown.
 	DialInNumber string `json:"dial_in_number,omitempty"`
 	DialInID     string `json:"dial_in_id,omitempty"`

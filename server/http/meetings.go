@@ -19,7 +19,7 @@ type Meetings interface {
 	Create(ctx context.Context, channelID, hostID, deviceSecret string) (*meeting.Started, error)
 	Join(ctx context.Context, channelID, roomID, userID, deviceSecret string) (string, error)
 	EndByHost(ctx context.Context, channelID, roomID, userID string) (*model.Post, error)
-	Dismiss(ctx context.Context, channelID, roomID, userID string) (meeting.Dismissal, *model.Post, error)
+	Dismiss(ctx context.Context, channelID, roomID, userID string, reason meeting.DismissReason) (meeting.Dismissal, *model.Post, error)
 	Heartbeat(channelID, roomID, userID string) error
 	Card(channelID, postID, userID string) *model.Post
 	Active(channelID, userID string) (*meeting.ActiveSnapshot, error)
@@ -224,7 +224,7 @@ func (h *Handlers) MeetingsPostActionDismiss(w nethttp.ResponseWriter, r *nethtt
 	}
 
 	locale := h.LocaleOf(mmUserID)
-	outcome, card, err := h.Meetings.Dismiss(r.Context(), channelID, roomID, mmUserID)
+	outcome, card, err := h.Meetings.Dismiss(r.Context(), channelID, roomID, mmUserID, meeting.DismissDeclined)
 	switch {
 	case errors.Is(err, meeting.ErrForbidden):
 		writeError(w, nethttp.StatusForbidden, codeForbidden)
@@ -256,10 +256,13 @@ func (h *Handlers) staleMeetingResponse(channelID, postID, mmUserID, ephemeral s
 type dismissRequest struct {
 	ChannelID string `json:"channel_id"`
 	RoomID    string `json:"room_id"`
+
+	// Reason is "timeout" when the ring ran out; absent or "declined" means the user declined.
+	Reason string `json:"reason"`
 }
 
-// MeetingsDismiss records that the requesting user declined the incoming call. Once every
-// recipient declined and nobody answered, the call ends as missed.
+// MeetingsDismiss records that the requesting user dismissed the incoming call. Once every
+// recipient dismissed and nobody answered, the call ends as missed.
 func (h *Handlers) MeetingsDismiss(w nethttp.ResponseWriter, r *nethttp.Request) {
 	mmUserID := r.Header.Get("Mattermost-User-ID")
 	if mmUserID == "" {
@@ -272,7 +275,11 @@ func (h *Handlers) MeetingsDismiss(w nethttp.ResponseWriter, r *nethttp.Request)
 		return
 	}
 
-	_, _, err := h.Meetings.Dismiss(r.Context(), body.ChannelID, body.RoomID, mmUserID)
+	reason := meeting.DismissDeclined
+	if body.Reason == string(meeting.DismissTimeout) {
+		reason = meeting.DismissTimeout
+	}
+	_, _, err := h.Meetings.Dismiss(r.Context(), body.ChannelID, body.RoomID, mmUserID, reason)
 	switch {
 	case errors.Is(err, meeting.ErrForbidden):
 		writeError(w, nethttp.StatusForbidden, codeForbidden)

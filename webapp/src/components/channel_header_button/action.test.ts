@@ -222,7 +222,7 @@ describe('startMeetingAction', () => {
         mockFetch.mockResolvedValue({ok: false, status: 500, json: async () => Promise.reject(new SyntaxError('no JSON'))});
         const store = makeStore({connection: true});
         await startMeetingAction(store)({id: 'ch-1'});
-        expect(noticeOf(store)?.message).toBe('Failed to start the call: Unexpected response from the server (HTTP 500)');
+        expect(noticeOf(store)?.message).toBe('Failed to start the call: The server answered with an error (HTTP 500). Try again; if it persists, contact your system administrator.');
         expect((store.getState() as Record<string, {callButton: {pending?: object}}>)[PLUGIN_STATE_KEY].callButton.pending).toBeUndefined();
     });
 

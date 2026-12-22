@@ -23,6 +23,7 @@ import {deviceConnectEnded, deviceConnectResync, isDeviceConnectEnd} from './sto
 import {incomingCallReceived, incomingCallCleared, incomingCallsReset} from './store/slice_incoming_calls';
 import {noticeSet} from './store/slice_notice';
 import {connectionSeeded, connectMethodSet, setConnected} from './store/slice_oauth';
+import type {DirectCallOutcome} from './store/slice_session';
 import type {PluginRegistry} from './types/mattermost-webapp';
 import {registerOpenTalkUserSettings, readRingtone, writeRingtone, applyRingtoneLocal} from './user_settings';
 import {setModuleLocale, t} from './util/i18n';
@@ -74,6 +75,8 @@ interface MeetingEndedMessage {
     data: {
         channel_id: string;
         room_id: string;
+        outcome?: DirectCallOutcome;
+        declined_user_ids?: string[];
     };
 }
 
@@ -195,7 +198,7 @@ export default class Plugin {
             (msg: MeetingEndedMessage) => {
                 // Cluster nodes do not order their events, so the end of an older meeting
                 // in this channel can arrive after the next one started.
-                leaveEndedMeeting(msg.data.room_id);
+                leaveEndedMeeting(msg.data.room_id, {outcome: msg.data.outcome, declinedUserIDs: msg.data.declined_user_ids});
                 store.dispatch(incomingCallCleared({channelID: msg.data.channel_id, roomID: msg.data.room_id}));
                 store.dispatch(activeMeetingEnded({channelID: msg.data.channel_id, roomID: msg.data.room_id}));
             },

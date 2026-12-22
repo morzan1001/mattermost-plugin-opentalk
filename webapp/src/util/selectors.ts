@@ -1,6 +1,10 @@
+import {displayNameOf} from './display_name';
+
 import {capturesVideo} from '../conference/signaling/modules/consent';
 import manifest from '../manifest';
 import {isConsentPending, type ConsentSliceState} from '../store/slice_consent';
+import {incomingCallDeadline, type IncomingCall} from '../store/slice_incoming_calls';
+import {OUTGOING_CALL_RING_MS, REJOIN_MAX_ATTEMPTS, type DirectCallOutcomeState, type KickedFrom, type ReconnectFailure} from '../store/slice_session';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type AnyState = any;
@@ -89,6 +93,31 @@ export function selectReconnectAttempt(state: AnyState): number {
     return state?.[stateKey]?.session?.reconnectAttempt ?? 0;
 }
 
+export interface ReconnectState {
+
+    // True while the session is held in reconnecting or an attempt is scheduled.
+    active: boolean;
+    attempt: number;
+    maxAttempts: number;
+
+    // When the next attempt is due; absent while an attempt is in flight.
+    retryAt?: number;
+}
+
+export function selectReconnect(state: AnyState): ReconnectState {
+    const session = selectSession(state);
+    return {
+        active: session.status === 'reconnecting' || session.reconnectAttempt > 0,
+        attempt: session.reconnectAttempt,
+        maxAttempts: REJOIN_MAX_ATTEMPTS,
+        retryAt: session.reconnectRetryAt,
+    };
+}
+
+export function selectReconnectFailed(state: AnyState): ReconnectFailure | null {
+    return (state?.[stateKey]?.session?.reconnectFailed ?? null) as ReconnectFailure | null;
+}
+
 // Participants slice
 
 export function selectParticipantOrder(state: AnyState): string[] {
@@ -145,22 +174,97 @@ export function selectVideoBlockedByConsent(state: AnyState): boolean {
 
 // Incoming calls slice
 
-export function selectIncomingCallsByChannelID(state: AnyState): Record<string, import('../store/slice_incoming_calls').IncomingCall> {
+export function selectIncomingCallsByChannelID(state: AnyState): Record<string, IncomingCall> {
     return state?.[stateKey]?.incomingCalls?.byChannelID ?? {};
 }
 
-export function selectRingingCall(state: AnyState): import('../store/slice_incoming_calls').IncomingCall | null {
-    const ringing = Object.values(selectIncomingCallsByChannelID(state)).filter((c) => !c.dismissed);
-    if (ringing.length === 0) {
-        return null;
-    }
-    return ringing.reduce((latest, c) => (c.receivedAt > latest.receivedAt ? c : latest));
+// Ringing calls, newest first; a later arrival wins a tie in the same millisecond.
+export function selectRingingCalls(state: AnyState): IncomingCall[] {
+    return Object.values(selectIncomingCallsByChannelID(state)).
+        map((call, index) => ({call, index})).
+        filter(({call}) => !call.dismissed).
+        sort((a, b) => (b.call.receivedAt - a.call.receivedAt) || (b.index - a.index)).
+        map(({call}) => call);
+}
+
+export interface RingingCallStackEntry {
+    call: IncomingCall;
+    deadlineAt: number;
+    condensed: boolean;
+}
+
+// The ring stack: the newest call shows full, older ringing calls condense behind it.
+export function selectRingingCallStack(state: AnyState): RingingCallStackEntry[] {
+    return selectRingingCalls(state).map((call, index) => ({
+        call,
+        deadlineAt: incomingCallDeadline(call),
+        condensed: index > 0,
+    }));
+}
+
+export function selectRingingCall(state: AnyState): IncomingCall | null {
+    return selectRingingCalls(state)[0] ?? null;
 }
 
 // The idle ring prompt or the switch prompt is up; a ring for the call being joined shows neither.
 export function selectRingPromptShown(state: AnyState): boolean {
     const call = selectRingingCall(state);
     return call !== null && (selectSessionStatus(state) === 'idle' || call.channelID !== selectChannelID(state));
+}
+
+// Moderation and direct-call state
+
+export function selectKickedFrom(state: AnyState): KickedFrom | null {
+    return (state?.[stateKey]?.session?.kickedFrom ?? null) as KickedFrom | null;
+}
+
+// The kick that belongs to this meeting, while the meeting is still the same room.
+export function selectKickedFromRoom(state: AnyState, channelID: string, roomID: string): KickedFrom | null {
+    const kicked = selectKickedFrom(state);
+    return kicked && kicked.channelID === channelID && kicked.roomID === roomID ? kicked : null;
+}
+
+export function selectOutgoingRingStartedAt(state: AnyState): number | undefined {
+    return state?.[stateKey]?.session?.outgoingRingStartedAt as number | undefined;
+}
+
+export function selectOutgoingRingDeadlineAt(state: AnyState): number | undefined {
+    const startedAt = selectOutgoingRingStartedAt(state);
+    return startedAt === undefined ? undefined : startedAt + OUTGOING_CALL_RING_MS;
+}
+
+export function selectIsOutgoingCallRinging(state: AnyState): boolean {
+    return selectSessionStatus(state) === 'connected' && selectOutgoingRingStartedAt(state) !== undefined;
+}
+
+// Names of the people a DM or GM call rings, derived from the channel's members.
+export function selectOutgoingCallRecipientNames(state: AnyState): string[] {
+    const channel = channelEntity(state, selectChannelID(state));
+    if (!channel) {
+        return [];
+    }
+    const me = selectCurrentUserId(state);
+    if (channel.type === 'D') {
+        const other = channel.name?.split('__').find((id) => id !== me);
+        const name = other ? selectUserDisplayName(state, other) : undefined;
+        return name ? [name] : [];
+    }
+    if (channel.type === 'G') {
+        const members = state?.entities?.channels?.membersInChannel?.[channel.id ?? ''] ?? {};
+        const names = Object.keys(members).
+            filter((id) => id !== me).
+            map((id) => selectUserDisplayName(state, id)).
+            filter((name): name is string => Boolean(name));
+        if (names.length > 0) {
+            return names;
+        }
+        return channel.display_name ? [channel.display_name] : [];
+    }
+    return [];
+}
+
+export function selectDirectCallOutcome(state: AnyState): DirectCallOutcomeState | null {
+    return (state?.[stateKey]?.session?.directCallOutcome ?? null) as DirectCallOutcomeState | null;
 }
 
 // OAuth slice
@@ -250,6 +354,10 @@ interface ChannelEntity {
 
 function channelEntity(state: AnyState, channelId: string | undefined): ChannelEntity | undefined {
     return channelId ? state?.entities?.channels?.channels?.[channelId] : undefined;
+}
+
+export function selectUserDisplayName(state: AnyState, userID: string): string | undefined {
+    return displayNameOf(state?.entities?.users?.profiles?.[userID]);
 }
 
 export function selectChannel(state: AnyState, channelId: string | undefined): ChannelEntity | undefined {

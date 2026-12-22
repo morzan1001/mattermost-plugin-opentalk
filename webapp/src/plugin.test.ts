@@ -548,9 +548,19 @@ describe('Plugin', () => {
 
             handler({data: {channel_id: 'ch-1', room_id: 'room-1'}});
 
-            expect(leaveEndedMeeting).toHaveBeenCalledWith('room-1');
+            expect(leaveEndedMeeting).toHaveBeenCalledWith('room-1', {outcome: undefined, declinedUserIDs: undefined});
             expect(s.dispatch).toHaveBeenCalledWith({type: 'opentalk/incoming_calls/cleared', payload: {channelID: 'ch-1', roomID: 'room-1'}});
             expect(s.dispatch).toHaveBeenCalledWith({type: 'opentalk/active_meetings/ended', payload: {channelID: 'ch-1', roomID: 'room-1'}});
+        });
+
+        it('forwards the outcome of a missed direct call', () => {
+            (getConnectionStatus as jest.Mock).mockResolvedValue({connected: false});
+            const s = setup();
+            const handler = wsHandler(s, 'meeting_ended');
+
+            handler({data: {channel_id: 'ch-1', room_id: 'room-1', outcome: 'declined', declined_user_ids: ['u2']}});
+
+            expect(leaveEndedMeeting).toHaveBeenCalledWith('room-1', {outcome: 'declined', declinedUserIDs: ['u2']});
         });
     });
 

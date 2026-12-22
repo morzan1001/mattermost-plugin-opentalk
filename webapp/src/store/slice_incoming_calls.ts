@@ -11,6 +11,11 @@ const ACTION_TYPES = {
 // at WS-receive time, so client clock skew cannot kill fresh rings.
 export const INCOMING_CALL_FRESHNESS_MS = 30000;
 
+// Every ring counts down from its own arrival, so a queued ring keeps its remaining seconds.
+export function incomingCallDeadline(call: Pick<IncomingCall, 'receivedAt'>): number {
+    return call.receivedAt + INCOMING_CALL_FRESHNESS_MS;
+}
+
 export interface IncomingCall {
     channelID: string;
     roomID: string;
@@ -100,7 +105,7 @@ export function incomingCallsReducer(state: IncomingCallsState = initial, action
     }
     case ACTION_TYPES.EXPIRED: {
         const {now} = action.payload as {now: number};
-        const live = Object.values(state.byChannelID).filter((c) => c.receivedAt + INCOMING_CALL_FRESHNESS_MS > now);
+        const live = Object.values(state.byChannelID).filter((c) => incomingCallDeadline(c) > now);
         if (live.length === Object.keys(state.byChannelID).length) {
             return state;
         }

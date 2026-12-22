@@ -245,7 +245,7 @@ describe('state-changing requests', () => {
         ['createMeeting', () => createMeeting('ch-1', 'dev')],
         ['joinMeeting', () => joinMeeting('room-1', 'ch-1', 'dev')],
         ['heartbeat', () => heartbeat('ch-1', 'room-1')],
-        ['dismissIncomingCall', () => dismissIncomingCall('ch-1', 'room-1')],
+        ['dismissIncomingCall', () => dismissIncomingCall('ch-1', 'room-1', 'timeout')],
         ['endMeeting', () => endMeeting('ch-1')],
         ['setRingtonePref', () => setRingtonePref(true)],
     ])('%s sends the MMCSRF cookie as X-CSRF-Token', async (_name, call) => {
@@ -261,7 +261,7 @@ describe('state-changing requests', () => {
 
     it.each([
         ['heartbeat', () => heartbeat('ch-1', 'room-1')],
-        ['dismissIncomingCall', () => dismissIncomingCall('ch-1', 'room-1')],
+        ['dismissIncomingCall', () => dismissIncomingCall('ch-1', 'room-1', 'timeout')],
         ['endMeeting', () => endMeeting('ch-1')],
         ['setRingtonePref', () => setRingtonePref(true)],
     ])('%s rejects with the status and the error code', async (_name, call) => {

@@ -78,7 +78,7 @@ async function setOpenTalkStatusAsync(epoch: number): Promise<void> {
         credentials: 'include',
         body: JSON.stringify({
             emoji: OPENTALK_STATUS_EMOJI,
-            text: t({de: 'Im OpenTalk-Meeting', en: 'In an OpenTalk meeting'}),
+            text: t({de: 'In einem OpenTalk-Anruf', en: 'In an OpenTalk call'}),
             duration: 'four_hours',
             expires_at: expiresAt,
         }),

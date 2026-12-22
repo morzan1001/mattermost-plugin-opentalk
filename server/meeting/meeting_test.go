@@ -378,6 +378,7 @@ func TestEndByHost_EndsTheMeetingEverywhere(t *testing.T) {
 	require.Len(t, ended, 1)
 	assert.Equal(t, "dm", ended[0].broadcast.ChannelId)
 	assert.Equal(t, roomID, ended[0].payload["room_id"])
+	assert.NotContains(t, ended[0].payload, "outcome", "only a missed call names an outcome")
 }
 
 func TestEndByHost_OnlyTheHostEndsOnlyItsMeeting(t *testing.T) {
@@ -475,7 +476,7 @@ func TestEndIfStaleAndMissed_EndEvenWhenOpenTalkCannotBeTold(t *testing.T) {
 	assert.NotNil(t, ended)
 
 	e.seed(t, "dm", nil)
-	outcome, card, err := e.svc.Dismiss(ctx, "dm", roomID, "bob")
+	outcome, card, err := e.svc.Dismiss(ctx, "dm", roomID, "bob", DismissDeclined)
 	require.NoError(t, err)
 	assert.Equal(t, Missed, outcome)
 	assert.Equal(t, "MISSED", card.GetProp("status"))
@@ -504,7 +505,7 @@ func TestDismiss_LastRecipientMakesTheCallMissed(t *testing.T) {
 	e := newEnv(t)
 	am := e.seed(t, "dm", nil)
 
-	outcome, card, err := e.svc.Dismiss(ctx, "dm", roomID, "bob")
+	outcome, card, err := e.svc.Dismiss(ctx, "dm", roomID, "bob", DismissDeclined)
 	require.NoError(t, err)
 
 	assert.Equal(t, Missed, outcome)
@@ -513,7 +514,26 @@ func TestDismiss_LastRecipientMakesTheCallMissed(t *testing.T) {
 	assert.Equal(t, "MISSED", e.api.posts[am.PostID].GetProp("status"))
 	assert.Nil(t, e.stored(t, "dm"))
 	assert.Len(t, e.ctl.callsTo(http.MethodDelete, "/v1/events/"+eventID), 1)
-	assert.Len(t, e.api.eventsNamed("meeting_ended"), 1)
+	ended := e.api.eventsNamed("meeting_ended")
+	require.Len(t, ended, 1)
+	assert.Equal(t, "declined", ended[0].payload["outcome"])
+	assert.Equal(t, []string{"bob"}, ended[0].payload["declined_user_ids"])
+}
+
+func TestDismiss_AllTimeoutsEndAsNoAnswer(t *testing.T) {
+	e := newEnv(t)
+	e.seed(t, "dm", nil)
+
+	outcome, card, err := e.svc.Dismiss(ctx, "dm", roomID, "bob", DismissTimeout)
+	require.NoError(t, err)
+
+	assert.Equal(t, Missed, outcome)
+	require.NotNil(t, card)
+	assert.Equal(t, "MISSED", card.GetProp("status"))
+	ended := e.api.eventsNamed("meeting_ended")
+	require.Len(t, ended, 1)
+	assert.Equal(t, "no_answer", ended[0].payload["outcome"])
+	assert.NotContains(t, ended[0].payload, "declined_user_ids")
 }
 
 // Bots and deactivated members can never decline, so the call is missed once the people did.
@@ -521,15 +541,21 @@ func TestDismiss_GroupCallIsMissedOnceEveryPersonDeclined(t *testing.T) {
 	e := newEnv(t)
 	e.seed(t, "gm", nil)
 
-	outcome, _, err := e.svc.Dismiss(ctx, "gm", roomID, "bob")
+	outcome, _, err := e.svc.Dismiss(ctx, "gm", roomID, "bob", DismissDeclined)
 	require.NoError(t, err)
 	assert.Equal(t, Declined, outcome)
-	assert.Equal(t, []string{"bob"}, e.stored(t, "gm").Dismissed)
+	stored := e.stored(t, "gm")
+	assert.Equal(t, []string{"bob"}, stored.Dismissed)
+	assert.Equal(t, []string{"bob"}, stored.Declined)
 
-	outcome, _, err = e.svc.Dismiss(ctx, "gm", roomID, "carol")
+	outcome, _, err = e.svc.Dismiss(ctx, "gm", roomID, "carol", DismissTimeout)
 	require.NoError(t, err)
 	assert.Equal(t, Missed, outcome)
 	assert.Nil(t, e.stored(t, "gm"))
+	ended := e.api.eventsNamed("meeting_ended")
+	require.Len(t, ended, 1)
+	assert.Equal(t, "declined", ended[0].payload["outcome"])
+	assert.Equal(t, []string{"bob"}, ended[0].payload["declined_user_ids"], "only whoever declined is named, not who let it ring out")
 }
 
 func TestDismiss_AnsweredCallIsNeverMissed(t *testing.T) {
@@ -538,7 +564,7 @@ func TestDismiss_AnsweredCallIsNeverMissed(t *testing.T) {
 	_, err := e.svc.Join(ctx, "dm", roomID, "bob", deviceSecret)
 	require.NoError(t, err)
 
-	outcome, card, err := e.svc.Dismiss(ctx, "dm", roomID, "bob")
+	outcome, card, err := e.svc.Dismiss(ctx, "dm", roomID, "bob", DismissDeclined)
 	require.NoError(t, err)
 
 	assert.Equal(t, Declined, outcome)
@@ -556,7 +582,7 @@ func TestDismiss_LosesAgainstAConcurrentJoin(t *testing.T) {
 		require.NoError(t, err)
 	}
 
-	outcome, _, err := e.svc.Dismiss(ctx, "dm", roomID, "bob")
+	outcome, _, err := e.svc.Dismiss(ctx, "dm", roomID, "bob", DismissDeclined)
 	require.NoError(t, err)
 
 	assert.Equal(t, Declined, outcome)
@@ -568,20 +594,20 @@ func TestDismiss_OnlyCallsCanBeDeclinedAndOnlyByRecipients(t *testing.T) {
 	e.seed(t, "town", nil)
 	e.seed(t, "dm", nil)
 
-	outcome, _, err := e.svc.Dismiss(ctx, "town", roomID, "bob")
+	outcome, _, err := e.svc.Dismiss(ctx, "town", roomID, "bob", DismissDeclined)
 	require.NoError(t, err)
 	assert.Equal(t, NothingToDecline, outcome, "a channel meeting does not ring, so it cannot be declined")
 	assert.Empty(t, e.stored(t, "town").Dismissed)
 
-	outcome, _, err = e.svc.Dismiss(ctx, "dm", roomID, "host")
+	outcome, _, err = e.svc.Dismiss(ctx, "dm", roomID, "host", DismissDeclined)
 	require.NoError(t, err)
 	assert.Equal(t, HostDeclined, outcome)
 
-	outcome, _, err = e.svc.Dismiss(ctx, "dm", "an-earlier-room", "bob")
+	outcome, _, err = e.svc.Dismiss(ctx, "dm", "an-earlier-room", "bob", DismissDeclined)
 	require.NoError(t, err)
 	assert.Equal(t, NothingToDecline, outcome)
 
-	_, _, err = e.svc.Dismiss(ctx, "dm", roomID, "carol")
+	_, _, err = e.svc.Dismiss(ctx, "dm", roomID, "carol", DismissDeclined)
 	require.ErrorIs(t, err, ErrForbidden)
 
 	assert.Empty(t, e.stored(t, "dm").Dismissed)

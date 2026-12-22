@@ -3,7 +3,7 @@ import {useEffect, useRef, useState} from 'react';
 import ReactDOM from 'react-dom';
 import {useDispatch, useSelector, useStore} from 'react-redux';
 
-import {dismissIncomingCall} from '../../client/rest';
+import {dismissIncomingCall, type DismissReason} from '../../client/rest';
 import {switchConference} from '../../conference/controller';
 import {useEscapeLayer} from '../../hooks/use_escape_layer';
 import {useOverlayRoot} from '../../hooks/use_overlay_root';
@@ -60,14 +60,14 @@ const SwitchCallModal: React.FC = () => {
     // being accepted, not a switch offer -- Escape would decline it as MISSED.
     const visible = session.status !== 'idle' && call !== null && call.channelID !== session.channelID;
 
-    const onCancel = async () => {
+    const dismiss = async (reason: DismissReason) => {
         if (!call) {
             return;
         }
         setBusy(true);
         dispatch(incomingCallDismissed({channelID: call.channelID}));
         try {
-            await dismissIncomingCall(call.channelID, call.roomID);
+            await dismissIncomingCall(call.channelID, call.roomID, reason);
         } catch (e) {
             // eslint-disable-next-line no-console
             console.warn('[opentalk] switch-cancel dismiss failed:', (e as Error).message);
@@ -76,6 +76,7 @@ const SwitchCallModal: React.FC = () => {
             dispatch(incomingCallCleared({channelID: call.channelID, roomID: call.roomID}));
         }, 200);
     };
+    const onCancel = () => dismiss('declined');
 
     const onSwitch = async () => {
         if (!call) {
@@ -108,7 +109,7 @@ const SwitchCallModal: React.FC = () => {
         if (call?.answered) {
             dispatch(incomingCallCleared({channelID: call.channelID, roomID: call.roomID}));
         } else {
-            onCancel();
+            dismiss('timeout');
         }
     });
 

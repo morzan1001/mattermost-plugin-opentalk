@@ -192,6 +192,7 @@ import {
     grantScreenShare,
     revokeScreenShare,
     switchConference,
+    retryFailedConference,
     _reset,
 } from './controller';
 import {isElectron, getDesktopSources, captureDesktopStream} from './livekit/desktop_capturer';
@@ -204,8 +205,9 @@ import {endMeeting, getOrCreateDeviceSecret, heartbeat, joinMeeting, RestError} 
 import pluginReducer from '../store/reducer';
 import {activeMeetingStarted} from '../store/slice_active_meetings';
 import {incomingCallReceived, INCOMING_CALL_FRESHNESS_MS} from '../store/slice_incoming_calls';
+import {noticeSet} from '../store/slice_notice';
 import {sessionReducer, setAudioBlocked, setCamEnabled, setExpanded, setPinnedParticipant, setScreenSharePermitted} from '../store/slice_session';
-import {selectActiveMeetingsByChannelID, selectIncomingCallsByChannelID, selectSession} from '../util/selectors';
+import {selectActiveMeetingsByChannelID, selectDirectCallOutcome, selectIncomingCallsByChannelID, selectIsOutgoingCallRinging, selectKickedFrom, selectNotice, selectReconnect, selectReconnectFailed, selectSession} from '../util/selectors';
 
 const helpers = require('./controller.test.helpers');
 
@@ -415,7 +417,7 @@ describe('"connected" client event', () => {
         }
 
         expect(dispatched.find((a) => a.type === 'opentalk/notice/set')?.payload?.message).toBe(
-            'Mattermost can no longer keep the meeting alive: Your Mattermost session is no longer valid. Reload the page and sign in again.',
+            'Mattermost can no longer keep the call alive: Your Mattermost session is no longer valid. Reload the page and sign in again.',
         );
     });
 
@@ -561,7 +563,7 @@ describe('join failures', () => {
         await flush();
 
         expect(dispatched.map((a) => a.type)).toContain('opentalk/session/disconnected');
-        expect(dispatched.filter((a) => a.type === 'opentalk/notice/set').map((a) => a.payload.message)).toEqual(['Could not join the meeting: The connection to OpenTalk failed']);
+        expect(dispatched.filter((a) => a.type === 'opentalk/notice/set').map((a) => a.payload.message)).toEqual(['Could not join the call: The connection to OpenTalk failed']);
     });
 
     it('does not blame OpenTalk when the join request itself fails', async () => {
@@ -569,7 +571,7 @@ describe('join failures', () => {
         helpers.reg.clientConnectFactory = () => Promise.reject(new TypeError('Failed to fetch'));
         await startConferenceConnection('room-1', 'ch-1', 'Alice', store);
 
-        expect(dispatched.filter((a) => a.type === 'opentalk/notice/set').map((a) => a.payload.message)).toEqual(['Could not join the meeting: The request failed']);
+        expect(dispatched.filter((a) => a.type === 'opentalk/notice/set').map((a) => a.payload.message)).toEqual(['Could not join the call: The request failed. Check your connection and try again']);
     });
 });
 
@@ -596,13 +598,13 @@ describe('classified drop notices', () => {
     }
 
     it.each([
-        ['kicked', 'error', 'A moderator removed you from the meeting'],
-        ['banned', 'error', 'A moderator banned you from the meeting'],
-        ['guest_access_disabled', 'error', 'Guest access to the meeting was turned off'],
-        ['debriefed', 'info', 'A moderator ended the meeting'],
-        ['room_deleted', 'info', 'The meeting has ended'],
-        ['idle_timeout_reached', 'info', 'The meeting has ended'],
-        ['time_limit_reached', 'info', 'The meeting reached its time limit'],
+        ['kicked', 'error', 'A moderator removed you from the call'],
+        ['banned', 'error', 'A moderator banned you from the call'],
+        ['guest_access_disabled', 'error', 'Guest access to the call was turned off'],
+        ['debriefed', 'info', 'A moderator ended the call'],
+        ['room_deleted', 'info', 'The call has ended'],
+        ['idle_timeout_reached', 'info', 'The call has ended'],
+        ['time_limit_reached', 'info', 'The call reached its time limit'],
     ])('names the reason when the server ends the session with %s', async (reason, kind, message) => {
         await connectActive();
         dispatched = [];
@@ -631,7 +633,7 @@ describe('classified drop notices', () => {
         await startConferenceConnection('room-1', 'ch-1', 'Alice', store);
 
         expect(notices()).toHaveLength(1);
-        expect(notices()[0].payload).toEqual({kind: 'error', message: 'The meeting is full'});
+        expect(notices()[0].payload).toEqual({kind: 'error', message: 'The call is full. Try again later'});
     });
 
     it('defers a close during the join to the connect rejection path', async () => {
@@ -723,7 +725,7 @@ describe('auto rejoin', () => {
 
         c().trigger('closed', {recoverable: true});
         await flush();
-        expect(selectSession(store.getState())).toMatchObject({status: 'connecting', expanded: false});
+        expect(selectSession(store.getState())).toMatchObject({status: 'reconnecting', channelID: 'ch-1', roomID: 'room-1', joinedAt, expanded: false});
 
         jest.spyOn(Date, 'now').mockReturnValue((joinedAt ?? 0) + 60000);
         try {
@@ -788,7 +790,7 @@ describe('auto rejoin', () => {
 
         expect(failures).toBe(5);
         expect(notices()).toHaveLength(1);
-        expect(notices()[0].payload?.message).toBe('Could not restore the meeting connection: The connection to OpenTalk failed');
+        expect(notices()[0].payload?.message).toBe('Could not restore the call connection: The connection to OpenTalk failed');
 
         await advanceAndFlush(30 * 1000);
         expect(failures).toBe(5);
@@ -809,9 +811,144 @@ describe('auto rejoin', () => {
         await advanceAndFlush(30 * 1000);
 
         expect(attempts).toBe(1);
-        expect(reconnectAttempts()).toEqual([1, 0]);
-        expect(notices().map((n) => n.payload?.message)).toEqual(['Could not restore the meeting connection: This meeting is no longer running']);
+        expect(reconnectAttempts()).toEqual([1]);
+        expect(notices().map((n) => n.payload?.message)).toEqual(['Could not restore the call connection: This call is no longer running']);
         expect(jest.getTimerCount()).toBe(0);
+    });
+
+    it('keeps the call, timer and attempt count while it waits to retry', async () => {
+        const store = makeTestStoreWithSession({});
+        startConferenceConnection('room-1', 'ch-1', 'Alice', store);
+        await Promise.resolve();
+        c().trigger('connected', joinedEvent());
+        await Promise.resolve();
+        const joinedAt = selectSession(store.getState()).joinedAt;
+        helpers.reg.clientConnectFactory = (): Promise<void> => Promise.reject(new SignalingError('server down'));
+
+        c().trigger('closed', {recoverable: true});
+        await flush();
+
+        const waiting = selectSession(store.getState());
+        expect(waiting).toMatchObject({
+            status: 'reconnecting',
+            channelID: 'ch-1',
+            roomID: 'room-1',
+            joinedAt,
+            reconnectAttempt: 1,
+            reconnectRetryAt: Date.now() + 5000,
+        });
+        expect(selectReconnect(store.getState())).toEqual({
+            active: true,
+            attempt: 1,
+            maxAttempts: 5,
+            retryAt: Date.now() + 5000,
+        });
+
+        let finishAttempt!: () => void;
+        helpers.reg.clientConnectFactory = (): Promise<void> => new Promise((resolve) => {
+            finishAttempt = resolve;
+        });
+        await advanceAndFlush(5000);
+
+        const retrying = selectSession(store.getState());
+        expect(retrying).toMatchObject({status: 'reconnecting', reconnectAttempt: 2, joinedAt});
+        expect(retrying.reconnectRetryAt).toBeUndefined();
+        finishAttempt();
+        await flush();
+    });
+
+    it('offers a direct retry once the rejoin loop runs out of attempts', async () => {
+        const store = makeTestStoreWithSession({});
+        startConferenceConnection('room-1', 'ch-1', 'Alice', store);
+        await Promise.resolve();
+        c().trigger('connected', joinedEvent());
+        await Promise.resolve();
+        helpers.reg.clientConnectFactory = (): Promise<void> => Promise.reject(new SignalingError('server down'));
+        dispatched = [];
+
+        c().trigger('closed', {recoverable: true});
+        await flush();
+        for (let i = 0; i < 4; i++) {
+            // eslint-disable-next-line no-await-in-loop
+            await advanceAndFlush(5000);
+        }
+
+        expect(selectSession(store.getState())).toMatchObject({
+            status: 'idle',
+            reconnectAttempt: 0,
+            reconnectFailed: {channelID: 'ch-1', roomID: 'room-1', reason: 'attempts_exhausted'},
+        });
+        expect(selectReconnectFailed(store.getState())).toEqual({channelID: 'ch-1', roomID: 'room-1', reason: 'attempts_exhausted'});
+        expect(notices()[0]?.payload?.action).toBe('rejoin');
+
+        helpers.reg.clientConnectFactory = null;
+        retryFailedConference();
+        await flush();
+
+        expect(selectReconnectFailed(store.getState())).toBeNull();
+        expect(c().connect).toHaveBeenLastCalledWith('room-1', 'ch-1', expect.any(String), 'device-secret-xyz', undefined);
+    });
+
+    it('clears the retry offer when the meeting ends', async () => {
+        const store = makePluginStore();
+        startConferenceConnection('room-1', 'ch-1', 'Alice', store);
+        await Promise.resolve();
+        c().trigger('connected', joinedEvent());
+        await Promise.resolve();
+        helpers.reg.clientConnectFactory = (): Promise<void> => Promise.reject(new SignalingError('server down'));
+
+        c().trigger('closed', {recoverable: true});
+        await flush();
+        for (let i = 0; i < 4; i++) {
+            // eslint-disable-next-line no-await-in-loop
+            await advanceAndFlush(5000);
+        }
+        expect(selectReconnectFailed(store.getState())?.roomID).toBe('room-1');
+        dispatched = [];
+
+        leaveEndedMeeting('room-1');
+
+        expect(selectReconnectFailed(store.getState())).toBeNull();
+        expect(dispatched).toContainEqual({type: 'opentalk/session/reconnect_failed_cleared'});
+        expect(dispatched).toContainEqual({type: 'opentalk/notice/cleared'});
+    });
+
+    it('clears a give-up retry offer and its notice when the user joins another call manually', async () => {
+        const store = makePluginStore();
+        startConferenceConnection('room-1', 'ch-1', 'Alice', store);
+        await Promise.resolve();
+        c().trigger('connected', joinedEvent());
+        await Promise.resolve();
+        helpers.reg.clientConnectFactory = (): Promise<void> => Promise.reject(new SignalingError('server down'));
+
+        c().trigger('closed', {recoverable: true});
+        await flush();
+        for (let i = 0; i < 4; i++) {
+            // eslint-disable-next-line no-await-in-loop
+            await advanceAndFlush(5000);
+        }
+        expect(selectReconnectFailed(store.getState())?.roomID).toBe('room-1');
+        expect(selectNotice(store.getState()).action).toBe('rejoin');
+
+        helpers.reg.clientConnectFactory = null;
+        startConferenceConnection('room-2', 'ch-2', 'Alice', store);
+        await flush();
+
+        expect(selectReconnectFailed(store.getState())).toBeNull();
+        expect(selectNotice(store.getState()).message).toBeNull();
+        expect(c().connect).toHaveBeenLastCalledWith('room-2', 'ch-2', 'Alice', 'device-secret-xyz', undefined);
+    });
+
+    it('drops a stale rejoin notice when retry is clicked after the offer is gone', () => {
+        const store = makePluginStore();
+        setActiveStore(store);
+        store.dispatch(noticeSet({kind: 'error', message: 'Could not restore the call connection', action: 'rejoin'}));
+        dispatched = [];
+
+        retryFailedConference();
+
+        expect(selectNotice(store.getState()).message).toBeNull();
+        expect(dispatched).toContainEqual({type: 'opentalk/notice/cleared'});
     });
 
     it('offers to reconnect the account when the host rejoin finds the OpenTalk connection dead', async () => {
@@ -866,8 +1003,13 @@ describe('auto rejoin', () => {
 
         expect(c()).toBe(last);
         expect(reconnectAttempts()).toHaveLength(0);
-        expect(notices().map((n) => n.payload?.message)).toEqual(['The meeting connection keeps dropping. Join again once it is stable.']);
+        expect(notices().map((n) => n.payload?.message)).toEqual(['The call connection keeps dropping. Join the call again once the connection is stable.']);
+        expect(notices()[0]?.payload?.action).toBe('rejoin');
         expect(dispatched.map((a) => a.type)).toContain('opentalk/session/disconnected');
+        expect(dispatched).toContainEqual({
+            type: 'opentalk/session/reconnect_failed',
+            payload: {reason: {channelID: 'ch-1', roomID: 'room-1', reason: 'too_many_drops'}},
+        });
     });
 
     it('allows drops that are spread out over time', async () => {
@@ -982,7 +1124,7 @@ describe('auto rejoin', () => {
 
         expect(failures).toBe(0);
         expect(reconnectAttempts()).toHaveLength(0);
-        expect(notices()[0]?.payload?.message).toBe('A moderator removed you from the meeting');
+        expect(notices()[0]?.payload?.message).toBe('A moderator removed you from the call');
     });
 
     async function connectWithLiveCamera() {
@@ -1054,7 +1196,7 @@ describe('auto rejoin', () => {
 
         expect(signaling.requestLivekitAccess).toHaveBeenCalledTimes(5);
         expect(signaling.leave).toHaveBeenCalled();
-        expect(notices().map((n) => n.payload?.message)).toEqual(['The meeting connection keeps dropping. Join again once it is stable.']);
+        expect(notices().map((n) => n.payload?.message)).toEqual(['The call connection keeps dropping. Join the call again once the connection is stable.']);
     });
 
     it('falls back to a full rejoin when no fresh media credentials arrive', async () => {
@@ -1227,7 +1369,7 @@ describe('auto rejoin', () => {
 
         expect(failures).toBe(2);
         expect(notices()).toHaveLength(1);
-        expect(notices()[0].payload?.message).toBe('The meeting has ended');
+        expect(notices()[0].payload?.message).toBe('The call has ended');
 
         await advanceAndFlush(60 * 1000);
         expect(failures).toBe(2);
@@ -1459,7 +1601,7 @@ describe('stale session events after teardown', () => {
         const store = makeTestStore();
         await startConferenceConnection('room-1', 'ch-1', 'Alice', store);
 
-        expect(dispatched.find((a) => a.type === 'opentalk/notice/set')?.payload?.message).toBe('Could not join the meeting: This meeting is no longer running');
+        expect(dispatched.find((a) => a.type === 'opentalk/notice/set')?.payload?.message).toBe('Could not join the call: This call is no longer running');
     });
 
     it('turns a dead OpenTalk connection of the host into a reconnect offer', async () => {
@@ -1504,8 +1646,7 @@ describe('activeConferenceChannelID', () => {
         await flush();
 
         const session = selectSession(store.getState());
-        expect(session).toMatchObject({status: 'idle', reconnectAttempt: 1});
-        expect(session.channelID).toBeUndefined();
+        expect(session).toMatchObject({status: 'reconnecting', reconnectAttempt: 1, channelID: 'ch-1', roomID: 'room-1'});
         expect(activeConferenceChannelID()).toBe('ch-1');
         expect(activeConferenceRoomID()).toBe('room-1');
     });
@@ -1591,7 +1732,7 @@ describe('switchConference', () => {
         expect(current.leave).not.toHaveBeenCalled();
         expect(c()).toBe(current);
         expect(dispatched.find((a) => a.type === 'opentalk/session/disconnected')).toBeUndefined();
-        expect(dispatched.find((a) => a.type === 'opentalk/notice/set')?.payload?.message).toBe('Could not switch, you stay in the current meeting: This meeting is no longer running');
+        expect(dispatched.find((a) => a.type === 'opentalk/notice/set')?.payload?.message).toBe('Could not switch, you stay in the current call: This call is no longer running');
     });
 
     it('leaves the current call only after the new join is authorised, then opens it', async () => {
@@ -1717,7 +1858,7 @@ describe('endActiveMeeting', () => {
         expect(endMeeting).toHaveBeenCalledWith('ch-end');
         expect(dispatched.find((a) => a.type === 'opentalk/notice/set')?.payload).toEqual({
             kind: 'error',
-            message: 'The meeting has ended in Mattermost, but ending it in OpenTalk failed: anyone still in the OpenTalk room stays connected.',
+            message: 'The call has ended in Mattermost, but ending it in OpenTalk failed: anyone still in the OpenTalk room stays connected.',
         });
     });
 
@@ -1742,7 +1883,7 @@ describe('endActiveMeeting', () => {
         const notice = dispatched.find((a) => a.type === 'opentalk/notice/set');
         expect(notice).toBeDefined();
         expect(notice?.payload?.kind).toBe('error');
-        expect(notice?.payload?.message).toBe('Failed to end the meeting: You are not allowed to do this in this channel');
+        expect(notice?.payload?.message).toBe('Failed to end the call: You cannot do that in this channel. Please contact a channel administrator.');
     });
 
     it('marks the account disconnected and offers to reconnect when the host token is gone', async () => {
@@ -1759,7 +1900,7 @@ describe('endActiveMeeting', () => {
         expect(dispatched).toContainEqual({type: 'opentalk/oauth/set_connected', connected: false});
         expect(dispatched.find((a) => a.type === 'opentalk/notice/set')?.payload).toEqual({
             kind: 'error',
-            message: 'Failed to end the meeting: Your OpenTalk account is not connected, or its connection has expired',
+            message: 'Failed to end the call: Your OpenTalk account is not connected, or its connection has expired',
             action: 'connect',
         });
     });
@@ -1862,7 +2003,7 @@ describe('device failures', () => {
 
         await expect(toggleMic()).resolves.toBeUndefined();
 
-        expect(notices()).toEqual(['The microphone is in use by another application']);
+        expect(notices()).toEqual(['The microphone is in use by another application. Close it and try again.']);
         expect(dispatched.find((a) => a.type === 'opentalk/session/set_mic_enabled')).toBeUndefined();
     });
 
@@ -1886,7 +2027,7 @@ describe('device failures', () => {
             await Promise.resolve();
         }
 
-        expect(notices()).toEqual(['No microphone found']);
+        expect(notices()).toEqual(['No microphone found. Connect one and try again.']);
         expect(dispatched.find((a) => a.type === 'opentalk/session/set_livekit_connected')?.payload?.value).toBe(true);
     });
 });
@@ -2063,7 +2204,7 @@ describe('LiveKit "disconnected" event', () => {
             // eslint-disable-next-line no-await-in-loop
             await Promise.resolve();
         }
-        expect(dispatched.find((a) => a.type === 'opentalk/notice/set')?.payload?.message).toBe('A moderator removed you from the meeting');
+        expect(dispatched.find((a) => a.type === 'opentalk/notice/set')?.payload?.message).toBe('A moderator removed you from the call');
         expect(dispatched.filter((a) => a.type === 'opentalk/session/set_reconnect_attempt')).toHaveLength(0);
     });
 });
@@ -2171,7 +2312,7 @@ describe('host moderation actions', () => {
 
         expect(dispatched.filter((a) => a.type === 'opentalk/notice/set').map((a) => a.payload)).toEqual([
             {kind: 'error', message: 'Only signed-in, invited participants can become moderators'},
-            {kind: 'error', message: 'The server rejected the action'},
+            {kind: 'error', message: 'The action did not work. Try again'},
         ]);
     });
 
@@ -2681,6 +2822,122 @@ describe('resumeRemoteAudio', () => {
 
         expect(lkRoom().startAudio).toHaveBeenCalledTimes(1);
         expect(selectSession(store.getState()).audioBlocked).toBe(false);
+    });
+});
+
+describe('initiator end and kick state', () => {
+    it('shows no second notice when the initiator ends the call and OpenTalk closes it in-band', async () => {
+        const store = makeTestStoreWithSession({channelID: 'ch-end', roomID: 'room-1'});
+        setActiveStore(store);
+        startConferenceConnection('room-1', 'ch-end', 'Alice', store);
+        await Promise.resolve();
+        c().trigger('connected', joinedEvent({isRoomOwner: true}));
+        let answer!: (outcome: 'ended') => void;
+        jest.mocked(endMeeting).mockReturnValueOnce(new Promise((resolve) => {
+            answer = resolve;
+        }));
+        dispatched = [];
+
+        const ending = endActiveMeeting();
+        c().trigger('closed', {recoverable: false, reason: 'room_deleted'});
+        await Promise.resolve();
+        answer('ended');
+        await ending;
+
+        expect(dispatched.filter((a) => a.type === 'opentalk/notice/set')).toEqual([]);
+        expect(selectSession(store.getState()).status).toBe('idle');
+    });
+
+    it('records a kick next to the kicked notice when a moderator removes the user', async () => {
+        const store = makePluginStore();
+        startConferenceConnection('room-1', 'ch-1', 'Alice', store);
+        await Promise.resolve();
+        c().trigger('connected', joinedEvent());
+        dispatched = [];
+
+        c().trigger('closed', {recoverable: false, reason: 'kicked'});
+        await Promise.resolve();
+        await Promise.resolve();
+
+        expect(selectKickedFrom(store.getState())).toMatchObject({channelID: 'ch-1', roomID: 'room-1'});
+        expect(dispatched.find((a) => a.type === 'opentalk/notice/set')?.payload?.kind).toBe('error');
+        expect(selectSession(store.getState()).status).toBe('idle');
+    });
+});
+
+describe('DM outgoing ring and outcome', () => {
+    function makeEntityStore(channel: {id: string; type: string; name?: string; display_name?: string}) {
+        dispatched = [];
+        const entities = {
+            users: {currentUserId: 'u1', profiles: {u1: {username: 'alice'}, u2: {username: 'bob', first_name: 'Bob', last_name: 'B'}}},
+            channels: {currentChannelId: channel.id, channels: {[channel.id]: channel}},
+        };
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        return createStore((state: any, action: AnyAction) => {
+            dispatched.push(action);
+            const current = state ?? {entities, [PLUGIN_KEY]: pluginReducer(undefined, {type: '@@INIT'})};
+            return {...current, [PLUGIN_KEY]: pluginReducer(current[PLUGIN_KEY], action)};
+        });
+    }
+
+    it('rings while a host is connected alone in a DM and stops when someone joins', async () => {
+        const store = makeEntityStore({id: 'dm-1', type: 'D', name: 'u1__u2'});
+        startConferenceConnection('room-1', 'dm-1', 'Alice', store);
+        await Promise.resolve();
+        c().trigger('connected', joinedEvent({isRoomOwner: true}));
+        expect(selectIsOutgoingCallRinging(store.getState())).toBe(true);
+
+        c().getParticipants.mockReturnValue([{id: 'self'}, {id: 'other'}]);
+        c().trigger('participant_joined', {id: 'other', displayName: 'Bob'});
+
+        expect(selectIsOutgoingCallRinging(store.getState())).toBe(false);
+    });
+
+    it('names a declined outcome from meeting_ended and stores it', async () => {
+        const store = makeEntityStore({id: 'dm-1', type: 'D', name: 'u1__u2'});
+        startConferenceConnection('room-1', 'dm-1', 'Alice', store);
+        await Promise.resolve();
+        c().trigger('connected', joinedEvent({isRoomOwner: true}));
+
+        leaveEndedMeeting('room-1', {outcome: 'declined', declinedUserIDs: ['u2']});
+
+        expect(selectDirectCallOutcome(store.getState())).toMatchObject({
+            channelID: 'dm-1',
+            roomID: 'room-1',
+            outcome: 'declined',
+            declinedUserIDs: ['u2'],
+        });
+        expect(dispatched.filter((a) => a.type === 'opentalk/notice/set').pop()?.payload).toEqual({
+            kind: 'info',
+            message: 'Bob B declined the call',
+        });
+    });
+
+    it('keeps a declined outcome notice when the in-band close tore the call down first', async () => {
+        const store = makeEntityStore({id: 'dm-1', type: 'D', name: 'u1__u2'});
+        startConferenceConnection('room-1', 'dm-1', 'Alice', store);
+        await Promise.resolve();
+        c().trigger('connected', joinedEvent({isRoomOwner: true}));
+
+        // The socket teardown outlives the in-band close, so meeting_ended arrives while it is still pending.
+        let finishLeave!: () => void;
+        c().leave = jest.fn(() => new Promise<void>((resolve) => {
+            finishLeave = resolve;
+        }));
+        dispatched = [];
+
+        c().trigger('closed', {recoverable: false, reason: 'room_deleted'});
+        leaveEndedMeeting('room-1', {outcome: 'declined', declinedUserIDs: ['u2']});
+        finishLeave();
+        await Promise.resolve();
+        await Promise.resolve();
+
+        expect(dispatched.filter((a) => a.type === 'opentalk/notice/set').map((a) => a.payload?.message)).toEqual([
+            'The call has ended',
+            'Bob B declined the call',
+        ]);
+        expect(selectDirectCallOutcome(store.getState())).toMatchObject({outcome: 'declined', declinedUserIDs: ['u2']});
+        expect(selectSession(store.getState()).status).toBe('idle');
     });
 });
 

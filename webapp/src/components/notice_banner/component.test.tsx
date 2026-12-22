@@ -52,7 +52,7 @@ describe('NoticeBanner', () => {
         fireEvent.click(screen.getByTestId('opentalk-notice-connect'));
 
         expect(mockOpen).toHaveBeenCalledWith('/plugins/com.github.morzan1001.mattermost-plugin-opentalk/oauth/start', '_blank', 'noopener');
-        expect(screen.getByText('Connect your OpenTalk account in the new tab, then start again.')).toBeInTheDocument();
+        expect(screen.getByText('Connect your OpenTalk account in the new tab, then try again.')).toBeInTheDocument();
     });
 
     it('opens the connect dialog when the device code is allowed', () => {

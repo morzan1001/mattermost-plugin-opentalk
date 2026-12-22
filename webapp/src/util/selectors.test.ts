@@ -23,8 +23,19 @@ import {
     selectCurrentChannelActiveMeeting,
     selectActiveMeetingChanges,
     selectCallEntry,
+    selectRingingCalls,
+    selectRingingCallStack,
+    selectRingingCall,
+    selectReconnect,
+    selectReconnectFailed,
+    selectKickedFromRoom,
+    selectUserDisplayName,
+    selectOutgoingCallRecipientNames,
+    selectDirectCallOutcome,
     PLUGIN_STATE_KEY,
 } from './selectors';
+
+import {INCOMING_CALL_FRESHNESS_MS} from '../store/slice_incoming_calls';
 
 const KEY = PLUGIN_STATE_KEY;
 
@@ -340,5 +351,101 @@ describe('active meetings and call entry selectors', () => {
     it('reads the pending header call entry', () => {
         expect(selectCallEntry({[KEY]: {callButton: {pending: {channelID: 'ch-1', joining: true}}}})).toEqual({channelID: 'ch-1', joining: true});
         expect(selectCallEntry({})).toBeUndefined();
+    });
+});
+
+describe('ringing call stack', () => {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    function ringState(calls: Array<Record<string, any>>) {
+        return {[KEY]: {incomingCalls: {byChannelID: Object.fromEntries(calls.map((c) => [c.channelID, c]))}}};
+    }
+    const ring = (channelID: string, receivedAt: number, extra: Record<string, unknown> = {}) => ({
+        channelID, roomID: `room-${channelID}`, hostUserID: 'host', hostName: channelID, receivedAt, ...extra,
+    });
+
+    it('orders ringing calls newest first and condenses older ones behind the full card', () => {
+        const state = ringState([ring('ch-old', 1000), ring('ch-new', 5000), ring('ch-mid', 3000)]);
+
+        const stack = selectRingingCallStack(state);
+        expect(stack.map((entry) => entry.call.channelID)).toEqual(['ch-new', 'ch-mid', 'ch-old']);
+        expect(stack.map((entry) => entry.condensed)).toEqual([false, true, true]);
+        expect(stack.map((entry) => entry.deadlineAt)).toEqual([
+            5000 + INCOMING_CALL_FRESHNESS_MS,
+            3000 + INCOMING_CALL_FRESHNESS_MS,
+            1000 + INCOMING_CALL_FRESHNESS_MS,
+        ]);
+        expect(selectRingingCall(state)?.channelID).toBe('ch-new');
+        expect(selectRingingCalls(state).map((c) => c.channelID)).toEqual(['ch-new', 'ch-mid', 'ch-old']);
+    });
+
+    it('skips dismissed calls so the next ring surfaces immediately', () => {
+        const state = ringState([
+            ring('ch-old', 1000),
+            ring('ch-new', 5000, {dismissed: true}),
+        ]);
+
+        expect(selectRingingCall(state)?.channelID).toBe('ch-old');
+        expect(selectRingingCallStack(state)).toHaveLength(1);
+    });
+
+    it('treats a later arrival in the same millisecond as newer', () => {
+        const state = ringState([ring('ch-first', 2000), ring('ch-second', 2000)]);
+        expect(selectRingingCall(state)?.channelID).toBe('ch-second');
+    });
+
+    it('returns an empty stack without rings', () => {
+        expect(selectRingingCallStack({})).toEqual([]);
+        expect(selectRingingCall({})).toBeNull();
+    });
+});
+
+describe('reconnect state', () => {
+    it('exposes the attempt, retry deadline and attempt limit while reconnecting', () => {
+        const state = withSession({status: 'reconnecting', reconnectAttempt: 2, reconnectRetryAt: 5000});
+        expect(selectReconnect(state)).toEqual({active: true, attempt: 2, maxAttempts: 5, retryAt: 5000});
+    });
+
+    it('is inactive when the session is not reconnecting', () => {
+        expect(selectReconnect(withSession({status: 'idle', reconnectAttempt: 0}))).toEqual({
+            active: false, attempt: 0, maxAttempts: 5, retryAt: undefined,
+        });
+        expect(selectReconnect({}).active).toBe(false);
+    });
+
+    it('reads the give-up retry offer', () => {
+        const failed = {channelID: 'ch-1', roomID: 'room-1', reason: 'attempts_exhausted'};
+        expect(selectReconnectFailed({[KEY]: {session: {reconnectFailed: failed}}})).toEqual(failed);
+        expect(selectReconnectFailed({})).toBeNull();
+    });
+});
+
+describe('kick and direct-call selectors', () => {
+    it('matches a kick only to the meeting it came from', () => {
+        const kicked = {channelID: 'ch-1', roomID: 'room-1', at: 100};
+        const state = {[KEY]: {session: {kickedFrom: kicked}}};
+        expect(selectKickedFromRoom(state, 'ch-1', 'room-1')).toEqual(kicked);
+        expect(selectKickedFromRoom(state, 'ch-1', 'room-2')).toBeNull();
+        expect(selectKickedFromRoom({}, 'ch-1', 'room-1')).toBeNull();
+    });
+
+    it('resolves user display names', () => {
+        const state = {entities: {users: {profiles: {u1: {nickname: 'Nick', username: 'a'}, u2: {first_name: 'Bob', last_name: 'B', username: 'b'}, u3: {username: 'c'}}}}};
+        expect(selectUserDisplayName(state, 'u1')).toBe('Nick');
+        expect(selectUserDisplayName(state, 'u2')).toBe('Bob B');
+        expect(selectUserDisplayName(state, 'u3')).toBe('c');
+        expect(selectUserDisplayName(state, 'missing')).toBeUndefined();
+    });
+
+    it('names the other DM peer and reads the stored outcome', () => {
+        const state = {
+            entities: {
+                users: {currentUserId: 'u1', profiles: {u1: {username: 'alice'}, u2: {username: 'bob'}}},
+                channels: {channels: {'dm-1': {id: 'dm-1', type: 'D', name: 'u1__u2'}}},
+            },
+            [KEY]: {session: {channelID: 'dm-1', directCallOutcome: {channelID: 'dm-1', roomID: 'room-1', outcome: 'no_answer'}}},
+        };
+        expect(selectOutgoingCallRecipientNames(state)).toEqual(['bob']);
+        expect(selectDirectCallOutcome(state)).toEqual({channelID: 'dm-1', roomID: 'room-1', outcome: 'no_answer'});
+        expect(selectDirectCallOutcome({})).toBeNull();
     });
 });

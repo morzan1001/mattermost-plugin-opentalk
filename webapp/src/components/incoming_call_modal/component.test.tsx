@@ -326,7 +326,7 @@ describe('IncomingCallModal', () => {
             fireEvent.click(screen.getByText('Decline'));
         });
 
-        expect(dismissIncomingCall).toHaveBeenCalledWith('ch-1', 'room-1');
+        expect(dismissIncomingCall).toHaveBeenCalledWith('ch-1', 'room-1', 'declined');
         expect(warnSpy).toHaveBeenCalledWith('[opentalk] dismiss failed:', 'network down');
 
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -385,7 +385,7 @@ describe('IncomingCallModal', () => {
             fireEvent.click(screen.getByText('Decline'));
         });
 
-        expect(dismissIncomingCall).toHaveBeenCalledWith('ch-1', 'room-1');
+        expect(dismissIncomingCall).toHaveBeenCalledWith('ch-1', 'room-1', 'declined');
 
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
         const dispatched = (store as any).dispatchedActions as unknown[];
@@ -433,7 +433,7 @@ describe('IncomingCallModal', () => {
                 jest.advanceTimersByTime(1);
             });
 
-            expect(dismissIncomingCall).toHaveBeenCalledWith('ch-1', 'room-1');
+            expect(dismissIncomingCall).toHaveBeenCalledWith('ch-1', 'room-1', 'timeout');
 
             // eslint-disable-next-line @typescript-eslint/no-explicit-any
             const dispatched = (store as any).dispatchedActions as unknown[];
@@ -588,7 +588,7 @@ describe('IncomingCallModal', () => {
                 fireEvent.keyDown(window, {key: 'Escape'});
             });
 
-            expect(dismissIncomingCall).toHaveBeenCalledWith('ch-1', 'room-1');
+            expect(dismissIncomingCall).toHaveBeenCalledWith('ch-1', 'room-1', 'declined');
 
             // eslint-disable-next-line @typescript-eslint/no-explicit-any
             const dispatched = (store as any).dispatchedActions as unknown[];

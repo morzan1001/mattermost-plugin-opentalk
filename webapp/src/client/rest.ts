@@ -228,8 +228,11 @@ export async function endMeeting(channelID: string): Promise<EndOutcome> {
     throw err;
 }
 
-export async function dismissIncomingCall(channelID: string, roomID: string): Promise<void> {
-    const r = await post('/api/v1/meetings/dismiss', {channel_id: channelID, room_id: roomID});
+// 'timeout' is the ring running out on its own; the caller hears that as no answer rather than a decline.
+export type DismissReason = 'declined' | 'timeout';
+
+export async function dismissIncomingCall(channelID: string, roomID: string, reason: DismissReason): Promise<void> {
+    const r = await post('/api/v1/meetings/dismiss', {channel_id: channelID, room_id: roomID, reason});
     if (!r.ok) {
         throw await restError(r);
     }
