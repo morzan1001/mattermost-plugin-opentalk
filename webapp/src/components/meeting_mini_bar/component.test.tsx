@@ -331,6 +331,51 @@ describe('MeetingMiniBar', () => {
         }
     });
 
+    it('resets to the 360 default layout on Home from the widened host row', () => {
+        const scrollWidth = jest.spyOn(Element.prototype, 'scrollWidth', 'get').mockImplementation((function(this: Element) {
+            if (!this.classList.contains('ot-mini-bar__controls-row')) {
+                return 0;
+            }
+            return this.querySelector('.ot-controls-bar--compact') ? 337 : 401;
+        }) as unknown as () => number);
+        let notifyResize = () => {};
+        class FakeResizeObserver {
+            constructor(callback: () => void) {
+                notifyResize = callback;
+            }
+            observe() {}
+            disconnect() {}
+        }
+        const stubResizeObserver = globalThis.ResizeObserver;
+        globalThis.ResizeObserver = FakeResizeObserver as unknown as typeof ResizeObserver;
+        const notifyLayout = () => {
+            act(() => notifyResize());
+        };
+        try {
+            renderBar(makeStore({session: {status: 'connected', participantCount: 1, isHost: true}}));
+            const bar = document.querySelector('.opentalk-mini-bar') as HTMLElement;
+            const resize = screen.getByTestId('mini-bar-resize-handle');
+            expect(bar.style.width).toBe('360px');
+
+            for (let i = 0; i < 8; i++) {
+                fireEvent.keyDown(resize, {key: 'ArrowRight'});
+                notifyLayout();
+            }
+            expect(bar.style.width).toBe('488px');
+            expect(bar.querySelector('.ot-controls-bar--compact')).toBeNull();
+
+            fireEvent.keyDown(resize, {key: 'Home'});
+            notifyLayout();
+            expect(bar.style.width).toBe('360px');
+            expect(bar.querySelector('.ot-controls-bar--compact')).not.toBeNull();
+            expect(resize).toHaveAttribute('aria-valuenow', '360');
+            expect(JSON.parse(localStorage.getItem('opentalk:widget-size:v10') ?? 'null')).toEqual({width: 360});
+        } finally {
+            globalThis.ResizeObserver = stubResizeObserver;
+            scrollWidth.mockRestore();
+        }
+    });
+
     it('lists the widget corner geometry as CSS custom properties for stacked panels', () => {
         renderBar(makeStore({session: {status: 'connected', participantCount: 1}}));
         const root = document.documentElement.style;
@@ -434,6 +479,57 @@ describe('MeetingMiniBar', () => {
         expect(screen.getByRole('dialog')).toBeInTheDocument();
         expect(endActiveMeeting).not.toHaveBeenCalled();
         expect(leaveActiveConference).not.toHaveBeenCalled();
+    });
+
+    it('drops a pending leave prompt when the call disappears and a new call starts', () => {
+        const owner = {status: 'connected', isHost: true, isRoomOwner: true, participantCount: 2, micEnabled: false, camEnabled: false, screenShareEnabled: false};
+        const {rerender} = render(
+            <Provider store={makeStore({session: owner})}>
+                <MeetingMiniBar/>
+            </Provider>,
+        );
+        fireEvent.click(screen.getByRole('button', {name: 'Leave or end call'}));
+        expect(screen.getByRole('dialog')).toBeInTheDocument();
+
+        rerender(
+            <Provider store={makeStore({session: {status: 'idle', participantCount: 0}})}>
+                <MeetingMiniBar/>
+            </Provider>,
+        );
+        expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+
+        rerender(
+            <Provider store={makeStore({session: owner})}>
+                <MeetingMiniBar/>
+            </Provider>,
+        );
+        expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    });
+
+    it('drops a pending leave prompt when the widget is minimized', () => {
+        const owner = {status: 'connected', isHost: true, isRoomOwner: true, participantCount: 2, micEnabled: false, camEnabled: false, screenShareEnabled: false};
+        const {rerender} = render(
+            <Provider store={makeStore({session: owner})}>
+                <MeetingMiniBar/>
+            </Provider>,
+        );
+        fireEvent.click(screen.getByRole('button', {name: 'Leave or end call'}));
+        expect(screen.getByRole('dialog')).toBeInTheDocument();
+
+        rerender(
+            <Provider store={makeStore({session: {...owner, minimized: true}})}>
+                <MeetingMiniBar/>
+            </Provider>,
+        );
+        expect(screen.getByTestId('mini-bar-restore-container')).toBeInTheDocument();
+        expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+
+        rerender(
+            <Provider store={makeStore({session: owner})}>
+                <MeetingMiniBar/>
+            </Provider>,
+        );
+        expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     });
 
     it('room owner hanging up a DM call ends it outright', () => {

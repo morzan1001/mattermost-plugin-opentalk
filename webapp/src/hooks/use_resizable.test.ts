@@ -169,6 +169,50 @@ describe('useResizable', () => {
         }
     });
 
+    it('attaches to a channel view that mounts after the hook and re-clamps on its resize', async () => {
+        const observed: Element[] = [];
+        const callbacks: Array<() => void> = [];
+        class FakeResizeObserver {
+            constructor(cb: () => void) {
+                callbacks.push(cb);
+            }
+            observe(el: Element) {
+                observed.push(el);
+            }
+            disconnect() {}
+        }
+        const previous = globalThis.ResizeObserver;
+        globalThis.ResizeObserver = FakeResizeObserver as unknown as typeof ResizeObserver;
+        let view: HTMLDivElement | undefined;
+        let right = 600;
+        try {
+            localStorage.setItem('k', JSON.stringify({width: 600}));
+            const {result} = renderResizable({
+                minWidth: 200,
+                maxWidth: () => (view ? right - 305 - 32 : window.innerWidth - 44 - 16 - 305 - 16),
+            });
+            expect(result.current.width).toBe(600);
+
+            view = document.createElement('div');
+            view.id = 'channel_view';
+            await act(async () => {
+                document.body.appendChild(view!);
+                await Promise.resolve();
+            });
+            expect(observed).toContain(view);
+            expect(result.current.width).toBe(263);
+
+            right = 550;
+            act(() => {
+                callbacks.forEach((cb) => cb());
+            });
+            expect(result.current.width).toBe(213);
+        } finally {
+            globalThis.ResizeObserver = previous;
+            view?.remove();
+        }
+    });
+
     it('raises the width to the measured minimum when it grows', () => {
         const {result, rerender} = renderHook(({minWidth}) => useResizable({
             storageKey: 'k',
@@ -310,6 +354,22 @@ describe('useResizable', () => {
 
         fireKeyDown(result, 'ArrowRight');
         fireKeyDown(result, 'Home');
+        expect(result.current.width).toBe(360);
+    });
+
+    it('resets Home to the default width even when the current content minimum is larger', () => {
+        const {result, rerender} = renderHook(({minWidth}) => useResizable({
+            storageKey: 'k',
+            defaultWidth: 360,
+            minWidth,
+            maxWidth: 1000,
+        }), {initialProps: {minWidth: 401}});
+
+        expect(result.current.width).toBe(401);
+        fireKeyDown(result, 'Home');
+        expect(JSON.parse(localStorage.getItem('k') ?? 'null')).toEqual({width: 360});
+
+        rerender({minWidth: 337});
         expect(result.current.width).toBe(360);
     });
 

@@ -322,6 +322,60 @@ describe('useDraggable', () => {
         }
     });
 
+    it('attaches to a channel view that mounts after the hook and re-clamps on its resize', async () => {
+        const observed: Element[] = [];
+        const callbacks: Array<() => void> = [];
+        class FakeResizeObserver {
+            constructor(cb: () => void) {
+                callbacks.push(cb);
+            }
+            observe(el: Element) {
+                observed.push(el);
+            }
+            disconnect() {}
+        }
+        const previous = globalThis.ResizeObserver;
+        globalThis.ResizeObserver = FakeResizeObserver as unknown as typeof ResizeObserver;
+        let right = 760;
+        let view: HTMLDivElement | undefined;
+        try {
+            localStorage.setItem('k', JSON.stringify({left: 600, bottom: 112}));
+            const {result, rerender} = renderHook(() => useDraggable({storageKey: 'k'}));
+            attachBox(result, 360, 120);
+            rerender();
+            expect(result.current.style.left).toBe(600);
+
+            view = document.createElement('div');
+            view.id = 'channel_view';
+            jest.spyOn(view, 'getBoundingClientRect').mockImplementation(() => ({
+                width: right - 305,
+                height: 700,
+                top: 44,
+                left: 305,
+                right,
+                bottom: 744,
+                x: 305,
+                y: 44,
+                toJSON: () => ({}),
+            }) as DOMRect);
+            await act(async () => {
+                document.body.appendChild(view!);
+                await Promise.resolve();
+            });
+            expect(observed).toContain(view);
+            expect(result.current.style.left).toBe(384);
+
+            right = 700;
+            act(() => {
+                callbacks.forEach((cb) => cb());
+            });
+            expect(result.current.style.left).toBe(324);
+        } finally {
+            globalThis.ResizeObserver = previous;
+            view?.remove();
+        }
+    });
+
     it('does not persist a clamp caused by a shrinking viewport', () => {
         localStorage.setItem('k', JSON.stringify({left: 500, bottom: 112}));
 

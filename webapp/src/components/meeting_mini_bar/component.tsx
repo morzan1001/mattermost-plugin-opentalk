@@ -138,6 +138,15 @@ const MeetingMiniBar: React.FC = () => {
 
     const widgetShown = session.status !== 'idle' && !session.expanded;
 
+    // This root component never unmounts, so an open leave prompt must not
+    // survive the widget disappearing (ended from outside) or minimizing.
+    useEffect(() => {
+        if (!widgetShown || isMinimized) {
+            return undefined;
+        }
+        return () => setShowLeavePrompt(false);
+    }, [widgetShown, isMinimized]);
+
     // Publish the widget corner so stacked panels (waiting room) can anchor to it.
     // No dependency array: the measured height changes with tiles, width and status rows.
     useLayoutEffect(() => {

@@ -1,7 +1,7 @@
 import {useState, useRef, useCallback, useEffect, useLayoutEffect} from 'react';
 import type React from 'react';
 
-import {lockPointerGesture} from './use_draggable';
+import {lockPointerGesture, observeChannelView} from './use_draggable';
 
 export interface ResizeHandle {
     onPointerDown: (e: React.PointerEvent) => void;
@@ -62,6 +62,11 @@ function clampWidth(opts: ResizeOpts, width: number): number {
     return Math.max(minWidth, Math.min(width, max));
 }
 
+function clampToMax(opts: ResizeOpts, width: number): number {
+    const max = typeof opts.maxWidth === 'function' ? opts.maxWidth() : opts.maxWidth;
+    return Math.min(width, max);
+}
+
 export function useResizable(opts: ResizeOpts): UseResizableResult {
     const {storageKey} = opts;
 
@@ -94,15 +99,10 @@ export function useResizable(opts: ResizeOpts): UseResizableResult {
 
     useEffect(() => {
         window.addEventListener('resize', reclaim);
-        const channelView = document.querySelector('#channel_view');
-        let observer: ResizeObserver | undefined;
-        if (channelView && typeof ResizeObserver !== 'undefined') {
-            observer = new ResizeObserver(reclaim);
-            observer.observe(channelView);
-        }
+        const stopObservingChannelView = observeChannelView(reclaim);
         return () => {
             window.removeEventListener('resize', reclaim);
-            observer?.disconnect();
+            stopObservingChannelView();
         };
     }, [reclaim]);
 
@@ -202,7 +202,9 @@ export function useResizable(opts: ResizeOpts): UseResizableResult {
                 next = clampWidth(optsRef.current, cur + RESIZE_STEP);
                 break;
             case 'Home':
-                next = clampWidth(optsRef.current, optsRef.current.defaultWidth);
+                // The content minimum belongs to the layout being left; Home must
+                // settle on the default width once the compact row re-measures.
+                next = clampToMax(optsRef.current, optsRef.current.defaultWidth);
                 break;
             default:
                 return;

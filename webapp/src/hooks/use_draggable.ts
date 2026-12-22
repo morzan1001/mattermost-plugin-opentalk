@@ -65,6 +65,49 @@ interface WidgetArea {
     top: number;
 }
 
+function isChannelViewNode(node: Node): boolean {
+    if (node.nodeType !== Node.ELEMENT_NODE) {
+        return false;
+    }
+    const el = node as Element;
+    return el.id === 'channel_view' || el.querySelector('#channel_view') !== null;
+}
+
+// The body-level widget hooks run before #channel_view mounts, on routes without it,
+// and across team-switch replacements, so the observer has to follow the element.
+export function observeChannelView(onResize: () => void): () => void {
+    let observer: ResizeObserver | undefined;
+    let observed: Element | null = null;
+    const attach = () => {
+        const view = document.getElementById('channel_view');
+        if (view === observed) {
+            return;
+        }
+        observer?.disconnect();
+        observer = undefined;
+        observed = view;
+        if (view && typeof ResizeObserver !== 'undefined') {
+            observer = new ResizeObserver(onResize);
+            observer.observe(view);
+        }
+        onResize();
+    };
+    const mutations = new MutationObserver((records) => {
+        const changed = records.some((record) =>
+            Array.from(record.addedNodes).some(isChannelViewNode) ||
+            Array.from(record.removedNodes).some(isChannelViewNode));
+        if (changed) {
+            attach();
+        }
+    });
+    mutations.observe(document.body, {childList: true, subtree: true});
+    attach();
+    return () => {
+        mutations.disconnect();
+        observer?.disconnect();
+    };
+}
+
 function elementRect(selector: string): DOMRect | null {
     const el = document.querySelector(selector) as HTMLElement | null;
     if (!el) {
@@ -269,15 +312,10 @@ export function useDraggable(opts: {storageKey: string}): UseDraggableResult {
 
     useEffect(() => {
         window.addEventListener('resize', clampToViewport);
-        const channelView = document.querySelector('#channel_view');
-        let observer: ResizeObserver | undefined;
-        if (channelView && typeof ResizeObserver !== 'undefined') {
-            observer = new ResizeObserver(clampToViewport);
-            observer.observe(channelView);
-        }
+        const stopObservingChannelView = observeChannelView(clampToViewport);
         return () => {
             window.removeEventListener('resize', clampToViewport);
-            observer?.disconnect();
+            stopObservingChannelView();
         };
     }, [clampToViewport]);
 
