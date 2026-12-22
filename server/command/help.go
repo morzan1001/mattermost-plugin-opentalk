@@ -21,7 +21,6 @@ func buildHelp(locale string) string {
 - ` + "`/opentalk join`" + ` — tritt einem laufenden Meeting bei
 - ` + "`/opentalk end`" + ` — beendet das Meeting (nur für Host)
 - ` + "`/opentalk dial-in`" + ` — zeigt SIP-Einwahldaten
-- ` + "`/opentalk ring on|off`" + ` — Klingelton bei eingehenden Anrufen ein-/ausschalten
 - ` + "`/opentalk help`" + ` — diese Hilfe
 
 **Auf dem Handy**
@@ -34,7 +33,6 @@ Auf der Mattermost-Mobil-App öffnet der Beitritt den OpenTalk-Web-Client im Sys
 - ` + "`/opentalk join`" + ` — join an active meeting
 - ` + "`/opentalk end`" + ` — end the meeting (host only)
 - ` + "`/opentalk dial-in`" + ` — show SIP dial-in details
-- ` + "`/opentalk ring on|off`" + ` — toggle ringtone for incoming calls
 - ` + "`/opentalk help`" + ` — this help
 
 **On Mobile**

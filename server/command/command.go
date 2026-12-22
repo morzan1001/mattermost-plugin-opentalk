@@ -46,8 +46,6 @@ type Handler struct {
 
 	Meetings Meetings
 
-	Broadcaster func(event string, payload map[string]any, broadcast *model.WebsocketBroadcast)
-
 	// LocaleOf returns the MM locale string for a given user ID. Empty string
 	// is treated as English by i18n.T.
 	LocaleOf func(mmUserID string) string
@@ -75,8 +73,6 @@ func (h *Handler) Execute(args *model.CommandArgs) (*model.CommandResponse, *mod
 		return h.end(args)
 	case "join":
 		return h.join(args)
-	case "ring":
-		return h.ring(args)
 	case "help":
 		return h.help(args)
 	default:

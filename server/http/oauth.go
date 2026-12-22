@@ -6,7 +6,6 @@ import (
 	nethttp "net/http"
 
 	"github.com/google/uuid"
-	"github.com/mattermost/mattermost/server/public/model"
 	"golang.org/x/oauth2"
 
 	"github.com/morzan1001/mattermost-plugin-opentalk/server/connection"
@@ -26,9 +25,8 @@ type Connections interface {
 // Handlers bundles the dependencies that HTTP handlers need.
 // Constructed once per ServeHTTP invocation by the Plugin.
 type Handlers struct {
-	Store         *store.Store
-	OIDC          *oidc.Client
-	BroadcastFunc func(event string, payload map[string]any, broadcast *model.WebsocketBroadcast)
+	Store *store.Store
+	OIDC  *oidc.Client
 
 	Connections Connections
 	Meetings    Meetings

@@ -3,7 +3,6 @@ package http
 import (
 	"context"
 
-	"github.com/mattermost/mattermost/server/public/model"
 	"golang.org/x/oauth2"
 
 	"github.com/morzan1001/mattermost-plugin-opentalk/server/oidc"
@@ -26,9 +25,6 @@ func testHandlers(h *Handlers) *Handlers {
 	}
 	if h.LocaleOf == nil {
 		h.LocaleOf = func(string) string { return "" }
-	}
-	if h.BroadcastFunc == nil {
-		h.BroadcastFunc = func(string, map[string]any, *model.WebsocketBroadcast) {}
 	}
 	return h
 }

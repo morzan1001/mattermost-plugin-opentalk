@@ -42,7 +42,6 @@ func TestBuildHelp_ContainsAllSubcommands(t *testing.T) {
 		"join",
 		"end",
 		"dial-in",
-		"ring",
 		"help",
 	}
 

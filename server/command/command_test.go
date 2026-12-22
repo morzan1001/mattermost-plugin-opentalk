@@ -68,7 +68,6 @@ func newHandler(api *plugintest.API) *Handler {
 		FrontendURL:   "https://opentalk.example",
 		BotUserID:     "bot-user",
 		ConnectMethod: connection.ConnectBrowser,
-		Broadcaster:   func(string, map[string]any, *model.WebsocketBroadcast) {},
 		LocaleOf:      func(string) string { return "" },
 	}
 }
@@ -161,11 +160,11 @@ func TestInfo_Connected(t *testing.T) {
 func TestAutocomplete_HasAllSubcommands(t *testing.T) {
 	data := AutocompleteData("en")
 	require.NotNil(t, data)
-	require.Len(t, data.SubCommands, 9)
+	require.Len(t, data.SubCommands, 8)
 	names := []string{}
 	for _, sc := range data.SubCommands {
 		names = append(names, sc.Trigger)
 	}
 	sort.Strings(names)
-	assert.Equal(t, "connect,dial-in,disconnect,end,help,info,join,ring,start", strings.Join(names, ","))
+	assert.Equal(t, "connect,dial-in,disconnect,end,help,info,join,start", strings.Join(names, ","))
 }

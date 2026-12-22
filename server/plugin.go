@@ -69,7 +69,7 @@ func (p *Plugin) OnActivate() error {
 		Trigger:          command.Trigger,
 		AutoComplete:     true,
 		AutoCompleteDesc: "OpenTalk plugin commands",
-		AutoCompleteHint: "[connect|disconnect|info|start|dial-in|end|join|ring|help]",
+		AutoCompleteHint: "[connect|disconnect|info|start|dial-in|end|join|help]",
 		AutocompleteData: command.AutocompleteData(serverLocale),
 	}); err != nil {
 		return fmt.Errorf("register command: %w", err)
@@ -114,10 +114,7 @@ func (p *Plugin) ExecuteCommand(c *plugin.Context, args *model.CommandArgs) (*mo
 		BotUserID:     p.botUserID,
 		ConnectMethod: cfg.ConnectMethod,
 		Meetings:      p.meetings(rc),
-		Broadcaster: func(event string, payload map[string]any, b *model.WebsocketBroadcast) {
-			p.API.PublishWebSocketEvent(event, payload, b)
-		},
-		LocaleOf: p.localeOf,
+		LocaleOf:      p.localeOf,
 	}
 	return h.Execute(args)
 }
@@ -215,11 +212,8 @@ func (p *Plugin) ServeHTTP(c *plugin.Context, w nethttp.ResponseWriter, r *netht
 	}
 
 	handlers := &pluginhttp.Handlers{
-		Store: p.store,
-		OIDC:  rc.oidc,
-		BroadcastFunc: func(event string, payload map[string]any, b *model.WebsocketBroadcast) {
-			p.API.PublishWebSocketEvent(event, payload, b)
-		},
+		Store:         p.store,
+		OIDC:          rc.oidc,
 		Connections:   p.connections(rc),
 		Meetings:      p.meetings(rc),
 		ConnectMethod: rc.cfg.ConnectMethod,
