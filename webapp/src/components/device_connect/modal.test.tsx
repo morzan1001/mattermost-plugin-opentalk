@@ -85,7 +85,7 @@ describe('DeviceConnectModal', () => {
         const store = makeStore();
         await openWithCode(store);
         const backdrop = screen.getByTestId('opentalk-device-connect-backdrop');
-        expect(backdrop).toHaveClass('ot-z-dialog');
+        expect(backdrop).toHaveClass('ot-dialog-backdrop');
 
         fireEvent.mouseDown(screen.getByTestId('opentalk-device-code'));
         fireEvent.click(backdrop);
@@ -102,7 +102,7 @@ describe('DeviceConnectModal', () => {
         store.dispatch(deviceConnectOpened());
         renderModal(store);
 
-        expect(screen.getByRole('button', {name: 'Sign in in a new tab'})).toBeInTheDocument();
+        expect(screen.getByRole('button', {name: 'Sign in with browser'})).toBeInTheDocument();
         expect(startDeviceConnect).not.toHaveBeenCalled();
     });
 });

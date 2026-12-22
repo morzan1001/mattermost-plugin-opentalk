@@ -1,0 +1,61 @@
+.ot-screen-picker__grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(224px, 1fr));
+    gap: 16px;
+    padding: 8px 0 16px;
+}
+
+.ot-screen-picker__tile {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    min-width: 0;
+    padding: 8px;
+    border: 1px solid var(--ot-border-color);
+    border-radius: var(--ot-radius-s);
+    background: transparent;
+    color: var(--ot-text);
+    font-family: inherit;
+    font-size: var(--ot-font-size-14);
+    line-height: var(--ot-line-height-20);
+    text-align: left;
+    cursor: pointer;
+    transition: border-color var(--ot-duration-quick) var(--ot-ease-transition), background-color var(--ot-duration-quick) var(--ot-ease-transition);
+}
+
+.ot-screen-picker__tile:hover {
+    border-color: var(--ot-border-strong-color);
+    background: var(--ot-hover-bg);
+}
+
+.ot-screen-picker__tile:active {
+    background: var(--ot-active-bg);
+}
+
+.ot-screen-picker__tile[aria-pressed='true'] {
+    border-color: var(--ot-focus-color);
+    background: rgba(var(--button-bg-rgb), 0.08);
+    box-shadow: 0 0 0 1px var(--ot-focus-color);
+}
+
+.ot-screen-picker__thumb {
+    display: block;
+    width: 100%;
+    aspect-ratio: 16 / 9;
+    object-fit: cover;
+    border-radius: var(--ot-radius-xs);
+    background: #000000;
+}
+
+.ot-screen-picker__label {
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.ot-screen-picker__empty {
+    margin: 24px 0;
+    color: var(--ot-text-secondary);
+    text-align: center;
+}

@@ -1,0 +1,52 @@
+.ot-device-connect {
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+    font-size: var(--ot-font-size-14);
+    line-height: var(--ot-line-height-20);
+}
+
+.ot-device-connect__stack {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
+.ot-device-connect__text {
+    margin: 0;
+}
+
+.ot-device-connect__secondary {
+    color: var(--ot-text-secondary);
+}
+
+.ot-device-connect__code-row {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    flex-wrap: wrap;
+}
+
+.ot-device-connect__code {
+    padding: 8px 16px;
+    border: 1px solid var(--ot-border-strong-color);
+    border-radius: var(--ot-radius-s);
+    background: var(--ot-tint-4);
+    font-family: var(--ot-font-family-mono);
+    font-size: 28px;
+    font-weight: 600;
+    line-height: 36px;
+    letter-spacing: 4px;
+    user-select: all;
+}
+
+.ot-device-connect__actions {
+    display: flex;
+    justify-content: flex-end;
+    gap: 8px;
+    flex-wrap: wrap;
+}
+
+.ot-device-connect__browser-link {
+    align-self: flex-start;
+}
