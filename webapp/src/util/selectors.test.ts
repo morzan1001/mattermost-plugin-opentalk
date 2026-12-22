@@ -17,6 +17,12 @@ import {
     selectMicBlockedByConsent,
     selectVideoBlockedByConsent,
     selectWaitingParticipants,
+    selectChannel,
+    selectChannelCallBlock,
+    selectCurrentChannelCallBlock,
+    selectCurrentChannelActiveMeeting,
+    selectActiveMeetingChanges,
+    selectCallEntry,
     PLUGIN_STATE_KEY,
 } from './selectors';
 
@@ -267,5 +273,72 @@ describe('selectWaitingParticipants', () => {
     it('returns the waiting list or an empty list', () => {
         expect(selectWaitingParticipants({})).toEqual([]);
         expect(selectWaitingParticipants({[KEY]: {waitingRoom: {participants: [{id: 'g1', displayName: 'G'}]}}})).toHaveLength(1);
+    });
+});
+
+describe('channel call block reasons', () => {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    function channelState(channel: Record<string, any>, extra: Record<string, any> = {}) {
+        return {
+            entities: {
+                users: {
+                    currentUserId: 'u1',
+                    profiles: {u1: {username: 'alice'}, u2: {username: 'bob', ...extra.u2}},
+                },
+                channels: {currentChannelId: channel.id, channels: {[channel.id]: channel}},
+            },
+            [KEY]: {session: {status: 'idle', ...extra.session}},
+        };
+    }
+
+    it('finds the channel entity by id and the current one', () => {
+        const state = channelState({id: 'ch-1', type: 'O', display_name: 'Town'});
+        expect(selectChannel(state, 'ch-1')?.display_name).toBe('Town');
+        expect(selectChannel(state, 'missing')).toBeUndefined();
+        expect(selectCurrentChannelCallBlock(state)).toBeNull();
+    });
+
+    it('blocks an archived channel', () => {
+        expect(selectChannelCallBlock(channelState({id: 'ch-1', type: 'O', delete_at: 5}), 'ch-1')).toBe('archived');
+    });
+
+    it('blocks a DM whose other user is deactivated', () => {
+        const state = channelState({id: 'dm-1', type: 'D', name: 'u1__u2'}, {u2: {delete_at: 3}});
+        expect(selectChannelCallBlock(state, 'dm-1')).toBe('deactivated_dm');
+        expect(selectChannelCallBlock(channelState({id: 'dm-1', type: 'D', name: 'u1__u2'}), 'dm-1')).toBeNull();
+    });
+
+    it('does not treat an open channel with two words in its name as a DM', () => {
+        const state = channelState({id: 'ch-1', type: 'O', name: 'u1__u2'}, {u2: {delete_at: 3}});
+        expect(selectChannelCallBlock(state, 'ch-1')).toBeNull();
+    });
+
+    it('blocks only the connected call of that channel', () => {
+        expect(selectChannelCallBlock(channelState({id: 'ch-1', type: 'O'}, {session: {status: 'connected', channelID: 'ch-1'}}), 'ch-1')).toBe('in_call');
+        expect(selectChannelCallBlock(channelState({id: 'ch-1', type: 'O'}, {session: {status: 'connected', channelID: 'ch-2'}}), 'ch-1')).toBeNull();
+        expect(selectChannelCallBlock(channelState({id: 'ch-1', type: 'O'}, {session: {status: 'connecting', channelID: 'ch-1'}}), 'ch-1')).toBeNull();
+    });
+});
+
+describe('active meetings and call entry selectors', () => {
+    it("reads the current channel's active meeting and its change count", () => {
+        const state = {
+            entities: {channels: {currentChannelId: 'ch-1'}},
+            [KEY]: {
+                activeMeetings: {
+                    byChannelID: {'ch-1': {channelID: 'ch-1', roomID: 'room-1', hostUserID: 'h', hostName: 'Bob', receivedAt: 1}},
+                    changes: {'ch-1': 2},
+                },
+            },
+        };
+        expect(selectCurrentChannelActiveMeeting(state)?.roomID).toBe('room-1');
+        expect(selectActiveMeetingChanges(state, 'ch-1')).toBe(2);
+        expect(selectActiveMeetingChanges(state, 'ch-2')).toBe(0);
+        expect(selectCurrentChannelActiveMeeting({})).toBeUndefined();
+    });
+
+    it('reads the pending header call entry', () => {
+        expect(selectCallEntry({[KEY]: {callButton: {pending: {channelID: 'ch-1', joining: true}}}})).toEqual({channelID: 'ch-1', joining: true});
+        expect(selectCallEntry({})).toBeUndefined();
     });
 });

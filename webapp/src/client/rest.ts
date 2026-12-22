@@ -173,6 +173,27 @@ export interface JoinMeetingResponse {
     websocket_url: string;
 }
 
+export interface ActiveMeeting {
+    channel_id: string;
+    room_id: string;
+    host_user_id: string;
+    host_name: string;
+    post_id?: string;
+}
+
+// The channel's running meeting, or null; the websocket only delivers deltas, so callers seed from this.
+export async function getActiveMeeting(channelID: string): Promise<ActiveMeeting | null> {
+    const r = await fetch(pluginURL(`/api/v1/meetings/active?channel_id=${encodeURIComponent(channelID)}`), {
+        method: 'GET',
+        credentials: 'include',
+    });
+    if (!r.ok) {
+        throw await restError(r);
+    }
+    const body = (await r.json()) as {meeting?: ActiveMeeting | null};
+    return body.meeting ?? null;
+}
+
 export async function joinMeeting(roomID: string, channelID: string, deviceSecret: string): Promise<JoinMeetingResponse> {
     const r = await post(`/api/v1/meetings/${encodeURIComponent(roomID)}/join`, {channel_id: channelID, device_secret: deviceSecret});
     if (!r.ok) {

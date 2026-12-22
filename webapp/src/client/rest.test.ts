@@ -1,4 +1,4 @@
-import {apiURL, cancelDeviceConnect, createMeeting, dismissIncomingCall, endMeeting, getConnectionStatus, getDeviceConnect, getOrCreateDeviceSecret, heartbeat, joinMeeting, MeetingActiveError, pluginURL, RestError, setRingtonePref, startDeviceConnect} from './rest';
+import {apiURL, cancelDeviceConnect, createMeeting, dismissIncomingCall, endMeeting, getActiveMeeting, getConnectionStatus, getDeviceConnect, getOrCreateDeviceSecret, heartbeat, joinMeeting, MeetingActiveError, pluginURL, RestError, setRingtonePref, startDeviceConnect} from './rest';
 
 describe('URLs under a Mattermost subpath', () => {
     afterEach(() => {
@@ -38,6 +38,34 @@ describe('getConnectionStatus', () => {
     it('fails instead of reporting a disconnect when the plugin cannot answer', async () => {
         global.fetch = jest.fn().mockResolvedValue({ok: false, status: 503, json: async () => Promise.reject(new SyntaxError('plain text'))});
         await expect(getConnectionStatus()).rejects.toEqual(new RestError(503));
+    });
+});
+
+describe('getActiveMeeting', () => {
+    const mockFetch = jest.fn();
+    beforeEach(() => {
+        global.fetch = mockFetch;
+        mockFetch.mockReset();
+    });
+
+    it('asks for the channel and returns the running meeting', async () => {
+        const meeting = {channel_id: 'ch-1', room_id: 'room-1', host_user_id: 'host-1', host_name: 'Alice', post_id: 'post-1'};
+        mockFetch.mockResolvedValue({ok: true, json: async () => ({meeting})});
+
+        await expect(getActiveMeeting('ch/1')).resolves.toEqual(meeting);
+        const [url, init] = mockFetch.mock.calls[0];
+        expect(url).toContain('/api/v1/meetings/active?channel_id=ch%2F1');
+        expect(init.method).toBe('GET');
+    });
+
+    it('returns null when the channel has no meeting', async () => {
+        mockFetch.mockResolvedValue({ok: true, json: async () => ({meeting: null})});
+        await expect(getActiveMeeting('ch-1')).resolves.toBeNull();
+    });
+
+    it('fails with the REST code when the plugin rejects the lookup', async () => {
+        mockFetch.mockResolvedValue({ok: false, status: 403, json: async () => ({error: 'forbidden'})});
+        await expect(getActiveMeeting('ch-1')).rejects.toEqual(new RestError(403, 'forbidden'));
     });
 });
 

@@ -207,6 +207,21 @@ export function selectActiveMeetingsByChannelID(state: AnyState): Record<string,
     return state?.[stateKey]?.activeMeetings?.byChannelID ?? {};
 }
 
+export function selectActiveMeetingChanges(state: AnyState, channelID: string): number {
+    return state?.[stateKey]?.activeMeetings?.changes?.[channelID] ?? 0;
+}
+
+export function selectCurrentChannelActiveMeeting(state: AnyState): import('../store/slice_active_meetings').ActiveMeeting | undefined {
+    const channelID = selectCurrentChannelId(state);
+    return channelID ? selectActiveMeetingsByChannelID(state)[channelID] : undefined;
+}
+
+// Call button slice
+
+export function selectCallEntry(state: AnyState): import('../store/slice_call_button').PendingCallEntry | undefined {
+    return state?.[stateKey]?.callButton?.pending;
+}
+
 // Mattermost entities — not in the plugin slice, but commonly used alongside plugin selectors
 
 export function selectCurrentUserId(state: AnyState): string | undefined {
@@ -225,8 +240,24 @@ export function selectCurrentChannelId(state: AnyState): string | undefined {
     return state?.entities?.channels?.currentChannelId as string | undefined;
 }
 
-function channelEntity(state: AnyState, channelId: string | undefined): {type?: string; display_name?: string} | undefined {
+interface ChannelEntity {
+    id?: string;
+    name?: string;
+    type?: string;
+    display_name?: string;
+    delete_at?: number;
+}
+
+function channelEntity(state: AnyState, channelId: string | undefined): ChannelEntity | undefined {
     return channelId ? state?.entities?.channels?.channels?.[channelId] : undefined;
+}
+
+export function selectChannel(state: AnyState, channelId: string | undefined): ChannelEntity | undefined {
+    return channelEntity(state, channelId);
+}
+
+export function selectCurrentChannel(state: AnyState): ChannelEntity | undefined {
+    return channelEntity(state, selectCurrentChannelId(state));
 }
 
 export function selectCurrentChannelType(state: AnyState): string | undefined {
@@ -239,4 +270,36 @@ export function selectSessionChannelType(state: AnyState): string | undefined {
 
 export function selectSessionChannelDisplayName(state: AnyState): string | undefined {
     return channelEntity(state, selectChannelID(state))?.display_name;
+}
+
+export type CallBlockReason = 'archived' | 'deactivated_dm' | 'in_call';
+
+// Direct channels are named "<userIdA>__<userIdB>"; a deactivated peer can neither take nor answer a call.
+function isDMWithDeactivatedUser(state: AnyState, channel: ChannelEntity | undefined): boolean {
+    if (channel?.type !== 'D' || !channel.name) {
+        return false;
+    }
+    const me = selectCurrentUserId(state);
+    const other = channel.name.split('__').find((id) => id !== me);
+    return Boolean(other && ((state?.entities?.users?.profiles?.[other]?.delete_at ?? 0) > 0));
+}
+
+// Why the header call entry cannot start or join a call in channelID right now.
+export function selectChannelCallBlock(state: AnyState, channelId: string): CallBlockReason | null {
+    const channel = selectChannel(state, channelId);
+    if ((channel?.delete_at ?? 0) > 0) {
+        return 'archived';
+    }
+    if (isDMWithDeactivatedUser(state, channel)) {
+        return 'deactivated_dm';
+    }
+    if (selectSessionStatus(state) === 'connected' && selectChannelID(state) === channelId) {
+        return 'in_call';
+    }
+    return null;
+}
+
+export function selectCurrentChannelCallBlock(state: AnyState): CallBlockReason | null {
+    const channelId = selectCurrentChannelId(state);
+    return channelId ? selectChannelCallBlock(state, channelId) : null;
 }
