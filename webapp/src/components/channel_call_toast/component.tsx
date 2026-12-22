@@ -1,51 +1,37 @@
-import type React from 'react';
-import {useState} from 'react';
+import type {ReactElement} from 'react';
+import {useEffect, useState} from 'react';
 import {useDispatch, useSelector, useStore} from 'react-redux';
+
+import './component.css';
+
+import type {GlobalState} from '@mattermost/types/store';
 
 import {startConferenceConnection, switchConference} from '../../conference/controller';
 import {activeMeetingDismissed, type ActiveMeeting} from '../../store/slice_active_meetings';
-import {useT} from '../../util/i18n';
-import {selectCurrentDisplayName, selectSessionStatus, selectCurrentChannelId, selectCurrentChannelType, selectActiveMeetingsByChannelID, selectChannelID, selectIsExpanded, selectReconnectAttempt, selectRingPromptShown} from '../../util/selectors';
+import {KICKED_TOAST_SUPPRESS_MS} from '../../store/slice_session';
+import {useT, type Translatable} from '../../util/i18n';
+import {isPopoutWindow} from '../../util/popouts';
+import {
+    selectActiveMeetingsByChannelID,
+    selectChannelID,
+    selectCurrentChannelId,
+    selectCurrentChannelType,
+    selectCurrentDisplayName,
+    selectIsExpanded,
+    selectKickedFromRoom,
+    selectReconnect,
+    selectRingPromptShown,
+    selectSessionStatus,
+} from '../../util/selectors';
+import {callEntryBlockText} from '../channel_header_button/action';
 import {Icon} from '../ui/icon';
+import {Tooltip} from '../ui/tooltip';
 
-const toastStyle: React.CSSProperties = {
-    pointerEvents: 'auto',
-    background: '#1c2230',
-    color: 'white',
-    padding: '8px 14px',
-    borderRadius: 999,
-    boxShadow: '0 8px 28px rgba(0,0,0,0.35)',
-    fontFamily: 'Inter, system-ui, sans-serif',
-    fontSize: 13,
-    display: 'flex',
-    alignItems: 'center',
-    gap: 12,
-};
+export interface ChannelToastProps {
+    inline?: boolean;
+}
 
-const joinButtonStyle: React.CSSProperties = {
-    background: '#00B59C',
-    color: 'white',
-    border: 'none',
-    borderRadius: 999,
-    padding: '6px 14px',
-    fontSize: 13,
-    fontWeight: 600,
-    cursor: 'pointer',
-};
-
-const dismissButtonStyle: React.CSSProperties = {
-    background: 'transparent',
-    color: 'rgba(255,255,255,0.6)',
-    border: 'none',
-    cursor: 'pointer',
-    fontSize: 18,
-    lineHeight: 1,
-    padding: 0,
-    width: 22,
-    height: 22,
-};
-
-const ChannelCallToast: React.FC = () => {
+function ChannelCallToast({inline = false}: ChannelToastProps): ReactElement | null {
     const dispatch = useDispatch();
     const store = useStore();
     const t = useT();
@@ -58,34 +44,49 @@ const ChannelCallToast: React.FC = () => {
     const sessionStatus = useSelector(selectSessionStatus);
     const sessionChannelID = useSelector(selectChannelID);
     const expanded = useSelector(selectIsExpanded);
-    const reconnecting = useSelector(selectReconnectAttempt) > 0;
+    const reconnecting = useSelector((state: GlobalState) => selectReconnect(state).active);
     const ringPromptShown = useSelector(selectRingPromptShown);
+    const kicked = useSelector((state: GlobalState) => (meeting ? selectKickedFromRoom(state, meeting.channelID, meeting.roomID) : null));
 
     // A second click while the first join runs would tear that join down again.
     const [joining, setJoining] = useState(false);
+    const [now, setNow] = useState(() => Date.now());
+    const kickedUntil = kicked ? kicked.at + KICKED_TOAST_SUPPRESS_MS : 0;
+    const kickedHidden = kickedUntil > now;
 
-    // The expanded call view and the ring prompts cover the page; an offer for another
-    // meeting does not go on top of them. Between rejoin attempts the session is idle,
-    // but the call being restored must not show up as one to join.
-    if (!meeting || meeting.dismissed || (expanded && sessionStatus === 'connected') || reconnecting || ringPromptShown) {
-        return null;
-    }
+    useEffect(() => {
+        if (kickedUntil === 0) {
+            return undefined;
+        }
+        const remaining = kickedUntil - Date.now();
+        if (remaining <= 0) {
+            if (kickedUntil > now) {
+                const id = window.setTimeout(() => setNow(Date.now()), 0);
+                return () => window.clearTimeout(id);
+            }
+            return undefined;
+        }
+        const id = window.setTimeout(() => setNow(Date.now()), remaining);
+        return () => window.clearTimeout(id);
+    }, [kickedUntil, now]);
 
     // Don't show the toast for DMs/GMs — incoming_call modal handles those.
-    if (channelType === 'D' || channelType === 'G') {
+    if (!meeting || meeting.dismissed || (expanded && sessionStatus === 'connected') || reconnecting || ringPromptShown || channelType === 'D' || channelType === 'G') {
         return null;
     }
 
     const userIsInMeeting = sessionStatus !== 'idle' && sessionChannelID === currentChannelID;
-    if (userIsInMeeting) {
+    if (userIsInMeeting || kickedHidden) {
         return null;
     }
 
     // In a call in another channel, joining here means leaving that one; the button says so.
     const switching = sessionStatus !== 'idle';
+    const inWaitingRoom = kickedUntil > 0;
+    const popout = isPopoutWindow();
 
     const onJoin = () => {
-        if (joining) {
+        if (joining || popout) {
             return;
         }
         setJoining(true);
@@ -98,39 +99,62 @@ const ChannelCallToast: React.FC = () => {
         dispatch(activeMeetingDismissed({channelID: meeting.channelID}));
     };
 
+    let joinTooltip: Translatable | undefined;
+    if (popout) {
+        joinTooltip = callEntryBlockText('popout');
+    } else if (switching) {
+        joinTooltip = {de: 'Aktuellen Anruf verlassen und diesem beitreten', en: 'Leave the current call and join this one'};
+    } else if (inWaitingRoom) {
+        joinTooltip = {de: 'Du kommst in den Warteraum, bis dich eine Moderation einlässt', en: 'You will wait in the waiting room until a moderator lets you in'};
+    }
+
+    const joinButton = (
+        <button
+            type='button'
+            className='btn btn-primary btn-xs'
+            onClick={onJoin}
+            disabled={joining}
+            aria-disabled={popout ? true : undefined}
+        >
+            {switching ? t({de: 'Wechseln', en: 'Switch'}) : t({de: 'Beitreten', en: 'Join'})}
+        </button>
+    );
+
     return (
         <div
             data-testid='channel-call-toast'
-            style={toastStyle}
+            role='status'
+            className={inline ? 'ot-channel-toast ot-channel-toast--inline ot-surface' : 'ot-channel-toast ot-surface'}
         >
             <Icon
                 name='phone-in-talk'
-                size={16}
+                size={12}
+                className='ot-channel-toast__icon'
             />
-            <span>{`${t({de: 'Meeting läuft · gestartet von', en: 'Meeting running · started by'})} ${meeting.hostName}`}</span>
-            <button
-                type='button'
-                onClick={onJoin}
-                disabled={joining}
-                style={joinButtonStyle}
-                title={switching ? t({de: 'Aktuelles Meeting verlassen und diesem beitreten', en: 'Leave the current meeting and join this one'}) : undefined}
-            >
-                {switching ? t({de: 'Wechseln', en: 'Switch'}) : t({de: 'Beitreten', en: 'Join'})}
-            </button>
-            <button
-                type='button'
-                onClick={onDismiss}
-                style={dismissButtonStyle}
-                title={t({de: 'Hinweis ausblenden', en: 'Dismiss notification'})}
-                aria-label={t({de: 'Hinweis ausblenden', en: 'Dismiss notification'})}
-            >
-                <Icon
-                    name='close'
-                    size={16}
-                />
-            </button>
+            <span className='ot-channel-toast__message'>
+                <span className='ot-channel-toast__prefix'>{t({de: 'OpenTalk-Anruf läuft · gestartet von', en: 'OpenTalk call running · started by'})}</span>
+                {' '}
+                <span className='ot-channel-toast__host'>{meeting.hostName}</span>
+                {inWaitingRoom && (
+                    <span className='ot-channel-toast__note'>{` · ${t({de: 'Warteraum', en: 'Waiting room'})}`}</span>
+                )}
+            </span>
+            {joinTooltip ? <Tooltip title={t(joinTooltip)}>{joinButton}</Tooltip> : joinButton}
+            <Tooltip title={t({de: 'Hinweis ausblenden', en: 'Dismiss notification'})}>
+                <button
+                    type='button'
+                    className='btn btn-icon btn-xs'
+                    onClick={onDismiss}
+                    aria-label={t({de: 'Hinweis ausblenden', en: 'Dismiss notification'})}
+                >
+                    <Icon
+                        name='close'
+                        size={12}
+                    />
+                </button>
+            </Tooltip>
         </div>
     );
-};
+}
 
 export default ChannelCallToast;

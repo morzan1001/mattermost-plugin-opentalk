@@ -81,6 +81,9 @@ export interface PluginRegistry {
         dropdownText: ReactResolvable,
     ) => string;
     registerPostTypeComponent: <TPost>(typeName: string, component: ComponentType<{post: TPost}>) => string;
+
+    // INTERNAL host API (marked "subject to change" in Mattermost's registry); absent on builds that predate it.
+    registerChannelToastComponent?: <P>(component: ComponentType<P>) => string;
     registerWebSocketEventHandler: <TData>(event: string, handler: (msg: {data: TData; broadcast: {user_id: string; channel_id: string}}) => void) => void;
     registerReducer: (reducer: Reducer) => void;
     registerReconnectHandler: (handler: () => void) => void;
