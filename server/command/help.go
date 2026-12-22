@@ -24,7 +24,7 @@ func buildHelp(locale string) string {
 - ` + "`/opentalk help`" + ` — diese Hilfe
 
 **Auf dem Handy**
-Auf der Mattermost-Mobil-App öffnet der Browser-Link aus der Antwort den OpenTalk-Web-Client im System-Browser. Aktionen wie *Anruf beenden* oder *Ablehnen* sind als Schaltflächen im Anruf-Post verfügbar; Slash-Befehle funktionieren wie auf dem Desktop.`,
+Auf der Mattermost-Mobil-App öffnet der Browser-Link aus der Antwort den OpenTalk-Web-Client im System-Browser. Der Anruf-Post hat eine Schaltfläche *Anruf beenden* (nur der Gastgeber kann den Anruf beenden) und in Direkt- und Gruppenunterhaltungen zusätzlich *Ablehnen*; Slash-Befehle funktionieren wie auf dem Desktop.`,
 		EN: `**OpenTalk plugin – commands**
 - ` + "`/opentalk connect`" + ` — link your Mattermost account to OpenTalk
 - ` + "`/opentalk disconnect`" + ` — remove the link
@@ -36,6 +36,6 @@ Auf der Mattermost-Mobil-App öffnet der Browser-Link aus der Antwort den OpenTa
 - ` + "`/opentalk help`" + ` — this help
 
 **On mobile**
-On the Mattermost mobile app, the browser link in the answer opens the OpenTalk web client in your system browser. Actions like *End call* and *Decline* are available as buttons on the call post; slash commands work the same as on desktop.`,
+On the Mattermost mobile app, the browser link in the answer opens the OpenTalk web client in your system browser. The call post has an *End call* button (only the host can end the call) and, in direct and group message calls, a *Decline* button; slash commands work the same as on desktop.`,
 	})
 }
