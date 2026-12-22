@@ -26,10 +26,11 @@ export function readLocalMediaState(store: AnyStore): LocalMediaState {
     return {mic: selectMicEnabled(state) || held.mic, cam: selectCamEnabled(state) || held.cam};
 }
 
-export interface LiveKitHandlers {
+interface LiveKitHandlers {
     intent: MediaIntent;
     onDrop: (intent: MediaIntent) => void;
     onConnectFailure: () => void;
+    onIntentApplied: () => void;
     activate: (lk: LiveKitRoom | null) => void;
     isCurrent: (lk: LiveKitRoom) => boolean;
     onTerminal: () => void;
@@ -60,9 +61,10 @@ export function bringUpLiveKit(access: LivekitAccess, store: AnyStore, opts: Liv
         const camBlocked = selectVideoBlockedByConsent(state);
         setConsentHeldMedia({mic: wantMic && micBlocked, cam: wantCam && camBlocked});
 
+        const pending: Array<Promise<unknown>> = [];
         if (wantMic && !micBlocked) {
             // Publish before surfacing connected so a racing user toggle cannot double-publish.
-            lk.enableMic().
+            pending.push(lk.enableMic().
                 then(() => {
                     if (isCurrent()) {
                         store.dispatch(setMicEnabled(true));
@@ -78,27 +80,37 @@ export function bringUpLiveKit(access: LivekitAccess, store: AnyStore, opts: Liv
                     if (isCurrent()) {
                         store.dispatch(setLivekitConnected(true));
                     }
-                });
+                }));
         } else {
             store.dispatch(setLivekitConnected(true));
         }
 
-        if (!wantCam || camBlocked) {
-            return;
+        if (wantCam && !camBlocked) {
+            pending.push(lk.enableCam().
+                then(() => {
+                    if (isCurrent()) {
+                        registerLocalCamTrack(store, lk);
+                        store.dispatch(setCamEnabled(true));
+                        holdMediaForConsent(lk, store);
+                    }
+                }).
+                catch((err: unknown) => {
+                    if (isCurrent()) {
+                        reportMediaFailure(store.dispatch, 'cam', err);
+                    }
+                }));
         }
-        lk.enableCam().
-            then(() => {
-                if (isCurrent()) {
-                    registerLocalCamTrack(store, lk);
-                    store.dispatch(setCamEnabled(true));
-                    holdMediaForConsent(lk, store);
-                }
-            }).
-            catch((err: unknown) => {
-                if (isCurrent()) {
-                    reportMediaFailure(store.dispatch, 'cam', err);
-                }
-            });
+
+        const applied = () => {
+            if (isCurrent()) {
+                opts.onIntentApplied();
+            }
+        };
+        if (pending.length === 0) {
+            applied();
+        } else {
+            Promise.all(pending).then(applied);
+        }
     });
 
     lk.on('permissions_changed', () => {

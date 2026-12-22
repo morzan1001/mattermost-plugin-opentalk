@@ -1505,6 +1505,99 @@ describe('auto rejoin', () => {
         expect(dispatched.some((a) => a.type === 'opentalk/session/set_cam_enabled' && a.payload?.value === true)).toBe(true);
     });
 
+    it('restores the camera when signaling closes while fresh media credentials are still pending', async () => {
+        await connectWithLiveCamera();
+        const droppedLk = lkRoom();
+        const signaling = c();
+        let resolveAccess!: (value: {url: string; token: string}) => void;
+        helpers.reg.livekitAccessFactory = () => new Promise((resolve) => {
+            resolveAccess = resolve;
+        });
+
+        droppedLk.trigger('disconnected', {recoverable: true});
+        await flush();
+        expect(signaling.requestLivekitAccess).toHaveBeenCalledTimes(1);
+
+        signaling.trigger('closed', {recoverable: true});
+        await flush();
+        const rejoinClient = c();
+        expect(rejoinClient).not.toBe(signaling);
+
+        rejoinClient.trigger('connected', joinedEvent({livekit: {url: 'wss://lk.example', token: 'tok-2'}}));
+        await flush();
+        const restoredLk = lkRoom();
+        resolveAccess({url: 'wss://lk.example', token: 'stale-token'});
+        await flush();
+
+        expect(lkRoom()).toBe(restoredLk);
+        expect(restoredLk.connect).toHaveBeenCalledWith('wss://lk.example', 'tok-2');
+        restoredLk.camTrack = {kind: 'video'};
+        jest.mocked(trackRegistryMock.register).mockClear();
+        dispatched = [];
+        restoredLk.trigger('connected');
+        await flush();
+        expectCameraRestored(restoredLk);
+    });
+
+    it('keeps the pre-drop camera when signaling closes while the rejoined media room is still connecting', async () => {
+        await connectWithLiveCamera();
+        const firstLk = lkRoom();
+        firstLk.trigger('disconnected', {recoverable: true});
+        await flush();
+        const recoveredLk = lkRoom();
+        expect(recoveredLk).not.toBe(firstLk);
+
+        c().trigger('closed', {recoverable: true});
+        await flush();
+        const rejoinClient = c();
+        rejoinClient.trigger('connected', joinedEvent({livekit: {url: 'wss://lk.example', token: 'tok-2'}}));
+        await flush();
+        const rejoinedLk = lkRoom();
+        expect(rejoinedLk).not.toBe(recoveredLk);
+
+        rejoinClient.trigger('closed', {recoverable: true});
+        await flush();
+        const secondRejoinClient = c();
+        expect(secondRejoinClient).not.toBe(rejoinClient);
+
+        secondRejoinClient.trigger('connected', joinedEvent({livekit: {url: 'wss://lk.example', token: 'tok-3'}}));
+        await flush();
+        const restoredLk = lkRoom();
+        expect(restoredLk).not.toBe(rejoinedLk);
+        restoredLk.camTrack = {kind: 'video'};
+        jest.mocked(trackRegistryMock.register).mockClear();
+        dispatched = [];
+        restoredLk.trigger('connected');
+        await flush();
+        expectCameraRestored(restoredLk);
+    });
+
+    it('keeps the default auto-mic when signaling closes before first media connects', async () => {
+        jest.mocked(getMuteOnJoin).mockReturnValue(false);
+        try {
+            const store = makePluginStore();
+            startConferenceConnection('room-1', 'ch-1', 'Alice', store);
+            await flush();
+            c().trigger('connected', joinedEvent({livekit: {url: 'wss://lk.example', token: 'tok'}}));
+            const firstLk = lkRoom();
+
+            c().trigger('closed', {recoverable: true});
+            await flush();
+            const rejoinClient = c();
+            rejoinClient.trigger('connected', joinedEvent({livekit: {url: 'wss://lk.example', token: 'tok-2'}}));
+            await flush();
+            const restoredLk = lkRoom();
+            expect(restoredLk).not.toBe(firstLk);
+            restoredLk.trigger('connected');
+            await flush();
+
+            expect(restoredLk.enableMic).toHaveBeenCalled();
+            expect(dispatched.some((a) => a.type === 'opentalk/session/set_mic_enabled' && a.payload?.value === true)).toBe(true);
+        } finally {
+            jest.mocked(getMuteOnJoin).mockReturnValue(true);
+        }
+    });
+
     it('stays quiet when media cannot connect during a rejoin attempt', async () => {
         await connectActive(true);
         helpers.reg.livekitConnectError = new Error('lk down');

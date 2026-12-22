@@ -156,6 +156,16 @@ describe('join claim without Web Locks', () => {
         expect(await next).toBe(true);
     });
 
+    it('keeps the lease refreshed while the claim is held', async () => {
+        const first = claimJoinRequest(KEY);
+        await jest.advanceTimersByTimeAsync(100);
+        expect(await first).toBe(true);
+
+        await jest.advanceTimersByTimeAsync(31_000);
+
+        expect(await claimJoinRequest(KEY)).toBe(false);
+    });
+
     it('releases the lease so the next command can claim', async () => {
         const first = claimJoinRequest(KEY);
         await jest.advanceTimersByTimeAsync(100);
@@ -198,10 +208,15 @@ describe('join claim with Web Locks', () => {
         expect(await claimJoinRequest(KEY)).toBe(true);
     });
 
-    it('releases the lock when the lease expires', async () => {
+    it('holds the lock until released, past the old lease window', async () => {
         expect(await claimJoinRequest(KEY)).toBe(true);
 
         await jest.advanceTimersByTimeAsync(31_000);
+        expect(await claimJoinRequest(KEY)).toBe(false);
+
+        releaseJoinClaim(KEY);
+        await Promise.resolve();
+        await Promise.resolve();
 
         expect(await claimJoinRequest(KEY)).toBe(true);
     });
@@ -259,20 +274,50 @@ describe('handleCallJoinRequest', () => {
         expect(startConferenceConnection).toHaveBeenCalledTimes(1);
     });
 
-    it('focuses the window without claiming when this tab is already in the requested room', async () => {
+    it('focuses the window and holds the claim when this tab is already in the requested room', async () => {
         const focus = jest.spyOn(window, 'focus').mockImplementation(() => {});
         try {
             jest.mocked(activeConferenceRoomID).mockReturnValue('room-1');
 
-            await handleCallJoinRequest(request, makeStore());
+            const pending = handleCallJoinRequest(request, makeStore());
+            await jest.advanceTimersByTimeAsync(100);
+            await pending;
 
             expect(focus).toHaveBeenCalled();
             expect(startConferenceConnection).not.toHaveBeenCalled();
             expect(switchConference).not.toHaveBeenCalled();
-            expect(window.localStorage.getItem(storageKey())).toBeNull();
+            expect(window.localStorage.getItem(storageKey())).not.toBeNull();
+            expect(await claimJoinRequest(KEY)).toBe(false);
         } finally {
             focus.mockRestore();
         }
+    });
+
+    it('keeps the claim when a switch is superseded by this tab already being in the requested room', async () => {
+        let activeRoom: string | undefined = 'room-0';
+        jest.mocked(activeConferenceRoomID).mockImplementation(() => activeRoom);
+        jest.mocked(switchConference).mockImplementation(() => {
+            activeRoom = 'room-1';
+            return Promise.resolve(false);
+        });
+
+        const pending = handleCallJoinRequest(request, makeStore());
+        await jest.advanceTimersByTimeAsync(100);
+        await pending;
+
+        expect(switchConference).toHaveBeenCalledTimes(1);
+        expect(window.localStorage.getItem(storageKey())).not.toBeNull();
+        expect(await claimJoinRequest(KEY)).toBe(false);
+    });
+
+    it('refuses a late claim for the same request while the joined call is active', async () => {
+        const first = handleCallJoinRequest(request, makeStore());
+        await jest.advanceTimersByTimeAsync(100);
+        await first;
+
+        await jest.advanceTimersByTimeAsync(31_000);
+
+        expect(await claimJoinRequest(KEY)).toBe(false);
     });
 
     it('lets a second command for another room claim while the first lease is held', async () => {

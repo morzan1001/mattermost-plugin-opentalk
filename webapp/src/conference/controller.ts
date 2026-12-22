@@ -98,6 +98,9 @@ let activeLiveKit: LiveKitRoom | null = null;
 // What a rejoin restores once LiveKit is back up.
 let pendingMediaRestore: LocalMediaState | null = null;
 
+// What the current media room still has to apply; a connected room clears it once it applied it.
+let currentMediaIntent: MediaIntent | null = null;
+
 // What a rejoin restores once signaling is back up, so a network blip keeps the call timer and layout.
 let pendingViewRestore: (SessionView & {joinedAt?: number}) | null = null;
 
@@ -135,6 +138,7 @@ type CallTarget = {channelID: string; roomID: string};
 async function tearDownActiveConference(opts: {next?: CallTarget; keepSession?: boolean} = {}): Promise<void> {
     const c = activeClient;
     activeClient = null;
+    currentMediaIntent = null;
     if (!opts.keepSession) {
         const channel = activeConferenceChannelID();
         const room = activeConferenceRoomID();
@@ -177,7 +181,11 @@ async function tearDownActiveConference(opts: {next?: CallTarget; keepSession?: 
 }
 
 function cancelPendingRejoin(): void {
+    const target = rejoinTarget();
     cancelRejoin();
+    if (target) {
+        releaseJoinClaim(joinRequestKey(target.channelID, target.roomID));
+    }
     pendingMediaRestore = null;
     pendingViewRestore = null;
 }
@@ -268,13 +276,21 @@ async function establishConference(
     }
     let joinSettled = false;
 
-    const rejoinAfterDrop = (restore: LocalMediaState | null = readLocalMediaState(store)) => {
+    const rejoinAfterDrop = (restore?: LocalMediaState | null) => {
+        let mediaRestore: LocalMediaState | null;
+        if (restore === undefined) {
+            // A pending intent carries the pre-release media state; only a live room is read from Redux.
+            mediaRestore = currentMediaIntent ? currentMediaIntent.restore : readLocalMediaState(store);
+        } else {
+            mediaRestore = restore;
+        }
+
         // Capture media intent and view before the reconnecting state collapses them and register
         // the rejoin so a racing leave can cancel it.
         const session = selectSession(store.getState());
         const view = {expanded: session.expanded, minimized: session.minimized, pinnedParticipantId: session.pinnedParticipantId, joinedAt: session.joinedAt};
         const teardown = tearDownActiveConference({keepSession: true});
-        pendingMediaRestore = restore;
+        pendingMediaRestore = mediaRestore;
         pendingViewRestore = view;
         startRejoin({roomID, channelID, displayName, store}, rejoinAttempt, teardown);
     };
@@ -288,6 +304,7 @@ async function establishConference(
     // LiveKit gave up while signaling stays: fresh credentials restore media
     // without a new signaling session; failing that, rejoin from scratch.
     const recoverMedia = (intent: MediaIntent) => {
+        currentMediaIntent = intent;
         disconnectQuietly(releaseMedia(store));
         client.requestLivekitAccess().
             then((access) => {
@@ -339,11 +356,13 @@ async function establishConference(
             store.dispatch(consentStateSet(data.consent));
         }
 
+        const mediaRestore = pendingMediaRestore;
+        pendingMediaRestore = null;
+        const mediaIntent: MediaIntent = {joinMuted: data.joinMutedAndCameraOff, restore: mediaRestore};
+        currentMediaIntent = mediaIntent;
         if (data.livekit) {
-            const restore = pendingMediaRestore;
-            pendingMediaRestore = null;
             launchLiveKit(data.livekit, store, {
-                intent: {joinMuted: data.joinMutedAndCameraOff, restore},
+                intent: mediaIntent,
                 onDrop: mediaDropped,
                 onConnectFailure: () => {
                     // The OpenTalk session stays up, so nothing else tells the user media is
@@ -477,13 +496,18 @@ interface LaunchOptions {
 }
 
 function launchLiveKit(access: LivekitAccess, store: AnyStore, opts: LaunchOptions): void {
+    currentMediaIntent = opts.intent;
     bringUpLiveKit(access, store, {
         ...opts,
         activate: (lk) => {
             activeLiveKit = lk;
         },
         isCurrent: (lk) => activeLiveKit === lk,
+        onIntentApplied: () => {
+            currentMediaIntent = null;
+        },
         onTerminal: () => {
+            currentMediaIntent = null;
             disconnectQuietly(releaseMedia(store));
             store.dispatch(noticeSet({
                 kind: 'error',
@@ -812,6 +836,7 @@ export function _reset(): void {
     resetSessionFlow();
     activeClient = null;
     activeLiveKit = null;
+    currentMediaIntent = null;
     activeStore = null;
     setConsentHeldMedia({mic: false, cam: false});
     stopHeartbeat();

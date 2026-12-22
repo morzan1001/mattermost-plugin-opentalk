@@ -14,12 +14,13 @@ export interface CallJoinRequest {
     action: 'start' | 'join';
 }
 
-export const JOIN_CLAIM_STORAGE_KEY = 'opentalk:join-claim:v2';
+const JOIN_CLAIM_STORAGE_KEY = 'opentalk:join-claim:v2';
 
 const CLAIM_SETTLE_MS = 80;
 
 // Covers a throttled tab processing the same broadcast after the winner already joined.
 const CLAIM_LEASE_MS = 30 * 1000;
+const CLAIM_REFRESH_MS = CLAIM_LEASE_MS / 2;
 
 interface StoredLease {
     nonce: string;
@@ -76,17 +77,15 @@ function acquireWebLock(key: string, locks: LockManager): Promise<JoinClaimHandl
                     return;
                 }
                 released = true;
-                clearTimeout(timer);
                 releaseLock();
             };
-            const timer = setTimeout(release, CLAIM_LEASE_MS);
             settle({release});
             return held;
         }).catch(() => settle(null));
     });
 }
 
-// Without Web Locks the claim is a localStorage lease kept for the same window.
+// Without Web Locks the claim is a localStorage lease renewed while held; a crashed tab's lease expires.
 async function acquireLease(key: string, storage: Storage): Promise<JoinClaimHandle | null> {
     const storageKey = joinClaimStorageKey(key);
     const now = Date.now();
@@ -109,8 +108,32 @@ async function acquireLease(key: string, storage: Storage): Promise<JoinClaimHan
     if (!winner || winner.nonce !== mine.nonce) {
         return null;
     }
+
+    let refreshTimer: number | undefined;
+    const stopRefresh = () => {
+        if (refreshTimer !== undefined) {
+            window.clearInterval(refreshTimer);
+            refreshTimer = undefined;
+        }
+    };
+    const refresh = (): boolean => {
+        try {
+            storage.setItem(storageKey, JSON.stringify({nonce: mine.nonce, at: Date.now()}));
+            return true;
+        } catch {
+            return false;
+        }
+    };
+    refreshTimer = window.setInterval(() => {
+        const current = readLease(storage, storageKey);
+        if (!current || current.nonce !== mine.nonce || !refresh()) {
+            stopRefresh();
+        }
+    }, CLAIM_REFRESH_MS);
+
     return {
         release: () => {
+            stopRefresh();
             try {
                 const current = readLease(storage, storageKey);
                 if (current?.nonce === mine.nonce) {
@@ -124,8 +147,8 @@ async function acquireLease(key: string, storage: Storage): Promise<JoinClaimHan
 }
 
 // Every tab receives the request, so the claim is keyed by the requested room/channel and
-// held for a lease that covers late delivery; a newer command uses its own key.
-export async function claimJoinRequest(key: string = '', storage: Storage = window.localStorage): Promise<boolean> {
+// held for the call's lifetime; a newer command uses its own key.
+export async function claimJoinRequest(key: string, storage: Storage = window.localStorage): Promise<boolean> {
     const locks = typeof navigator === 'undefined' ? undefined : navigator.locks;
     const handle = locks ? await acquireWebLock(key, locks) : await acquireLease(key, storage);
     if (!handle) {
@@ -153,11 +176,14 @@ export async function handleCallJoinRequest(request: CallJoinRequest, store: Sto
     if (isPopoutWindow()) {
         return;
     }
+    const key = joinRequestKey(request.channel_id, request.room_id);
     if (activeConferenceRoomID() === request.room_id) {
         window.focus();
+
+        // An in-call tab still blocks a late tab after its earlier claim expired.
+        await claimJoinRequest(key);
         return;
     }
-    const key = joinRequestKey(request.channel_id, request.room_id);
     if (!(await claimJoinRequest(key))) {
         return;
     }
@@ -165,10 +191,12 @@ export async function handleCallJoinRequest(request: CallJoinRequest, store: Sto
     try {
         joined = await joinRequestedConference(request.room_id, request.channel_id, store);
     } catch (e: unknown) {
-        releaseJoinClaim(key);
+        if (activeConferenceRoomID() !== request.room_id) {
+            releaseJoinClaim(key);
+        }
         throw e;
     }
-    if (!joined) {
+    if (!joined && activeConferenceRoomID() !== request.room_id) {
         releaseJoinClaim(key);
     }
 }
