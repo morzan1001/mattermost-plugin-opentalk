@@ -651,6 +651,8 @@ func (s *Service) notifyStarted(ch *model.Channel, host *model.User, am *store.A
 		ringing = append(ringing, r)
 	}
 
+	// Same RungAt on both scopes and on duplicate deliveries, so clients can collapse one ring.
+	payload["rung_at"] = am.RungAt.UnixMilli()
 	// Both scopes, because either alone has cluster and cache cases in which Mattermost drops the event.
 	s.API.PublishWebSocketEvent("incoming_call", payload, &model.WebsocketBroadcast{ChannelId: am.ChannelID, OmitUsers: omit})
 	ids := make([]string, 0, len(ringing))

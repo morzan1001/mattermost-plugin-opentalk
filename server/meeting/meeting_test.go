@@ -54,6 +54,8 @@ func TestCreate_RingsADirectCallAndStartsTheHost(t *testing.T) {
 	assert.True(t, rings[0].broadcast.OmitUsers["host"], "the host must not ring in its own other sessions")
 	assert.Equal(t, "bob", rings[1].broadcast.UserId)
 	assert.Equal(t, am.PostID, rings[1].payload["post_id"])
+	assert.Equal(t, am.RungAt.UnixMilli(), rings[0].payload["rung_at"])
+	assert.Equal(t, rings[0].payload["rung_at"], rings[1].payload["rung_at"], "both scopes carry the same ring id")
 	require.Len(t, e.api.pushes, 1)
 	assert.Equal(t, "bob", e.api.pushes[0].userID)
 	assert.Equal(t, "Anruf von Alice Tester", e.api.pushes[0].push.Message, "pushes use the recipient's locale")
@@ -244,6 +246,39 @@ func TestCreate_HostRingsAgainOncePerRingAndSkipsWhoAnswered(t *testing.T) {
 	_, err = e.svc.Create(ctx, "gm", "host", deviceSecret)
 	require.ErrorIs(t, err, store.ErrMeetingAlreadyActive)
 	assert.Len(t, e.api.eventsNamed("incoming_call"), 2, "no second ring while the first one still rings")
+}
+
+func TestCreate_RingAgainChangesRungAt(t *testing.T) {
+	e := newEnv(t)
+	seeded := e.seed(t, "dm", nil)
+
+	_, err := e.svc.Create(ctx, "dm", "host", deviceSecret)
+	require.ErrorIs(t, err, store.ErrMeetingAlreadyActive)
+
+	first := e.api.eventsNamed("incoming_call")
+	require.Len(t, first, 2)
+	firstRungAt := first[0].payload["rung_at"]
+	assert.Equal(t, e.stored(t, "dm").RungAt.UnixMilli(), firstRungAt)
+	assert.NotEqual(t, seeded.RungAt.UnixMilli(), firstRungAt)
+
+	am, raw, err := e.svc.Store.LoadActiveMeetingRaw(encKey, "dm")
+	require.NoError(t, err)
+	am.RungAt = time.Now().UTC().Add(-2 * ringDuration)
+	saved, err := e.svc.Store.SaveActiveMeetingCAS(encKey, am, raw)
+	require.NoError(t, err)
+	require.True(t, saved)
+	time.Sleep(2 * time.Millisecond)
+
+	_, err = e.svc.Create(ctx, "dm", "host", deviceSecret)
+	require.ErrorIs(t, err, store.ErrMeetingAlreadyActive)
+
+	all := e.api.eventsNamed("incoming_call")
+	require.Len(t, all, 4)
+	assert.Equal(t, all[0].payload["rung_at"], all[1].payload["rung_at"])
+	assert.Equal(t, all[2].payload["rung_at"], all[3].payload["rung_at"])
+	secondRungAt := all[2].payload["rung_at"]
+	assert.Equal(t, e.stored(t, "dm").RungAt.UnixMilli(), secondRungAt)
+	assert.NotEqual(t, firstRungAt, secondRungAt, "a genuine re-ring gets a new ring id")
 }
 
 func TestCreate_ReplacesARecordItCannotDecrypt(t *testing.T) {
