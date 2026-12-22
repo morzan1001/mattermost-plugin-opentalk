@@ -2,7 +2,7 @@ import type React from 'react';
 import {useEffect, useRef, useState} from 'react';
 import {useDispatch, useSelector, useStore} from 'react-redux';
 
-import {apiURL, dismissIncomingCall} from '../../client/rest';
+import {apiURL, dismissIncomingCall, type DismissReason} from '../../client/rest';
 import {startConferenceConnection} from '../../conference/controller';
 import {useEscapeLayer} from '../../hooks/use_escape_layer';
 import {useRingDeadline} from '../../hooks/use_ring_deadline';
@@ -86,7 +86,7 @@ const IncomingCallModal: React.FC = () => {
         setAvatarError(false);
     }
 
-    const onDecline = async () => {
+    const dismiss = async (reason: DismissReason) => {
         if (!call) {
             return;
         }
@@ -94,7 +94,7 @@ const IncomingCallModal: React.FC = () => {
         ringtone.stop();
         dispatch(incomingCallDismissed({channelID: call.channelID}));
         try {
-            await dismissIncomingCall(call.channelID, call.roomID);
+            await dismissIncomingCall(call.channelID, call.roomID, reason);
         } catch (e) {
             // eslint-disable-next-line no-console
             console.warn('[opentalk] dismiss failed:', (e as Error).message);
@@ -106,6 +106,7 @@ const IncomingCallModal: React.FC = () => {
             dispatch(incomingCallCleared({channelID: call.channelID, roomID: call.roomID}));
         }, 250);
     };
+    const onDecline = () => dismiss('declined');
 
     const onAccept = async () => {
         if (!call) {
@@ -146,7 +147,7 @@ const IncomingCallModal: React.FC = () => {
         if (answered && call) {
             dispatch(incomingCallCleared({channelID: call.channelID, roomID: call.roomID}));
         } else {
-            onDecline();
+            dismiss('timeout');
         }
     });
 

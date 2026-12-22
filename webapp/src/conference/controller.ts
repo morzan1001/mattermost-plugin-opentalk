@@ -17,7 +17,7 @@ import {
     stopLocalScreenShare,
 } from './local_media';
 import {commandErrorMessage, endedNotice, reportFailure, reportJoinFailure, reportMediaFailure} from './notices';
-import {cancelRejoin, noteDrop, rejoinTarget, reportDropsExhausted, resetDrops, retryFailedCall, startRejoin, teardownSessionAction, type RejoinTarget} from './rejoin';
+import {cancelRejoin, clearFailedOffer, noteDrop, rejoinTarget, reportDropsExhausted, resetDrops, retryFailedCall, startRejoin, teardownSessionAction, type RejoinTarget} from './rejoin';
 import {clearOutgoingRing, leaveEndedMeetingFlow, resetSessionFlow, syncOutgoingRing, terminalCloseActions} from './session_flow';
 import {JoinCancelledError, SessionEndedError, type LivekitAccess} from './signaling/conference_room';
 import type {Participant} from './signaling/modules/core';
@@ -196,12 +196,13 @@ export async function startConferenceConnection(
     store: AnyStore,
     signalingURL?: string,
 ): Promise<void> {
-    // A manual join supersedes an in-flight rejoin; its client must be torn
-    // down first or the join below would silently no-op.
+    // A manual join supersedes an in-flight rejoin and any retry offer of an earlier one; the
+    // rejoin's client must be torn down first or the join below would silently no-op.
     const rejoining = selectReconnectAttempt(store.getState()) > 0;
     cancelPendingRejoin();
     resetDrops();
     store.dispatch(setReconnectAttempt(0));
+    clearFailedOffer(store);
     if (rejoining && activeClient) {
         await tearDownActiveConference();
     }
@@ -419,7 +420,10 @@ async function establishConference(
             return;
         }
         const actions = terminalCloseActions(store, {reason: data.reason, channelID, roomID, initiatedEnd: endingRoomID === roomID});
-        tearDownActiveConference().finally(() => actions.forEach((action) => store.dispatch(action)));
+
+        // Teardown resets the session before its first await; these land before a later meeting_ended outcome notice.
+        tearDownActiveConference();
+        actions.forEach((action) => store.dispatch(action));
     });
 
     // A rejoin attempt keeps the session in reconnecting until it succeeds or the loop gives up.

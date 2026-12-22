@@ -205,8 +205,9 @@ import {endMeeting, getOrCreateDeviceSecret, heartbeat, joinMeeting, RestError} 
 import pluginReducer from '../store/reducer';
 import {activeMeetingStarted} from '../store/slice_active_meetings';
 import {incomingCallReceived, INCOMING_CALL_FRESHNESS_MS} from '../store/slice_incoming_calls';
+import {noticeSet} from '../store/slice_notice';
 import {sessionReducer, setAudioBlocked, setCamEnabled, setExpanded, setPinnedParticipant, setScreenSharePermitted} from '../store/slice_session';
-import {selectActiveMeetingsByChannelID, selectDirectCallOutcome, selectIncomingCallsByChannelID, selectIsOutgoingCallRinging, selectKickedFrom, selectReconnect, selectReconnectFailed, selectSession} from '../util/selectors';
+import {selectActiveMeetingsByChannelID, selectDirectCallOutcome, selectIncomingCallsByChannelID, selectIsOutgoingCallRinging, selectKickedFrom, selectNotice, selectReconnect, selectReconnectFailed, selectSession} from '../util/selectors';
 
 const helpers = require('./controller.test.helpers');
 
@@ -888,7 +889,7 @@ describe('auto rejoin', () => {
         expect(c().connect).toHaveBeenLastCalledWith('room-1', 'ch-1', expect.any(String), 'device-secret-xyz', undefined);
     });
 
-    it('clears the retry offer when the meeting ends or the user joins something else', async () => {
+    it('clears the retry offer when the meeting ends', async () => {
         const store = makePluginStore();
         startConferenceConnection('room-1', 'ch-1', 'Alice', store);
         await Promise.resolve();
@@ -909,6 +910,44 @@ describe('auto rejoin', () => {
 
         expect(selectReconnectFailed(store.getState())).toBeNull();
         expect(dispatched).toContainEqual({type: 'opentalk/session/reconnect_failed_cleared'});
+        expect(dispatched).toContainEqual({type: 'opentalk/notice/cleared'});
+    });
+
+    it('clears a give-up retry offer and its notice when the user joins another call manually', async () => {
+        const store = makePluginStore();
+        startConferenceConnection('room-1', 'ch-1', 'Alice', store);
+        await Promise.resolve();
+        c().trigger('connected', joinedEvent());
+        await Promise.resolve();
+        helpers.reg.clientConnectFactory = (): Promise<void> => Promise.reject(new SignalingError('server down'));
+
+        c().trigger('closed', {recoverable: true});
+        await flush();
+        for (let i = 0; i < 4; i++) {
+            // eslint-disable-next-line no-await-in-loop
+            await advanceAndFlush(5000);
+        }
+        expect(selectReconnectFailed(store.getState())?.roomID).toBe('room-1');
+        expect(selectNotice(store.getState()).action).toBe('rejoin');
+
+        helpers.reg.clientConnectFactory = null;
+        startConferenceConnection('room-2', 'ch-2', 'Alice', store);
+        await flush();
+
+        expect(selectReconnectFailed(store.getState())).toBeNull();
+        expect(selectNotice(store.getState()).message).toBeNull();
+        expect(c().connect).toHaveBeenLastCalledWith('room-2', 'ch-2', 'Alice', 'device-secret-xyz', undefined);
+    });
+
+    it('drops a stale rejoin notice when retry is clicked after the offer is gone', () => {
+        const store = makePluginStore();
+        setActiveStore(store);
+        store.dispatch(noticeSet({kind: 'error', message: 'Could not restore the call connection', action: 'rejoin'}));
+        dispatched = [];
+
+        retryFailedConference();
+
+        expect(selectNotice(store.getState()).message).toBeNull();
         expect(dispatched).toContainEqual({type: 'opentalk/notice/cleared'});
     });
 
@@ -2872,6 +2911,33 @@ describe('DM outgoing ring and outcome', () => {
             kind: 'info',
             message: 'Bob B declined the call',
         });
+    });
+
+    it('keeps a declined outcome notice when the in-band close tore the call down first', async () => {
+        const store = makeEntityStore({id: 'dm-1', type: 'D', name: 'u1__u2'});
+        startConferenceConnection('room-1', 'dm-1', 'Alice', store);
+        await Promise.resolve();
+        c().trigger('connected', joinedEvent({isRoomOwner: true}));
+
+        // The socket teardown outlives the in-band close, so meeting_ended arrives while it is still pending.
+        let finishLeave!: () => void;
+        c().leave = jest.fn(() => new Promise<void>((resolve) => {
+            finishLeave = resolve;
+        }));
+        dispatched = [];
+
+        c().trigger('closed', {recoverable: false, reason: 'room_deleted'});
+        leaveEndedMeeting('room-1', {outcome: 'declined', declinedUserIDs: ['u2']});
+        finishLeave();
+        await Promise.resolve();
+        await Promise.resolve();
+
+        expect(dispatched.filter((a) => a.type === 'opentalk/notice/set').map((a) => a.payload?.message)).toEqual([
+            'The call has ended',
+            'Bob B declined the call',
+        ]);
+        expect(selectDirectCallOutcome(store.getState())).toMatchObject({outcome: 'declined', declinedUserIDs: ['u2']});
+        expect(selectSession(store.getState()).status).toBe('idle');
     });
 });
 

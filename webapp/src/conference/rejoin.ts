@@ -147,23 +147,30 @@ export function reportDropsExhausted(store: AnyStore, channelID: string, roomID:
     }));
 }
 
-// The meeting of a call whose rejoin gave up ended elsewhere; its retry offer is stale.
-export function clearFailedOfferForRoom(store: AnyStore, roomID: string): void {
-    if (selectReconnectFailed(store.getState())?.roomID !== roomID) {
-        return;
+// A give-up retry offer and its rejoin notice are stale once the call ended or the user joined another.
+export function clearFailedOffer(store: AnyStore): void {
+    if (selectReconnectFailed(store.getState())) {
+        store.dispatch(reconnectFailureCleared());
     }
-    store.dispatch(reconnectFailureCleared());
     if (selectNotice(store.getState()).action === 'rejoin') {
         store.dispatch(noticeCleared());
     }
 }
 
+// The meeting of a call whose rejoin gave up ended elsewhere; its retry offer is stale.
+export function clearFailedOfferForRoom(store: AnyStore, roomID: string): void {
+    if (selectReconnectFailed(store.getState())?.roomID !== roomID) {
+        return;
+    }
+    clearFailedOffer(store);
+}
+
 // Starts the call whose rejoin gave up again, when one is offered.
 export function retryFailedCall(store: AnyStore, start: (roomID: string, channelID: string) => void): void {
     const failed = selectReconnectFailed(store.getState());
+    clearFailedOffer(store);
     if (!failed) {
         return;
     }
-    store.dispatch(noticeCleared());
     start(failed.roomID, failed.channelID);
 }
