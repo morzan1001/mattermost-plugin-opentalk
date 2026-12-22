@@ -1,5 +1,5 @@
 import type React from 'react';
-import {useId} from 'react';
+import {useEffect, useId, useLayoutEffect, useRef} from 'react';
 import ReactDOM from 'react-dom';
 import {useSelector} from 'react-redux';
 
@@ -11,6 +11,7 @@ import {useOverlayRoot} from '../../hooks/use_overlay_root';
 import {useT} from '../../util/i18n';
 import {selectIsHost, selectSessionStatus, selectWaitingParticipants} from '../../util/selectors';
 import {useWaitingRoomPlacement} from '../incoming_call_modal/floating';
+import {clearWaitingRectVars, publishWaitingRect, type OverlayRect} from '../incoming_call_modal/overlay_layout';
 
 const WaitingRoomCard: React.FC<{participants: WaitingParticipant[]}> = ({participants}) => {
     const t = useT();
@@ -18,9 +19,34 @@ const WaitingRoomCard: React.FC<{participants: WaitingParticipant[]}> = ({partic
     const placement = useWaitingRoomPlacement();
     const hintId = useId();
     const count = participants.length;
+    const panelRef = useRef<HTMLDivElement | null>(null);
+    const publishedRef = useRef<OverlayRect | null>(null);
+
+    // The ring stack reserves the panel's live box so a coexisting switch prompt stays clear.
+    useLayoutEffect(() => {
+        const panel = panelRef.current;
+        const rect = panel?.getBoundingClientRect() ?? null;
+        const next = rect && rect.width > 0 && rect.height > 0 ? {
+            left: rect.left,
+            right: rect.right,
+            top: rect.top,
+            bottom: rect.bottom,
+        } : null;
+        const prev = publishedRef.current;
+        if (!prev && !next) {
+            return;
+        }
+        if (prev && next && prev.left === next.left && prev.right === next.right && prev.top === next.top && prev.bottom === next.bottom) {
+            return;
+        }
+        publishedRef.current = next;
+        publishWaitingRect(document.documentElement.style, next);
+    });
+    useEffect(() => () => clearWaitingRectVars(document.documentElement.style), []);
 
     return ReactDOM.createPortal(
         <div
+            ref={panelRef}
             data-testid='waiting-room-panel'
             role='region'
             aria-label={t({de: 'Warteraum', en: 'Waiting room'})}

@@ -1,6 +1,6 @@
 import {noticeStackPlacement, type NoticeStackInput} from './placement';
 
-import {WIDGET_HEADER_HEIGHT, type WidgetAnchor} from '../incoming_call_modal/floating';
+import {WIDGET_HEADER_HEIGHT, type WidgetAnchor} from '../incoming_call_modal/overlay_layout';
 
 const DESKTOP_COLUMN = {left: 329, width: 251, host: 'channel' as const};
 const MOBILE_COLUMN = {left: 0, width: 600, host: 'channel' as const};
@@ -19,7 +19,7 @@ function input(overrides: Partial<NoticeStackInput>): NoticeStackInput {
         viewportHeight: 700,
         column: DESKTOP_COLUMN,
         widget: null,
-        toastHosted: false,
+        toastVisible: false,
         ...overrides,
     };
 }
@@ -45,7 +45,7 @@ describe('noticeStackPlacement', () => {
             viewportHeight: 460,
             column: MOBILE_COLUMN,
             widget,
-            toastHosted: true,
+            toastVisible: true,
         }));
 
         expect(placement.mode).toBe('above');
@@ -59,7 +59,7 @@ describe('noticeStackPlacement', () => {
             viewportHeight: 460,
             column: MOBILE_COLUMN,
             widget: MOBILE_WIDGET,
-            toastHosted: true,
+            toastVisible: true,
         }));
 
         const widgetBottomEdge = 460 - MOBILE_WIDGET.bottom;
@@ -79,7 +79,7 @@ describe('noticeStackPlacement', () => {
             viewportWidth: 1024,
             viewportHeight: 700,
             column: DESKTOP_COLUMN,
-            toastHosted: false,
+            toastVisible: false,
             widget: {left: 345, bottom: 372, width: 219, height: 220, gap: 8},
         },
         {
@@ -87,7 +87,7 @@ describe('noticeStackPlacement', () => {
             viewportWidth: 600,
             viewportHeight: 460,
             column: MOBILE_COLUMN,
-            toastHosted: true,
+            toastVisible: true,
             widget: {left: 16, bottom: 127, width: 500, height: 209, gap: 8},
         },
         {
@@ -95,16 +95,16 @@ describe('noticeStackPlacement', () => {
             viewportWidth: 600,
             viewportHeight: 460,
             column: MOBILE_COLUMN,
-            toastHosted: true,
+            toastVisible: true,
             widget: {left: 16, bottom: 127, width: 568, height: 209, gap: 8},
         },
-    ])('places the full column below the widget when $case', ({viewportWidth, viewportHeight, column, toastHosted, widget}) => {
+    ])('places the full column below the widget when $case', ({viewportWidth, viewportHeight, column, toastVisible, widget}) => {
         const placement = noticeStackPlacement(input({
             viewportWidth,
             viewportHeight,
             column,
             widget,
-            toastHosted,
+            toastVisible,
         }));
 
         const widgetBottomEdge = viewportHeight - widget.bottom;
@@ -125,7 +125,7 @@ describe('noticeStackPlacement', () => {
             viewportHeight: 460,
             column: MOBILE_COLUMN,
             widget,
-            toastHosted: true,
+            toastVisible: true,
         }));
 
         expect(placement.mode).toBe('side');
@@ -143,7 +143,7 @@ describe('noticeStackPlacement', () => {
             viewportHeight: 460,
             column: {left: 0, width: 800, host: 'channel'},
             widget,
-            toastHosted: true,
+            toastVisible: true,
         }));
 
         expect(placement.mode).toBe('side');
@@ -159,7 +159,7 @@ describe('noticeStackPlacement', () => {
             viewportHeight: 460,
             column: MOBILE_COLUMN,
             widget,
-            toastHosted: true,
+            toastVisible: true,
         }));
 
         expect(placement.mode).toBe('below');
@@ -176,7 +176,7 @@ describe('noticeStackPlacement', () => {
             viewportHeight: 460,
             column: MOBILE_COLUMN,
             widget,
-            toastHosted: true,
+            toastVisible: true,
         }));
 
         const widgetTop = 460 - widget.bottom - widget.height;
@@ -195,18 +195,18 @@ describe('noticeStackPlacement', () => {
             viewportHeight: 130,
             column: MOBILE_COLUMN,
             widget,
-            toastHosted: true,
+            toastVisible: true,
         }));
 
         expect(placement.top).toBeLessThanOrEqual(130 - placement.bottom);
     });
 
     it.each([
-        {viewportWidth: 1024, viewportHeight: 700, column: DESKTOP_COLUMN, toastHosted: false, top: 108},
-        {viewportWidth: 1024, viewportHeight: 700, column: DESKTOP_COLUMN, toastHosted: true, top: 150},
-        {viewportWidth: 600, viewportHeight: 460, column: MOBILE_COLUMN, toastHosted: false, top: 52},
-        {viewportWidth: 600, viewportHeight: 460, column: MOBILE_COLUMN, toastHosted: true, top: 94},
-        {viewportWidth: 600, viewportHeight: 460, column: {left: 0, width: 600, host: 'rhs' as const}, toastHosted: true, top: 64},
+        {viewportWidth: 1024, viewportHeight: 700, column: DESKTOP_COLUMN, toastVisible: false, top: 108},
+        {viewportWidth: 1024, viewportHeight: 700, column: DESKTOP_COLUMN, toastVisible: true, top: 150},
+        {viewportWidth: 600, viewportHeight: 460, column: MOBILE_COLUMN, toastVisible: false, top: 52},
+        {viewportWidth: 600, viewportHeight: 460, column: MOBILE_COLUMN, toastVisible: true, top: 94},
+        {viewportWidth: 600, viewportHeight: 460, column: {left: 0, width: 600, host: 'rhs' as const}, toastVisible: true, top: 64},
     ])('places the stack top at $top below the headers for the $viewportWidth px layout', (scenario) => {
         const placement = noticeStackPlacement(input(scenario));
         expect(placement.top).toBe(scenario.top);

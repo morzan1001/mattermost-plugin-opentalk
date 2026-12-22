@@ -1,21 +1,6 @@
 import type {ChannelColumn} from '../../hooks/use_channel_column';
-import type {WidgetAnchor} from '../incoming_call_modal/floating';
-import {WIDGET_HEADER_HEIGHT} from '../incoming_call_modal/floating';
-
-const GLOBAL_HEADER_HEIGHT = 44;
-const CHANNEL_HEADER_MAX_HEIGHT = 56;
-const MOBILE_BREAKPOINT = 768;
-const MOBILE_TOP_INSET = GLOBAL_HEADER_HEIGHT + 8;
-const GAP = 8;
-const TOAST_HEIGHT = 32;
-const TOAST_MARGIN = 10;
-const TOAST_BAND = TOAST_MARGIN + TOAST_HEIGHT;
-
-// One single-line banner: a 20px line, 12px padding above and below, and a 1px border.
-const MIN_BANNER_HEIGHT = 46;
-
-// A 200px message needs the stack's 16px padding, the banner's 24px padding and its 2px borders.
-const MIN_SIDE_WIDTH = 242;
+import type {WidgetAnchor} from '../incoming_call_modal/overlay_layout';
+import {GAP, MIN_BANNER_HEIGHT, MIN_SIDE_WIDTH, WIDGET_HEADER_HEIGHT, noticeTopInset} from '../incoming_call_modal/overlay_layout';
 
 type NoticeStackMode = 'above' | 'side' | 'below' | 'over';
 
@@ -32,21 +17,13 @@ export interface NoticeStackInput {
     viewportHeight: number;
     column: ChannelColumn | null;
     widget: WidgetAnchor | null;
-    toastHosted: boolean;
-}
-
-function topInset({viewportWidth, column, toastHosted}: NoticeStackInput): number {
-    if (column?.host === 'rhs') {
-        return CHANNEL_HEADER_MAX_HEIGHT + GAP;
-    }
-    const base = viewportWidth <= MOBILE_BREAKPOINT ? MOBILE_TOP_INSET : GLOBAL_HEADER_HEIGHT + CHANNEL_HEADER_MAX_HEIGHT + GAP;
-    return base + (toastHosted ? TOAST_BAND : 0);
+    toastVisible: boolean;
 }
 
 export function noticeStackPlacement(input: NoticeStackInput): NoticeStackPlacement {
     const {viewportHeight, column, widget} = input;
     const bottom = GAP;
-    const top = Math.min(topInset(input), viewportHeight - bottom);
+    const top = Math.min(noticeTopInset(input.viewportWidth, column, input.toastVisible), viewportHeight - bottom);
     const boundsLeft = column ? column.left : 0;
     const boundsWidth = column ? column.width : input.viewportWidth;
     const boundsRight = boundsLeft + boundsWidth;

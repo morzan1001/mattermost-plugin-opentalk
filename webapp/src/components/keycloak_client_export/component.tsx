@@ -60,7 +60,10 @@ const KeycloakClientExport: React.FC<AdminConsoleCustomSettingProps> = ({id, con
     };
 
     return (
-        <div style={{display: 'flex', flexDirection: 'column', alignItems: 'flex-start', gap: 12}}>
+        <div
+            className='ot-surface'
+            style={{display: 'flex', flexDirection: 'column', alignItems: 'flex-start', gap: 12}}
+        >
             <div style={{alignSelf: 'stretch'}}>
                 <label
                     id={`${id}-controller-label`}
@@ -72,7 +75,7 @@ const KeycloakClientExport: React.FC<AdminConsoleCustomSettingProps> = ({id, con
                 {/* Mattermost's setting title is a second label for this id; aria-labelledby keeps it out of the field's name. */}
                 <input
                     id={id}
-                    className='form-control'
+                    className='form-control ot-form-control'
                     type='text'
                     value={controllerInput}
                     onChange={(e) => setControllerInput(e.target.value)}

@@ -64,17 +64,27 @@ function FallbackTooltip({title, hint, shortcut, placement = 'top', disabled, ch
     const [hovered, setHovered] = useState(false);
     const [hoveredReady, setHoveredReady] = useState(false);
     const [focused, setFocused] = useState(false);
+    const [prevDisabled, setPrevDisabled] = useState(disabled);
     const tooltipRef = useRef<HTMLDivElement>(null);
 
     const shown = !disabled && (focused || hoveredReady);
 
+    if (prevDisabled !== disabled) {
+        setPrevDisabled(disabled);
+        if (disabled) {
+            setFocused(false);
+            setHovered(false);
+            setHoveredReady(false);
+        }
+    }
+
     useEffect(() => {
-        if (!hovered) {
+        if (disabled || !hovered) {
             return undefined;
         }
         const timer = window.setTimeout(() => setHoveredReady(true), HOVER_DELAY);
         return () => window.clearTimeout(timer);
-    }, [hovered]);
+    }, [disabled, hovered]);
 
     useEffect(() => {
         if (!shown) {
@@ -121,10 +131,6 @@ function FallbackTooltip({title, hint, shortcut, placement = 'top', disabled, ch
         tipEl.style.top = `${Math.min(Math.max(MARGIN, top), maxTop)}px`;
         tipEl.style.visibility = 'visible';
     }, [shown, placement, triggerEl]);
-
-    if (disabled) {
-        return children;
-    }
 
     const childProps = children.props as TriggerProps;
     const describedBy = shown ? [childProps['aria-describedby'], id].filter(Boolean).join(' ') : childProps['aria-describedby'];

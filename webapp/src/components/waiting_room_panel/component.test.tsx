@@ -11,6 +11,7 @@ import WaitingRoomPanel from './component';
 
 import {admitAllWaiting, admitParticipant} from '../../conference/controller';
 import {PLUGIN_STATE_KEY} from '../../util/selectors';
+import {clearWaitingRectVars, publishNoticeRect, publishToastRect} from '../incoming_call_modal/overlay_layout';
 
 const waiting = [
     {id: 'g1', displayName: 'Guest One'},
@@ -47,6 +48,9 @@ afterEach(() => {
     for (const name of ['--ot-widget-left', '--ot-widget-bottom', '--ot-widget-width', '--ot-widget-height', '--ot-widget-gap']) {
         style.removeProperty(name);
     }
+    publishNoticeRect(style, null);
+    publishToastRect(style, null);
+    clearWaitingRectVars(style);
 });
 
 function setWidgetVars(vars: {left: number; bottom: number; width: number; height: number; gap: number}) {
@@ -145,6 +149,82 @@ describe('WaitingRoomPanel', () => {
         try {
             renderPanel({});
             expect(screen.getByTestId('waiting-room-panel')).toHaveStyle({left: '16px', bottom: '16px', width: '320px', maxHeight: '356px'});
+        } finally {
+            Object.defineProperty(window, 'innerWidth', {value: 1024, configurable: true});
+            Object.defineProperty(window, 'innerHeight', {value: 768, configurable: true});
+        }
+    });
+
+    it('publishes its live box for the ring stack and clears it on unmount', () => {
+        const rectSpy = jest.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue({
+            left: 384,
+            right: 584,
+            top: 149,
+            bottom: 348,
+            width: 200,
+            height: 199,
+            x: 384,
+            y: 149,
+            toJSON: () => ({}),
+        } as DOMRect);
+        try {
+            const {unmount} = renderPanel({});
+            const style = document.documentElement.style;
+            expect(style.getPropertyValue('--ot-waiting-left')).toBe('384px');
+            expect(style.getPropertyValue('--ot-waiting-right')).toBe('584px');
+            expect(style.getPropertyValue('--ot-waiting-top')).toBe('149px');
+            expect(style.getPropertyValue('--ot-waiting-bottom')).toBe('348px');
+
+            unmount();
+            expect(style.getPropertyValue('--ot-waiting-left')).toBe('');
+            expect(style.getPropertyValue('--ot-waiting-bottom')).toBe('');
+        } finally {
+            rectSpy.mockRestore();
+        }
+    });
+
+    it('stays clear of a visible notice column at 600x460', () => {
+        Object.defineProperty(window, 'innerWidth', {value: 600, configurable: true});
+        Object.defineProperty(window, 'innerHeight', {value: 460, configurable: true});
+        setWidgetVars({left: 16, bottom: 112, width: 360, height: 116, gap: 8});
+        publishNoticeRect(document.documentElement.style, {left: 0, right: 600, top: 94, bottom: 140});
+        try {
+            renderPanel({});
+            const panel = screen.getByTestId('waiting-room-panel');
+            expect(panel).toHaveStyle({left: '384px', bottom: '112px', width: '200px', maxHeight: '200px'});
+            expect(460 - 112 - 200).toBeGreaterThanOrEqual(140 + 8);
+        } finally {
+            Object.defineProperty(window, 'innerWidth', {value: 1024, configurable: true});
+            Object.defineProperty(window, 'innerHeight', {value: 768, configurable: true});
+        }
+    });
+
+    it('uses the free band above a below-widget notice instead of collapsing at 600x460', () => {
+        Object.defineProperty(window, 'innerWidth', {value: 600, configurable: true});
+        Object.defineProperty(window, 'innerHeight', {value: 460, configurable: true});
+        setWidgetVars({left: 16, bottom: 127, width: 500, height: 209, gap: 8});
+        publishNoticeRect(document.documentElement.style, {left: 0, right: 600, top: 341, bottom: 387});
+        try {
+            renderPanel({});
+            const panel = screen.getByTestId('waiting-room-panel');
+            expect(panel).toHaveStyle({left: '16px', bottom: '127px', width: '320px', maxHeight: '245px'});
+            expect(460 - 127).toBeLessThanOrEqual(341 - 8);
+        } finally {
+            Object.defineProperty(window, 'innerWidth', {value: 1024, configurable: true});
+            Object.defineProperty(window, 'innerHeight', {value: 768, configurable: true});
+        }
+    });
+
+    it('stays clear of a visible hosted channel toast at 600x460', () => {
+        Object.defineProperty(window, 'innerWidth', {value: 600, configurable: true});
+        Object.defineProperty(window, 'innerHeight', {value: 460, configurable: true});
+        setWidgetVars({left: 16, bottom: 112, width: 360, height: 116, gap: 8});
+        publishToastRect(document.documentElement.style, {left: 0, right: 600, top: 62, bottom: 94});
+        try {
+            renderPanel({});
+            const panel = screen.getByTestId('waiting-room-panel');
+            expect(panel).toHaveStyle({left: '384px', bottom: '112px', width: '200px', maxHeight: '246px'});
+            expect(460 - 112 - 246).toBeGreaterThanOrEqual(94 + 8);
         } finally {
             Object.defineProperty(window, 'innerWidth', {value: 1024, configurable: true});
             Object.defineProperty(window, 'innerHeight', {value: 768, configurable: true});

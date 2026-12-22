@@ -1,5 +1,5 @@
 import type {ReactElement} from 'react';
-import {useEffect, useState} from 'react';
+import {useEffect, useLayoutEffect, useRef, useState} from 'react';
 import {useDispatch, useSelector, useStore} from 'react-redux';
 
 import './component.css';
@@ -25,6 +25,7 @@ import {
     selectSessionStatus,
 } from '../../util/selectors';
 import {callEntryBlockText} from '../channel_header_button/action';
+import {clearToastRectVars, publishToastRect, type OverlayRect} from '../incoming_call_modal/overlay_layout';
 import {Icon} from '../ui/icon';
 import {announce} from '../ui/live_region';
 import {Tooltip} from '../ui/tooltip';
@@ -94,6 +95,34 @@ function ChannelCallToast({inline = false}: {inline?: boolean}): ReactElement | 
         }
     }, [announcement]);
 
+    const toastRef = useRef<HTMLDivElement | null>(null);
+    const publishedRef = useRef<OverlayRect | null>(null);
+
+    // The hosted toast renders outside the notice column, so overlays need its live box to stay clear of it.
+    useLayoutEffect(() => {
+        if (inline) {
+            return;
+        }
+        const rect = toastRef.current?.getBoundingClientRect() ?? null;
+        const next = rect && rect.width > 0 && rect.height > 0 ? {
+            left: rect.left,
+            right: rect.right,
+            top: rect.top,
+            bottom: rect.bottom,
+        } : null;
+        const prev = publishedRef.current;
+        if (!prev && !next) {
+            return;
+        }
+        if (prev && next && prev.left === next.left && prev.right === next.right && prev.top === next.top && prev.bottom === next.bottom) {
+            return;
+        }
+        publishedRef.current = next;
+        publishToastRect(document.documentElement.style, next);
+    });
+
+    useEffect(() => () => clearToastRectVars(document.documentElement.style), []);
+
     if (hidden || !meeting) {
         return null;
     }
@@ -140,6 +169,7 @@ function ChannelCallToast({inline = false}: {inline?: boolean}): ReactElement | 
 
     return (
         <div
+            ref={inline ? undefined : toastRef}
             data-testid='channel-call-toast'
             className={inline ? 'ot-channel-toast ot-channel-toast--inline ot-surface' : 'ot-channel-toast ot-surface'}
             style={hostedStyle}

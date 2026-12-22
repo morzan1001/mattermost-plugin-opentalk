@@ -73,16 +73,18 @@ const MeetingMiniBar: React.FC = () => {
 
     // The minimum width is the control row's natural scrollWidth, measured after
     // layout. Anything smaller squishes buttons; anything larger leaves an empty stripe.
-    const [measuredMinWidth, setMeasuredMinWidth] = useState(0);
+    const [measuredMinWidths, setMeasuredMinWidths] = useState({compact: 0, nonCompact: 0});
 
     const rowRef = useCallback((row: HTMLDivElement | null) => {
         if (!row) {
             return undefined;
         }
         const measure = () => {
-            if (row.scrollWidth > 0) {
-                setMeasuredMinWidth(row.scrollWidth);
+            if (row.scrollWidth <= 0) {
+                return;
             }
+            const layout = row.querySelector('.ot-controls-bar--compact') ? 'compact' : 'nonCompact';
+            setMeasuredMinWidths((prev) => (prev[layout] === row.scrollWidth ? prev : {...prev, [layout]: row.scrollWidth}));
         };
 
         // Measure during commit so the first paint already has the final width.
@@ -98,10 +100,11 @@ const MeetingMiniBar: React.FC = () => {
     const resize = useResizable({
         storageKey: WIDGET_SIZE_KEY,
         defaultWidth: WIDGET_DEFAULT_WIDTH,
-        minWidth: measuredMinWidth,
+        minWidth: (width) => (width < WIDGET_COMPACT_BELOW ? measuredMinWidths.compact : measuredMinWidths.nonCompact),
         maxWidth: maxWidgetWidth,
     });
     const compact = resize.width < WIDGET_COMPACT_BELOW;
+    const measuredMinWidth = compact ? measuredMinWidths.compact : measuredMinWidths.nonCompact;
     const duration = useMeetingDuration(session.joinedAt);
 
     const participantsLabel = `${session.participantCount} ${t({de: 'Teilnehmer', en: session.participantCount === 1 ? 'participant' : 'participants'})}`;
@@ -137,6 +140,15 @@ const MeetingMiniBar: React.FC = () => {
     }, [announcement]);
 
     const widgetShown = session.status !== 'idle' && !session.expanded;
+
+    // This root component never unmounts, so an open leave prompt must not
+    // survive the widget disappearing (ended from outside) or minimizing.
+    useEffect(() => {
+        if (!widgetShown || isMinimized) {
+            return undefined;
+        }
+        return () => setShowLeavePrompt(false);
+    }, [widgetShown, isMinimized]);
 
     // Publish the widget corner so stacked panels (waiting room) can anchor to it.
     // No dependency array: the measured height changes with tiles, width and status rows.
