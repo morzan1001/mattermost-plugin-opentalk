@@ -61,10 +61,9 @@ const ParticipantRow: React.FC<{participantId: string}> = ({participantId}) => {
             >
                 <span
                     className='ot-participant-panel__avatar'
+                    data-initials={initialsOf(displayName)}
                     aria-hidden='true'
-                >
-                    {initialsOf(displayName)}
-                </span>
+                />
                 <span className='ot-participant-panel__name'>{label}</span>
                 {isSpeaking && (
                     <span

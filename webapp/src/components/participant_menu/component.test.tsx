@@ -1,3 +1,6 @@
+import {readFileSync} from 'fs';
+import {resolve} from 'path';
+
 import {render, screen, fireEvent} from '@testing-library/react';
 import {Provider} from 'react-redux';
 import {createStore} from 'redux';
@@ -195,6 +198,14 @@ describe('ParticipantMenu', () => {
         expect(kickItem).toHaveClass('ot-participant-menu__item--danger');
         expect(banItem).toHaveClass('ot-participant-menu__item--danger');
         expect(screen.getByTestId('participant-menu-mute-p1')).not.toHaveClass('ot-participant-menu__item--danger');
+    });
+
+    it('styles danger item states with the contrast-safe danger surface tokens', () => {
+        const css = readFileSync(resolve(__dirname, 'component.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
+        expect(css).toMatch(/\.ot-participant-menu__item--danger:hover:not\(:disabled\)\s*\{[^}]*background:\s*var\(--ot-accent-danger-bg-hover\);[^}]*color:\s*var\(--ot-accent-danger-fg\);/);
+        expect(css).toMatch(/\.ot-participant-menu__item--danger:active:not\(:disabled\)\s*\{[^}]*background:\s*var\(--ot-accent-danger-bg-active\);[^}]*color:\s*var\(--ot-accent-danger-fg\);/);
+        expect(css).toMatch(/\.ot-participant-menu__item--danger:focus-visible\s*\{[^}]*background:\s*var\(--ot-accent-danger-bg\);[^}]*color:\s*var\(--ot-accent-danger-fg\);/);
+        expect(css).not.toMatch(/--danger[^}]*var\(--error-text\)/);
     });
 
     it('omits the separator when no destructive item is offered', () => {
@@ -477,6 +488,18 @@ describe('ParticipantMenu placement', () => {
         jest.spyOn(header, 'getBoundingClientRect').mockReturnValue(rect({top: 0, bottom: 56, height: 56}));
     }
 
+    function mockPlacement(menuWidth: number, triggerBounds: Partial<DOMRect>): void {
+        jest.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function(this: HTMLElement) {
+            if (this.classList.contains('ot-participant-menu')) {
+                return rect({width: menuWidth, height: 240, right: menuWidth, bottom: 240});
+            }
+            if (this.dataset.testid === 'participant-menu-trigger-p1') {
+                return rect(triggerBounds);
+            }
+            return rect({});
+        });
+    }
+
     afterEach(() => {
         setViewport(originalWidth, originalHeight);
         jest.restoreAllMocks();
@@ -524,5 +547,41 @@ describe('ParticipantMenu placement', () => {
         const menu = screen.getByRole('menu');
         expect(parseFloat(menu.style.top)).toBeGreaterThanOrEqual(8);
         expect(parseFloat(menu.style.top) + parseFloat(menu.style.maxHeight)).toBeLessThanOrEqual(452);
+    });
+
+    it.each([
+        {locale: 'en', width: 202},
+        {locale: 'de', width: 259},
+    ])('keeps the leftmost tile menu inside the 600 px viewport ($locale, $width px)', ({locale, width}) => {
+        setViewport(600, 460);
+        jest.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockReturnValue(240);
+        mockPlacement(width, {top: 120, bottom: 144, left: 148, right: 172, width: 24, height: 24});
+        renderMenu({}, {p1: {id: 'p1', displayName: 'Alice', role: 'user', kind: 'registered', handRaised: true}}, locale);
+        openMenu();
+
+        const menu = screen.getByRole('menu');
+        const left = parseFloat(menu.style.left);
+        expect(left).toBe(148);
+        expect(left).toBeGreaterThanOrEqual(8);
+        expect(left + width).toBeLessThanOrEqual(600 - 8);
+        expect(parseFloat(menu.style.top)).toBeGreaterThanOrEqual(56);
+        expect(parseFloat(menu.style.top) + parseFloat(menu.style.maxHeight)).toBeLessThanOrEqual(460 - 8);
+    });
+
+    it.each([
+        {edge: 'left', bounds: {left: 0, right: 24}, expectedLeft: 8},
+        {edge: 'right', bounds: {left: 576, right: 600}, expectedLeft: 333},
+    ])('clamps the menu to the 8 px margin at the $edge viewport edge', ({bounds, expectedLeft}) => {
+        setViewport(600, 460);
+        jest.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockReturnValue(240);
+        mockPlacement(259, {top: 120, bottom: 144, width: 24, height: 24, ...bounds});
+        renderMenu();
+        openMenu();
+
+        const menu = screen.getByRole('menu');
+        const left = parseFloat(menu.style.left);
+        expect(left).toBe(expectedLeft);
+        expect(left).toBeGreaterThanOrEqual(8);
+        expect(left + 259).toBeLessThanOrEqual(600 - 8);
     });
 });

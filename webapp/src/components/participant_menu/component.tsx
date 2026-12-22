@@ -36,20 +36,31 @@ type MenuItem = {
     action: () => void;
 };
 
-type MenuPosition = {top: number; right: number; maxHeight: number};
+type MenuPosition = {top: number; left: number; maxHeight: number};
 
 function menuTopLimit(trigger: HTMLElement): number {
     const header = trigger.closest('.ot-expanded-view')?.querySelector('.ot-expanded-header');
     return Math.max(VIEWPORT_MARGIN, (header?.getBoundingClientRect().bottom ?? 0) + VIEWPORT_MARGIN);
 }
 
-function menuPosition(trigger: HTMLElement, menuHeight: number): MenuPosition {
+function menuLeft(rect: DOMRect, menuWidth: number, viewportWidth: number): number {
+    const maxLeft = Math.max(VIEWPORT_MARGIN, viewportWidth - menuWidth - VIEWPORT_MARGIN);
+
+    // Right edges align to the trigger; flip to the left edge when that would cross the left margin.
+    let left = rect.right - menuWidth;
+    if (left < VIEWPORT_MARGIN) {
+        left = rect.left;
+    }
+    return Math.min(Math.max(VIEWPORT_MARGIN, left), maxLeft);
+}
+
+function menuPosition(trigger: HTMLElement, menuWidth: number, menuHeight: number): MenuPosition {
     const rect = trigger.getBoundingClientRect();
     const viewportHeight = window.innerHeight;
     const topLimit = menuTopLimit(trigger);
     const spaceBelow = Math.max(0, viewportHeight - rect.bottom - MENU_GAP - VIEWPORT_MARGIN);
     const spaceAbove = Math.max(0, rect.top - MENU_GAP - topLimit);
-    const right = Math.max(VIEWPORT_MARGIN, window.innerWidth - rect.right);
+    const left = menuLeft(rect, menuWidth, window.innerWidth);
 
     let openUp: boolean;
     if (menuHeight > 0 && menuHeight <= spaceBelow) {
@@ -63,14 +74,14 @@ function menuPosition(trigger: HTMLElement, menuHeight: number): MenuPosition {
     if (openUp) {
         const maxHeight = menuHeight > 0 ? Math.min(menuHeight, spaceAbove) : spaceAbove;
         const top = Math.max(topLimit, rect.top - MENU_GAP - maxHeight);
-        return {top, right, maxHeight: Math.min(maxHeight, Math.max(0, viewportHeight - VIEWPORT_MARGIN - top))};
+        return {top, left, maxHeight: Math.min(maxHeight, Math.max(0, viewportHeight - VIEWPORT_MARGIN - top))};
     }
     const maxHeight = menuHeight > 0 ? Math.min(menuHeight, spaceBelow) : spaceBelow;
     const top = Math.min(
         Math.max(rect.bottom + MENU_GAP, topLimit),
         Math.max(VIEWPORT_MARGIN, viewportHeight - VIEWPORT_MARGIN - maxHeight),
     );
-    return {top, right, maxHeight: Math.min(maxHeight, Math.max(0, viewportHeight - VIEWPORT_MARGIN - top))};
+    return {top, left, maxHeight: Math.min(maxHeight, Math.max(0, viewportHeight - VIEWPORT_MARGIN - top))};
 }
 
 export interface ParticipantMenuProps {
@@ -132,8 +143,8 @@ export const ParticipantMenu: React.FC<ParticipantMenuProps> = ({participantId})
         if (!trigger || !menu) {
             return;
         }
-        const next = menuPosition(trigger, menu.scrollHeight);
-        setPosition((prev) => (prev && prev.top === next.top && prev.right === next.right && prev.maxHeight === next.maxHeight ? prev : next));
+        const next = menuPosition(trigger, menu.getBoundingClientRect().width, menu.scrollHeight);
+        setPosition((prev) => (prev && prev.top === next.top && prev.left === next.left && prev.maxHeight === next.maxHeight ? prev : next));
     }, [open]);
 
     useEscapeLayer(open, () => {
@@ -248,7 +259,7 @@ export const ParticipantMenu: React.FC<ParticipantMenuProps> = ({participantId})
 
     const openMenu = (focusLast: boolean) => {
         focusLastOnOpen.current = focusLast;
-        setPosition(menuPosition(triggerRef.current!, 0));
+        setPosition(menuPosition(triggerRef.current!, 0, 0));
     };
 
     const toggleMenu = () => {

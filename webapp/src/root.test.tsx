@@ -10,7 +10,7 @@ import {isChannelToastHosted} from './components/channel_call_toast/slot';
 import {startMeetingAction} from './components/channel_header_button/action';
 import CallButton, {CallButtonDropdown, CallButtonIcon, CallButtonText} from './components/channel_header_button/component';
 import PostTypeMeeting from './components/post_type_meeting/component';
-import {mountSessionRoot, registerCallHostComponents} from './root';
+import {mountPopoutNoticeRoot, mountSessionRoot, registerCallHostComponents} from './root';
 import type {PluginRegistry, WithTooltipProps} from './types/mattermost-webapp';
 
 jest.mock('./components/audio_renderer/component', () => {
@@ -78,8 +78,17 @@ jest.mock('./components/device_connect/modal', () => {
 });
 jest.mock('./components/notice_stack/component', () => {
     const React = require('react');
+    const {Tooltip} = require('./components/ui/tooltip');
     return function NoticeStackStub() {
-        return React.createElement('div', {'data-testid': 'notice-stack'});
+        return React.createElement(
+            'div',
+            {'data-testid': 'notice-stack'},
+            React.createElement(
+                Tooltip,
+                {title: 'Dismiss'},
+                React.createElement('button', {type: 'button', 'data-testid': 'notice-stack-dismiss'}, 'Dismiss'),
+            ),
+        );
     };
 });
 jest.mock('./components/ui/live_region', () => {
@@ -240,6 +249,84 @@ describe('mountSessionRoot', () => {
         expect(document.querySelectorAll('#opentalk')).toHaveLength(1);
         expect(document.getElementById('opentalk')).not.toBe(stale);
         expect(screen.getAllByTestId('mini-bar')).toHaveLength(1);
+
+        await act(async () => {
+            unmount();
+        });
+    });
+});
+
+describe('mountPopoutNoticeRoot', () => {
+    afterEach(() => {
+        document.getElementById('opentalk-notices')?.remove();
+        document.getElementById('opentalk')?.remove();
+        delete window.WebappUtils;
+        jest.useRealTimers();
+    });
+
+    it('mounts only the notice stack into a root separate from the session root', async () => {
+        let unmount!: () => void;
+        await act(async () => {
+            unmount = mountPopoutNoticeRoot(makeStore());
+        });
+
+        const root = document.getElementById('opentalk-notices');
+        expect(root).toHaveClass('ot-root');
+        expect(document.getElementById('opentalk')).toBeNull();
+        expect(screen.getAllByTestId('notice-stack')).toHaveLength(1);
+        expect(root).toContainElement(screen.getByTestId('notice-stack'));
+        for (const testId of SESSION_SURFACES.filter((id) => id !== 'notice-stack')) {
+            expect(screen.queryByTestId(testId)).toBeNull();
+        }
+
+        await act(async () => {
+            unmount();
+        });
+        expect(document.getElementById('opentalk-notices')).toBeNull();
+        expect(screen.queryByTestId('notice-stack')).toBeNull();
+    });
+
+    it('uses the fallback tooltip and stays mounted when the host publishes WithTooltip', async () => {
+        const hostCalls: WithTooltipProps[] = [];
+        function HostWithTooltip(props: WithTooltipProps): ReactElement {
+            hostCalls.push(props);
+            throw new Error('[React Intl] Could not find required `intl` object');
+        }
+        window.WebappUtils = {components: {WithTooltip: HostWithTooltip}};
+        jest.useFakeTimers();
+
+        let unmount!: () => void;
+        await act(async () => {
+            unmount = mountPopoutNoticeRoot(makeStore());
+        });
+
+        const dismiss = screen.getByTestId('notice-stack-dismiss');
+        fireEvent.mouseEnter(dismiss);
+        await act(async () => {
+            jest.advanceTimersByTime(400);
+        });
+        expect(hostCalls).toHaveLength(0);
+        expect(screen.getByRole('tooltip')).toHaveTextContent('Dismiss');
+        expect(document.getElementById('opentalk-notices')).not.toBeNull();
+
+        await act(async () => {
+            unmount();
+        });
+    });
+
+    it('replaces a popout notice root left behind by an earlier mount', async () => {
+        const stale = document.createElement('div');
+        stale.id = 'opentalk-notices';
+        document.body.appendChild(stale);
+
+        let unmount!: () => void;
+        await act(async () => {
+            unmount = mountPopoutNoticeRoot(makeStore());
+        });
+
+        expect(document.querySelectorAll('#opentalk-notices')).toHaveLength(1);
+        expect(document.getElementById('opentalk-notices')).not.toBe(stale);
+        expect(screen.getAllByTestId('notice-stack')).toHaveLength(1);
 
         await act(async () => {
             unmount();

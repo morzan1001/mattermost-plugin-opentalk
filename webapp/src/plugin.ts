@@ -17,7 +17,7 @@ import {
 } from './conference/controller';
 import {handleCallJoinRequest, type CallJoinRequest} from './conference/join_request';
 import manifest from './manifest';
-import {mountSessionRoot, registerCallHostComponents} from './root';
+import {mountPopoutNoticeRoot, mountSessionRoot, registerCallHostComponents} from './root';
 import reducer from './store/reducer';
 import {activeMeetingStarted, activeMeetingEnded, activeMeetingSnapshot} from './store/slice_active_meetings';
 import {deviceConnectEnded, deviceConnectResync, isDeviceConnectEnd} from './store/slice_device_connect';
@@ -141,7 +141,9 @@ export default class Plugin {
         registerCallHostComponents(registry, store);
 
         // A popout has its own store and JS realm; hosting the session surfaces there would mirror the call.
-        if (!isPopoutWindow()) {
+        if (isPopoutWindow()) {
+            this.unmountRoot = mountPopoutNoticeRoot(store);
+        } else {
             this.unmountRoot = mountSessionRoot(store);
         }
 
