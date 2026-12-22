@@ -1,5 +1,8 @@
 import type React from 'react';
-import {useSelector, useDispatch} from 'react-redux';
+import type {ReactNode} from 'react';
+import {useDispatch, useSelector} from 'react-redux';
+
+import './component.css';
 
 import {toggleMic, toggleCam, toggleScreenShare, raiseLocalHand, lowerLocalHand, muteAll} from '../../conference/controller';
 import {setExpanded} from '../../store/slice_session';
@@ -20,8 +23,41 @@ import {
 } from '../../util/selectors';
 import {Icon} from '../ui/icon';
 import {MuteAllIcon} from '../ui/local_icon';
+import {Tooltip, type TooltipShortcut} from '../ui/tooltip';
 
-const baseButtonStyle: React.CSSProperties = {
+export type ControlsTone = 'widget' | 'expanded';
+
+export type ControlKey = 'mic' | 'cam' | 'screen' | 'hand' | 'muteAll' | 'minimize' | 'expand' | 'leave';
+
+export interface ControlsBarProps {
+
+    // 'widget' follows the Mattermost theme; 'expanded' keeps dark-surface colours on the expanded view.
+    tone?: ControlsTone;
+
+    // 32px icon row for the narrow widget; defaults to true for tone='widget'.
+    compact?: boolean;
+
+    // Mini bar only: opens the expanded view.
+    showExpand?: boolean;
+
+    // Session is connecting/reconnecting: media toggles disabled with busyReason, no expand or mute-all.
+    busy?: boolean;
+
+    // Why media toggles are disabled while busy; falls back to the no-media-connection text.
+    busyReason?: string;
+
+    // Override for the hangup label and tooltip; defaults to room ownership wording.
+    leaveLabel?: string;
+
+    // Optional shortcut hints shown in the tooltips (expanded view chords).
+    shortcuts?: Partial<Record<ControlKey, TooltipShortcut>>;
+
+    onLeave: () => void;
+    onMinimize: () => void;
+}
+
+// The expanded header shares this button shape.
+export const mutedButtonStyle: React.CSSProperties = {
     display: 'inline-flex',
     alignItems: 'center',
     justifyContent: 'center',
@@ -36,68 +72,81 @@ const baseButtonStyle: React.CSSProperties = {
     transition: 'background 120ms',
 };
 
-const activeButtonStyle: React.CSSProperties = {
-    ...baseButtonStyle,
-    background: '#2d8cff',
-    color: 'white',
-};
+interface ControlButtonProps {
+    testId: string;
+    label: string;
+    reason?: string;
+    active?: boolean;
+    disabled?: boolean;
+    danger?: boolean;
+    blocked?: boolean;
+    shortcut?: TooltipShortcut;
+    onClick: () => void;
+    children: ReactNode;
+}
 
-export const dangerButtonStyle: React.CSSProperties = {
-    ...baseButtonStyle,
-    background: '#e3354c',
-    color: 'white',
-};
-
-const mutedDangerButtonStyle: React.CSSProperties = {
-    ...baseButtonStyle,
-    background: 'rgba(227, 53, 76, 0.18)',
-    color: '#ff7a8a',
-};
-
-export const mutedButtonStyle: React.CSSProperties = {
-    ...baseButtonStyle,
-    background: 'rgba(255,255,255,0.04)',
-    color: 'rgba(255,255,255,0.55)',
-};
-
-const disabledButtonStyle: React.CSSProperties = {
-    ...mutedButtonStyle,
-    opacity: 0.4,
-    cursor: 'not-allowed',
-};
-
-const raisedHandButtonStyle: React.CSSProperties = {
-    ...activeButtonStyle,
-    background: '#00B59C',
-};
-
-function pickStyle(disabled: boolean, active: boolean, activeStyle: React.CSSProperties, inactiveStyle: React.CSSProperties): React.CSSProperties {
-    if (disabled) {
-        return disabledButtonStyle;
+function ControlButton({testId, label, reason, active, disabled, danger, blocked, shortcut, onClick, children}: ControlButtonProps): React.ReactElement {
+    const classes = ['ot-control'];
+    if (active) {
+        classes.push('ot-control--active');
     }
-    return active ? activeStyle : inactiveStyle;
+    if (danger) {
+        classes.push('ot-control--danger');
+    }
+    if (blocked) {
+        classes.push('ot-control--blocked');
+    }
+
+    const button = (
+        <button
+            type='button'
+            data-testid={testId}
+            className={classes.join(' ')}
+            disabled={disabled}
+            data-active={active ? 'true' : undefined}
+            aria-label={reason ? `${label}. ${reason}` : label}
+            onClick={onClick}
+        >
+            {children}
+            {blocked && (
+                <span
+                    className='ot-control__badge'
+                    aria-hidden='true'
+                >
+                    {'!'}
+                </span>
+            )}
+        </button>
+    );
+
+    // Disabled buttons swallow pointer events in browsers; a slot keeps the reason tooltip hoverable.
+    const trigger = disabled ? <span className='ot-control-slot'>{button}</span> : button;
+
+    return (
+        <Tooltip
+            title={label}
+            hint={reason}
+            shortcut={shortcut}
+        >
+            {trigger}
+        </Tooltip>
+    );
 }
 
-// The first reason that applies replaces the button's usual label.
-function explain(label: string, ...reasons: Array<string | false>): string {
-    return reasons.find((r): r is string => r !== false) ?? label;
-}
-
-export interface ControlsBarProps {
-
-    /** When true (mini-bar), include the Expand button. When false (expanded-view), hide it. */
-    showExpand: boolean;
-
-    /** What the hangup button does. Mini-bar: triggers host-popover or direct-leave. Expanded-view: directly calls leaveActiveConference. */
-    onLeave: () => void;
-
-    /** What the Minimize button does. Mini-bar: dispatch(setMinimized(true)). Expanded-view: dispatch(setExpanded(false)). */
-    onMinimize: () => void;
-}
-
-export const ControlsBar: React.FC<ControlsBarProps> = ({showExpand, onLeave, onMinimize}) => {
+export const ControlsBar: React.FC<ControlsBarProps> = ({
+    tone = 'expanded',
+    compact,
+    showExpand = false,
+    busy = false,
+    busyReason,
+    leaveLabel,
+    shortcuts,
+    onLeave,
+    onMinimize,
+}) => {
     const dispatch = useDispatch();
     const t = useT();
+    const isCompact = compact ?? tone === 'widget';
 
     const micEnabled = useSelector(selectMicEnabled);
     const camEnabled = useSelector(selectCamEnabled);
@@ -116,177 +165,167 @@ export const ControlsBar: React.FC<ControlsBarProps> = ({showExpand, onLeave, on
     const camBlocked = useSelector(selectVideoBlockedByConsent) && !camEnabled;
     const screenBlocked = useSelector(selectVideoBlockedByConsent) && !screenShareEnabled;
 
-    const noMedia = t({de: 'Keine Medienverbindung', en: 'No media connection'});
-    const consentNeeded = t({de: 'Zustimmung erforderlich: klicken, um sie anzusehen', en: 'Consent required: click to review'});
-    const screenDisabled = !livekitConnected || (!screenSharePermitted && !screenShareEnabled);
-    const handDisabled = !raiseHandsEnabled && !isRaised;
+    const iconSize = isCompact ? 16 : 20;
 
-    const micTitle = explain(
-        micEnabled ? t({de: 'Mikrofon stummschalten', en: 'Mute microphone'}) : t({de: 'Mikrofon einschalten', en: 'Unmute microphone'}),
-        !livekitConnected && noMedia,
-        micBlocked && consentNeeded,
-    );
-    const camTitle = explain(
-        camEnabled ? t({de: 'Kamera ausschalten', en: 'Turn off camera'}) : t({de: 'Kamera einschalten', en: 'Turn on camera'}),
-        !livekitConnected && noMedia,
-        camBlocked && consentNeeded,
-    );
-    const screenTitle = explain(
-        screenShareEnabled ? t({de: 'Bildschirmfreigabe beenden', en: 'Stop screen share'}) : t({de: 'Bildschirm teilen', en: 'Share screen'}),
-        !livekitConnected && noMedia,
-        screenDisabled && t({de: 'Bildschirmfreigabe braucht die Erlaubnis eines Moderators', en: 'Screen sharing needs a moderator’s permission'}),
-        screenBlocked && consentNeeded,
-    );
-    const handTitle = explain(
-        isRaised ? t({de: 'Hand senken', en: 'Lower hand'}) : t({de: 'Hand heben', en: 'Raise hand'}),
-        handDisabled && t({de: 'Handheben ist in diesem Meeting ausgeschaltet', en: 'Raising hands is turned off in this meeting'}),
-    );
+    const noMedia = t({de: 'Keine Medienverbindung', en: 'No media connection'});
+    const consentNeeded = t({de: 'Zustimmung erforderlich. Klicke, um sie anzusehen', en: 'Consent required. Click to review'});
+    const screenPermissionNeeded = t({de: 'Bildschirmfreigabe braucht die Erlaubnis eines Moderators', en: 'Screen sharing needs a moderator’s permission'});
+    const handsOff = t({de: 'Handheben ist in diesem Anruf ausgeschaltet', en: 'Raising hands is turned off in this call'});
+
+    const busyText = busy ? busyReason ?? noMedia : undefined;
+    const mediaReason = busyText ?? (livekitConnected ? undefined : noMedia);
+    const mediaDisabled = Boolean(mediaReason);
+    const screenWithoutGrant = !screenShareEnabled && !screenSharePermitted;
+    const screenDisabled = mediaDisabled || screenWithoutGrant;
+
+    // Hand raise and mute-all only use the signaling socket, so a missing media connection does not block them.
+    const handTurnedOff = !raiseHandsEnabled && !isRaised;
+    const handDisabled = busy || handTurnedOff;
+
+    const micLabel = micEnabled ? t({de: 'Mikrofon stummschalten', en: 'Mute microphone'}) : t({de: 'Mikrofon einschalten', en: 'Unmute microphone'});
+    const camLabel = camEnabled ? t({de: 'Kamera ausschalten', en: 'Turn off camera'}) : t({de: 'Kamera einschalten', en: 'Turn on camera'});
+    const screenLabel = screenShareEnabled ? t({de: 'Bildschirmfreigabe beenden', en: 'Stop screen share'}) : t({de: 'Bildschirm teilen', en: 'Share screen'});
+    const handLabel = isRaised ? t({de: 'Hand senken', en: 'Lower hand'}) : t({de: 'Hand heben', en: 'Raise hand'});
+    const muteAllLabel = t({de: 'Alle anderen stummschalten', en: 'Mute everyone else'});
+    const minimizeLabel = tone === 'expanded' ? t({de: 'Zurück zur Ansicht', en: 'Exit expanded view'}) : t({de: 'Minimieren', en: 'Minimize'});
+    const expandLabel = t({de: 'Ansicht erweitern', en: 'Expand view'});
+    const leaveText = leaveLabel ?? (isRoomOwner ? t({de: 'Anruf verlassen oder beenden', en: 'Leave or end call'}) : t({de: 'Anruf verlassen', en: 'Leave call'}));
+
+    const micReason = mediaReason ?? (micBlocked ? consentNeeded : undefined);
+    const camReason = mediaReason ?? (camBlocked ? consentNeeded : undefined);
+    const screenReason = mediaReason ?? (screenWithoutGrant ? screenPermissionNeeded : undefined) ?? (screenBlocked ? consentNeeded : undefined);
+    const handReason = busyText ?? (handTurnedOff ? handsOff : undefined);
+
+    const classes = ['ot-controls-bar', `ot-controls-bar--${tone}`];
+    if (isCompact) {
+        classes.push('ot-controls-bar--compact');
+    }
 
     return (
-        <>
-            <button
-                type='button'
-                data-testid='controls-mic'
-                style={pickStyle(!livekitConnected, micEnabled, activeButtonStyle, mutedDangerButtonStyle)}
-                disabled={!livekitConnected}
+        <div
+            className={classes.join(' ')}
+            role='group'
+            aria-label={t({de: 'Anrufsteuerung', en: 'Call controls'})}
+        >
+            <ControlButton
+                testId='controls-mic'
+                label={micLabel}
+                reason={micReason}
+                active={micEnabled}
+                disabled={mediaDisabled}
+                blocked={micBlocked && !mediaDisabled}
+                shortcut={shortcuts?.mic}
                 onClick={() => toggleMic()}
-                title={micTitle}
-                aria-label={micTitle}
-            >
-                {micEnabled ? (
-                    <Icon
-                        name='microphone'
-                        size={16}
-                    />
-                ) : (
-                    <Icon
-                        name='microphone-off'
-                        size={16}
-                    />
-                )}
-            </button>
-
-            <button
-                type='button'
-                data-testid='controls-cam'
-                style={pickStyle(!livekitConnected, camEnabled, activeButtonStyle, mutedButtonStyle)}
-                disabled={!livekitConnected}
-                onClick={() => toggleCam()}
-                title={camTitle}
-                aria-label={camTitle}
-            >
-                {camEnabled ? (
-                    <Icon
-                        name='video-outline'
-                        size={16}
-                    />
-                ) : (
-                    <Icon
-                        name='video-off-outline'
-                        size={16}
-                    />
-                )}
-            </button>
-
-            <button
-                type='button'
-                data-testid='controls-screen'
-                style={pickStyle(screenDisabled, screenShareEnabled, activeButtonStyle, mutedButtonStyle)}
-                disabled={screenDisabled}
-                onClick={() => toggleScreenShare()}
-                title={screenTitle}
-                aria-label={screenTitle}
-            >
-                {screenShareEnabled ? (
-                    <Icon
-                        name='monitor-off'
-                        size={16}
-                    />
-                ) : (
-                    <Icon
-                        name='monitor-share'
-                        size={16}
-                    />
-                )}
-            </button>
-
-            <button
-                type='button'
-                data-testid='controls-hand'
-                style={pickStyle(handDisabled, isRaised, raisedHandButtonStyle, mutedButtonStyle)}
-                disabled={handDisabled}
-                onClick={() => (isRaised ? lowerLocalHand() : raiseLocalHand())}
-                title={handTitle}
-                aria-label={handTitle}
-            >
-                {isRaised ? (
-                    <Icon
-                        name='hand-right'
-                        size={16}
-                    />
-                ) : (
-                    <Icon
-                        name='hand-right-outline'
-                        size={16}
-                    />
-                )}
-            </button>
-
-            {isHost && (
-                <button
-                    type='button'
-                    data-testid='controls-mute-all'
-                    style={mutedButtonStyle}
-                    onClick={() => muteAll()}
-                    title={t({de: 'Alle anderen stummschalten', en: 'Mute everyone else'})}
-                    aria-label={t({de: 'Alle anderen stummschalten', en: 'Mute everyone else'})}
-                >
-                    <MuteAllIcon/>
-                </button>
-            )}
-
-            <div style={{width: 1, height: 24, background: 'rgba(255,255,255,0.1)', margin: '0 4px'}}/>
-
-            <button
-                type='button'
-                style={mutedButtonStyle}
-                onClick={onMinimize}
-                title={t({de: 'Minimieren', en: 'Minimize'})}
-                aria-label={t({de: 'Minimieren', en: 'Minimize'})}
             >
                 <Icon
-                    name='arrow-collapse'
-                    size={16}
+                    name={micEnabled ? 'microphone' : 'microphone-off'}
+                    size={iconSize}
                 />
-            </button>
+            </ControlButton>
 
-            {showExpand && (
-                <button
-                    type='button'
-                    style={mutedButtonStyle}
+            <ControlButton
+                testId='controls-cam'
+                label={camLabel}
+                reason={camReason}
+                active={camEnabled}
+                disabled={mediaDisabled}
+                blocked={camBlocked && !mediaDisabled}
+                shortcut={shortcuts?.cam}
+                onClick={() => toggleCam()}
+            >
+                <Icon
+                    name={camEnabled ? 'video-outline' : 'video-off-outline'}
+                    size={iconSize}
+                />
+            </ControlButton>
+
+            <ControlButton
+                testId='controls-screen'
+                label={screenLabel}
+                reason={screenReason}
+                active={screenShareEnabled}
+                disabled={screenDisabled}
+                blocked={screenBlocked && !mediaDisabled && !screenWithoutGrant}
+                shortcut={shortcuts?.screen}
+                onClick={() => toggleScreenShare()}
+            >
+                <Icon
+                    name={screenShareEnabled ? 'monitor-off' : 'monitor-share'}
+                    size={iconSize}
+                />
+            </ControlButton>
+
+            <ControlButton
+                testId='controls-hand'
+                label={handLabel}
+                reason={handReason}
+                active={isRaised}
+                disabled={handDisabled}
+                shortcut={shortcuts?.hand}
+                onClick={() => (isRaised ? lowerLocalHand() : raiseLocalHand())}
+            >
+                <Icon
+                    name={isRaised ? 'hand-right' : 'hand-right-outline'}
+                    size={iconSize}
+                />
+            </ControlButton>
+
+            {isHost && !busy && (
+                <ControlButton
+                    testId='controls-mute-all'
+                    label={muteAllLabel}
+                    shortcut={shortcuts?.muteAll}
+                    onClick={() => muteAll()}
+                >
+                    <MuteAllIcon size={iconSize}/>
+                </ControlButton>
+            )}
+
+            <span
+                className='ot-controls-bar__divider'
+                aria-hidden='true'
+            />
+
+            {!busy && (
+                <ControlButton
+                    testId='controls-minimize'
+                    label={minimizeLabel}
+                    shortcut={shortcuts?.minimize}
+                    onClick={onMinimize}
+                >
+                    <Icon
+                        name='arrow-collapse'
+                        size={iconSize}
+                    />
+                </ControlButton>
+            )}
+
+            {showExpand && !busy && (
+                <ControlButton
+                    testId='controls-expand'
+                    label={expandLabel}
+                    shortcut={shortcuts?.expand}
                     onClick={() => dispatch(setExpanded(true))}
-                    title={t({de: 'Vollbild', en: 'Full screen'})}
-                    aria-label={t({de: 'Vollbild', en: 'Full screen'})}
                 >
                     <Icon
                         name='arrow-expand'
-                        size={16}
+                        size={iconSize}
                     />
-                </button>
+                </ControlButton>
             )}
 
-            <button
-                type='button'
-                style={dangerButtonStyle}
+            <ControlButton
+                testId='controls-leave'
+                label={leaveText}
+                danger={true}
+                shortcut={shortcuts?.leave}
                 onClick={onLeave}
-                title={isRoomOwner ? t({de: 'Verlassen / Meeting beenden', en: 'Leave / End meeting'}) : t({de: 'Meeting verlassen', en: 'Leave meeting'})}
-                aria-label={isRoomOwner ? t({de: 'Verlassen oder Meeting beenden', en: 'Leave or end meeting'}) : t({de: 'Meeting verlassen', en: 'Leave meeting'})}
             >
                 <Icon
                     name='phone-hangup'
-                    size={16}
+                    size={iconSize}
                 />
-            </button>
-        </>
+            </ControlButton>
+        </div>
     );
 };

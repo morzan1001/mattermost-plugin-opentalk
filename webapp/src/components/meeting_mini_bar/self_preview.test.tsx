@@ -117,4 +117,25 @@ describe('SelfPreview', () => {
 
         expect(mockAttach).not.toHaveBeenCalled();
     });
+
+    it('applies the tone class on the preview frame', () => {
+        const store = makeStore(
+            {camEnabled: true, localParticipantId: 'p1'},
+            {perParticipant: {p1: {videoTrackId: 'track-1'}}},
+        );
+        const {unmount} = render(
+            <Provider store={store}>
+                <SelfPreview tone='widget'/>
+            </Provider>,
+        );
+        expect(screen.getByTestId('self-preview')).toHaveClass('ot-self-preview--widget');
+        unmount();
+
+        render(
+            <Provider store={store}>
+                <SelfPreview tone='expanded'/>
+            </Provider>,
+        );
+        expect(screen.getByTestId('self-preview')).toHaveClass('ot-self-preview--expanded');
+    });
 });

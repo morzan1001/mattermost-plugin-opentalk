@@ -3,6 +3,12 @@ import type React from 'react';
 
 export interface DragHandle {
     onPointerDown: (e: React.PointerEvent) => void;
+    onKeyDown: (e: React.KeyboardEvent) => void;
+}
+
+interface Offsets {
+    left: number;
+    bottom: number;
 }
 
 export interface UseDraggableResult {
@@ -10,11 +16,6 @@ export interface UseDraggableResult {
     handleProps: DragHandle;
     isDragging: boolean;
     nodeRef: React.RefObject<HTMLDivElement | null>;
-}
-
-interface Offsets {
-    left: number;
-    bottom: number;
 }
 
 interface Box {
@@ -28,6 +29,146 @@ interface DragStart {
     startLeft: number;
     startBottom: number;
     box: Box;
+}
+
+export const MARGIN = 16;
+export const WIDGET_GAP = 8;
+export const WIDGET_DEFAULT_WIDTH = 360;
+
+// Above the widest non-compact controls row (401px); otherwise crossing it raises the minimum past the width.
+export const WIDGET_COMPACT_BELOW = 420;
+export const DEFAULT_COMPOSER_INSET = 112;
+
+const MOBILE_BREAKPOINT = 768;
+const GLOBAL_HEADER_HEIGHT = 44;
+const CHANNEL_HEADER_MAX_HEIGHT = 56;
+const APP_BAR_WIDTH = 44;
+const TEAM_SIDEBAR_WIDTH = 65;
+const LHS_DEFAULT_WIDTH = 240;
+const CHANNEL_GUTTER = 24;
+const MOBILE_TOP_INSET = GLOBAL_HEADER_HEIGHT + MARGIN;
+const DESKTOP_TOP_INSET = GLOBAL_HEADER_HEIGHT + CHANNEL_HEADER_MAX_HEIGHT + 8;
+
+const DRAG_STEP = 16;
+
+interface WidgetArea {
+
+    // The channel column span; RHS and App Bar are already excluded.
+    columnLeft: number;
+    columnRight: number;
+
+    // Usable horizontal span inside the channel column, inset by the viewport margin.
+    left: number;
+    right: number;
+
+    // The widget's top edge must stay below this viewport coordinate.
+    top: number;
+}
+
+function elementRect(selector: string): DOMRect | null {
+    const el = document.querySelector(selector) as HTMLElement | null;
+    if (!el) {
+        return null;
+    }
+    const rect = el.getBoundingClientRect();
+    return rect.width > 0 || rect.height > 0 ? rect : null;
+}
+
+function isMobile(): boolean {
+    return window.innerWidth <= MOBILE_BREAKPOINT;
+}
+
+function columnSpan(): {left: number; right: number} {
+    const view = elementRect('#channel_view');
+    if (view) {
+        return {left: view.left, right: view.right};
+    }
+    const mobile = isMobile();
+    const left = mobile ? 0 : TEAM_SIDEBAR_WIDTH + LHS_DEFAULT_WIDTH;
+    let right = window.innerWidth;
+    if (!mobile) {
+        const appBar = elementRect('.app-bar, #app-bar');
+        right -= appBar ? appBar.width : APP_BAR_WIDTH;
+        const rhs = elementRect('#sidebar-right');
+        if (rhs && rhs.left >= left && rhs.left < right) {
+            right = rhs.left;
+        }
+    }
+    return {left, right: Math.max(left, right)};
+}
+
+function topInset(): number {
+    const header = elementRect('#channel_header, .channel-header');
+    if (header) {
+        return Math.max(GLOBAL_HEADER_HEIGHT, header.bottom) + WIDGET_GAP;
+    }
+    return isMobile() ? MOBILE_TOP_INSET : DESKTOP_TOP_INSET;
+}
+
+function widgetArea(): WidgetArea {
+    const column = columnSpan();
+    return {
+        columnLeft: column.left,
+        columnRight: column.right,
+        left: column.left + MARGIN,
+        right: column.right - MARGIN,
+        top: topInset(),
+    };
+}
+
+export function maxWidgetWidth(): number {
+    const area = widgetArea();
+    return Math.max(0, area.right - area.left);
+}
+
+function defaultBottomOffset(): number {
+    const editor = elementRect('.AdvancedTextEditor, #advanced-text-editor') ?? elementRect('#post-create');
+    if (editor) {
+        return Math.max(DEFAULT_COMPOSER_INSET, (window.innerHeight - editor.top) + WIDGET_GAP);
+    }
+    return DEFAULT_COMPOSER_INSET;
+}
+
+function defaultLeftOffset(area: WidgetArea): number {
+    const editor = elementRect('.AdvancedTextEditor, #advanced-text-editor');
+    return editor ? Math.max(area.left, editor.left) : Math.max(area.left, area.columnLeft + CHANNEL_GUTTER);
+}
+
+function clampOffsets(left: number, bottom: number, box: Box): Offsets {
+    const area = widgetArea();
+    const maxLeft = area.right - box.width;
+    const maxBottom = window.innerHeight - box.height - area.top;
+
+    // Math.max outermost, so a viewport too small for the widget resolves to
+    // the top-left margin and overflows instead of inverting into negative offsets.
+    return {
+        left: Math.max(area.left, Math.min(left, maxLeft)),
+        bottom: Math.max(MARGIN, Math.min(bottom, maxBottom)),
+    };
+}
+
+// Bottom-left inside the channel column, above the composer.
+export function defaultWidgetOffsets(box: Box): Offsets {
+    const area = widgetArea();
+    return clampOffsets(defaultLeftOffset(area), defaultBottomOffset(), box);
+}
+
+let pointerGestureActive = false;
+
+// One pointer gesture at a time: drag and resize both lock body selection and cursor.
+export function lockPointerGesture(cursor: string): (() => void) | null {
+    if (pointerGestureActive) {
+        return null;
+    }
+    pointerGestureActive = true;
+    const {userSelect, cursor: previousCursor} = document.body.style;
+    document.body.style.userSelect = 'none';
+    document.body.style.cursor = cursor;
+    return () => {
+        pointerGestureActive = false;
+        document.body.style.userSelect = userSelect;
+        document.body.style.cursor = previousCursor;
+    };
 }
 
 function readStoredOffsets(storageKey: string): Offsets | null {
@@ -58,27 +199,12 @@ function readStoredOffsets(storageKey: string): Offsets | null {
     }
 }
 
-export const MARGIN = 16;
-
-// Keeps the widget's top edge clear of Mattermost's global header.
-const HEADER_INSET = 60;
-
-// Keeps the widget clear of Mattermost's App Bar column on the right edge.
-export const APP_BAR_INSET = 60;
-
-const DEFAULT_OFFSETS: Offsets = {left: MARGIN, bottom: MARGIN};
-
-function clampOffsets(left: number, bottom: number, box: Box): Offsets {
-    const maxLeft = window.innerWidth - box.width - APP_BAR_INSET;
-    const maxBottom = window.innerHeight - box.height - HEADER_INSET;
-
-    // Math.max outermost, so a viewport too small for the widget resolves to
-    // the bottom-left margin and overflows upward instead of inverting into
-    // negative offsets that push the drag handle offscreen.
-    return {
-        left: Math.max(MARGIN, Math.min(left, maxLeft)),
-        bottom: Math.max(MARGIN, Math.min(bottom, maxBottom)),
-    };
+function persistOffsets(storageKey: string, offsets: Offsets): void {
+    try {
+        localStorage.setItem(storageKey, JSON.stringify(offsets));
+    } catch {
+        // Storage may be unavailable — silently ignore
+    }
 }
 
 function dragOffsets(ev: MouseEvent, start: DragStart): Offsets {
@@ -97,47 +223,61 @@ export function useDraggable(opts: {storageKey: string}): UseDraggableResult {
 
     const stored = useMemo(() => readStoredOffsets(storageKey), [storageKey]);
 
-    // Unclamped placeholder: there is no DOM to measure when this runs, and the
-    // default corner needs the widget's width.
-    const [offsets, setOffsets] = useState<Offsets>(() => stored ?? DEFAULT_OFFSETS);
+    // Unmeasured placeholder until the first layout pass resolves the default corner.
+    const [offsets, setOffsets] = useState<Offsets>(() => stored ?? {left: MARGIN, bottom: DEFAULT_COMPOSER_INSET});
 
-    // A stored position is already final, so it skips the placement pass.
+    const offsetsRef = useRef(offsets);
+    useLayoutEffect(() => {
+        offsetsRef.current = offsets;
+    });
+
+    // A stored position is already final, so it skips the default placement pass.
     const placedRef = useRef(stored !== null);
 
     const [isDragging, setIsDragging] = useState(false);
+
+    const currentBox = useCallback((): Box => {
+        const rect = nodeRef.current?.getBoundingClientRect();
+        return {width: rect?.width ?? 0, height: rect?.height ?? 0};
+    }, []);
 
     const clampToViewport = useCallback(() => {
         const node = nodeRef.current;
         if (!node) {
             return;
         }
-        const box = node.getBoundingClientRect();
+        const box = currentBox();
 
-        // The default corner is bottom-right, which only becomes computable once
-        // the content has laid out; a zero width would pin a bogus box to the edge.
-        const place = !placedRef.current && box.width > 0;
+        // The default position is anchored to the composer, not the widget box, so it can be
+        // resolved on the first layout pass; later passes only clamp to the measured box.
+        const place = !placedRef.current;
         if (place) {
             placedRef.current = true;
         }
 
         setOffsets((cur) => {
-            // This lands exactly on maxLeft, so later content growth slides the
-            // widget left and keeps it glued to the right edge.
-            const base = place ? {left: window.innerWidth - box.width - APP_BAR_INSET, bottom: MARGIN} : cur;
-            const next = clampOffsets(base.left, base.bottom, box);
+            if (place) {
+                return defaultWidgetOffsets(box);
+            }
+            const next = clampOffsets(cur.left, cur.bottom, box);
             return next.left === cur.left && next.bottom === cur.bottom ? cur : next;
         });
-    }, []);
+    }, [currentBox]);
 
-    // No dependency array: the box grows and shrinks with the widget's content,
-    // so every render has to re-measure. The equality bail-out above ends the
-    // resulting update cycle.
+    // No dependency array: the box changes with content and width, so every render re-measures.
     useLayoutEffect(clampToViewport);
 
     useEffect(() => {
         window.addEventListener('resize', clampToViewport);
+        const channelView = document.querySelector('#channel_view');
+        let observer: ResizeObserver | undefined;
+        if (channelView && typeof ResizeObserver !== 'undefined') {
+            observer = new ResizeObserver(clampToViewport);
+            observer.observe(channelView);
+        }
         return () => {
             window.removeEventListener('resize', clampToViewport);
+            observer?.disconnect();
         };
     }, [clampToViewport]);
 
@@ -145,6 +285,7 @@ export function useDraggable(opts: {storageKey: string}): UseDraggableResult {
 
     const onPointerMoveRef = useRef<((e: MouseEvent) => void) | null>(null);
     const onPointerUpRef = useRef<((e: MouseEvent) => void) | null>(null);
+    const unlockRef = useRef<(() => void) | null>(null);
 
     const removeWindowListeners = useCallback(() => {
         if (onPointerMoveRef.current) {
@@ -156,6 +297,8 @@ export function useDraggable(opts: {storageKey: string}): UseDraggableResult {
             window.removeEventListener('pointercancel', onPointerUpRef.current);
             onPointerUpRef.current = null;
         }
+        unlockRef.current?.();
+        unlockRef.current = null;
     }, []);
 
     useEffect(() => {
@@ -166,28 +309,32 @@ export function useDraggable(opts: {storageKey: string}): UseDraggableResult {
 
     const onPointerDown = useCallback(
         (e: React.PointerEvent) => {
+            if (e.button !== 0 || dragStartRef.current) {
+                return;
+            }
+            const unlock = lockPointerGesture('grabbing');
+            if (!unlock) {
+                return;
+            }
+            e.preventDefault();
             const startPointerX = e.pageX;
             const startPointerY = e.pageY;
 
             // The widget cannot resize mid-drag, so measure once instead of
             // forcing a layout on every pointermove.
-            const rect = nodeRef.current?.getBoundingClientRect();
-            const box: Box = {width: rect?.width ?? 0, height: rect?.height ?? 0};
+            const box = currentBox();
 
-            // Functional update lets us read the current offsets without
-            // adding them to the useCallback dep list.
-            setOffsets((current) => {
-                dragStartRef.current = {
-                    pointerX: startPointerX,
-                    pointerY: startPointerY,
-                    startLeft: current.left,
-                    startBottom: current.bottom,
-                    box,
-                };
-                return current; // no change
-            });
+            dragStartRef.current = {
+                pointerX: startPointerX,
+                pointerY: startPointerY,
+                startLeft: offsetsRef.current.left,
+                startBottom: offsetsRef.current.bottom,
+                box,
+            };
 
+            placedRef.current = true;
             setIsDragging(true);
+            unlockRef.current = unlock;
 
             const handlePointerUp = (ev: MouseEvent) => {
                 if (!dragStartRef.current) {
@@ -195,15 +342,9 @@ export function useDraggable(opts: {storageKey: string}): UseDraggableResult {
                 }
                 const clamped = dragOffsets(ev, dragStartRef.current);
                 setOffsets(clamped);
+                persistOffsets(storageKey, clamped);
                 setIsDragging(false);
                 dragStartRef.current = null;
-
-                try {
-                    localStorage.setItem(storageKey, JSON.stringify(clamped));
-                } catch {
-                    // Storage may be unavailable — silently ignore
-                }
-
                 removeWindowListeners();
             };
 
@@ -229,7 +370,40 @@ export function useDraggable(opts: {storageKey: string}): UseDraggableResult {
             window.addEventListener('pointerup', handlePointerUp);
             window.addEventListener('pointercancel', handlePointerUp);
         },
-        [storageKey, removeWindowListeners],
+        [storageKey, removeWindowListeners, currentBox],
+    );
+
+    const onKeyDown = useCallback(
+        (e: React.KeyboardEvent) => {
+            const cur = offsets;
+            const box = currentBox();
+            let next: Offsets;
+            switch (e.key) {
+            case 'ArrowLeft':
+                next = clampOffsets(cur.left - DRAG_STEP, cur.bottom, box);
+                break;
+            case 'ArrowRight':
+                next = clampOffsets(cur.left + DRAG_STEP, cur.bottom, box);
+                break;
+            case 'ArrowUp':
+                next = clampOffsets(cur.left, cur.bottom + DRAG_STEP, box);
+                break;
+            case 'ArrowDown':
+                next = clampOffsets(cur.left, cur.bottom - DRAG_STEP, box);
+                break;
+            case 'Home':
+                next = defaultWidgetOffsets(box);
+                break;
+            default:
+                return;
+            }
+            e.preventDefault();
+            e.stopPropagation();
+            placedRef.current = true;
+            setOffsets(next);
+            persistOffsets(storageKey, next);
+        },
+        [offsets, currentBox, storageKey],
     );
 
     const style: React.CSSProperties = {
@@ -238,7 +412,7 @@ export function useDraggable(opts: {storageKey: string}): UseDraggableResult {
         bottom: offsets.bottom,
     };
 
-    const handleProps: DragHandle = {onPointerDown};
+    const handleProps: DragHandle = {onPointerDown, onKeyDown};
 
     return {style, handleProps, isDragging, nodeRef};
 }
