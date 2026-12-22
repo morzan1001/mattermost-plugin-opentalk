@@ -1,15 +1,12 @@
 import {useEffect, useState} from 'react';
 
-interface ChannelColumn {
+export interface ChannelColumn {
     left: number;
     width: number;
 
     // 'rhs' when a full-width RHS covers the channel view instead of sitting beside it.
     host: 'channel' | 'rhs';
 }
-
-// An overlay RHS can leave only a sliver of the channel; the column stays readable by growing leftwards.
-const MIN_COLUMN_WIDTH = 240;
 
 // The column portals to the body, so it measures the channel column to stay below its header and clear of the RHS.
 export function measureChannelColumn(): ChannelColumn | null {
@@ -27,12 +24,7 @@ export function measureChannelColumn(): ChannelColumn | null {
         return {left: rhs.left, width: rhs.width, host: 'rhs'};
     }
     const right = rhs.left < view.right ? rhs.left : view.right;
-    const width = right - view.left;
-    if (width < MIN_COLUMN_WIDTH) {
-        const left = Math.max(0, right - MIN_COLUMN_WIDTH);
-        return {left, width: right - left, host: 'channel'};
-    }
-    return {left: view.left, width, host: 'channel'};
+    return {left: view.left, width: right - view.left, host: 'channel'};
 }
 
 function sameColumn(a: ChannelColumn | null, b: ChannelColumn | null): boolean {

@@ -181,6 +181,20 @@ describe('ChannelCallToast', () => {
         expect(screen.getByTestId('channel-call-toast')).toHaveStyle({maxWidth: '221px'});
     });
 
+    it('does not widen the hosted toast past the visible channel column when the overlay RHS leaves a sliver', () => {
+        const view = document.createElement('div');
+        view.id = 'channel_view';
+        view.getBoundingClientRect = () => ({left: 240, width: 800, right: 1040, top: 0, bottom: 700, height: 700, x: 240, y: 0, toJSON: () => ({})});
+        const rhs = document.createElement('div');
+        rhs.id = 'sidebar-right';
+        rhs.getBoundingClientRect = () => ({left: 300, width: 500, right: 800, top: 0, bottom: 700, height: 700, x: 300, y: 0, toJSON: () => ({})});
+        document.body.append(view, rhs);
+
+        renderToast(makeStore({channelType: 'O'}));
+
+        expect(screen.getByTestId('channel-call-toast')).toHaveStyle({maxWidth: '30px'});
+    });
+
     it('renders banner when active meeting exists in a private channel', () => {
         const store = makeStore({channelType: 'P'});
         renderToast(store);

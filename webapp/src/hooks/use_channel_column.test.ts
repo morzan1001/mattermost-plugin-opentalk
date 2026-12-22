@@ -49,13 +49,15 @@ describe('measureChannelColumn', () => {
         expect(measureChannelColumn()).toEqual({left: 240, width: 400, host: 'channel'});
     });
 
-    it('keeps a usable minimum width clear of an overlay RHS that leaves only a sliver', () => {
+    it('stays inside the channel view when an overlay RHS leaves only a sliver', () => {
         addColumnElement('channel_view', rect(240, 800));
         addColumnElement('sidebar-right', rect(300, 500));
-        expect(measureChannelColumn()).toEqual({left: 60, width: 240, host: 'channel'});
+        const column = measureChannelColumn();
+        expect(column).toEqual({left: 240, width: 60, host: 'channel'});
+        expect(column!.left).toBeGreaterThanOrEqual(240);
     });
 
-    it('does not grow past the viewport when the visible part left of an overlay RHS is under the minimum', () => {
+    it('does not grow past the viewport when the visible part left of an overlay RHS is narrow', () => {
         addColumnElement('channel_view', rect(0, 800));
         addColumnElement('sidebar-right', rect(100, 700));
         expect(measureChannelColumn()).toEqual({left: 0, width: 100, host: 'channel'});
