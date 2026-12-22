@@ -16,10 +16,10 @@ A Mattermost plugin that brings OpenTalk video calls into Mattermost. Start a ca
 
 ## Features
 
-- Start a call from the channel header call button or with `/opentalk start`. A floating widget holds microphone, camera, screen share, raise hand, minimize, expand and leave; drag it anywhere and resize it.
-- Expanded view with speaker, grid and screen-focus layouts, a participant panel and keyboard shortcuts: M microphone, V camera, S screen share, H hand, F fullscreen, 1-3 layouts. Pinning a participant affects only your own view.
-- Calls in direct and group messages ring: an incoming-call prompt with a 30-second auto-decline, a switch prompt when you are already in a call, and a push notification per recipient that follows their Mattermost push settings, Do Not Disturb included. Ringing plays Mattermost's call notification sound and follows the user's notification settings. A call that every recipient declines ends as missed.
-- A notice in other channels while a call runs there, and a call card with Join, a guest link to share, dial-in details and End / Decline buttons. The buttons also work in the Mattermost mobile app.
+- Start a call from the channel header's **Start call** button or with `/opentalk start`. The button follows the call's state (Join call, Starting call…, or the reason the call is unavailable); with the Calls plugin installed, Mattermost lists both under one Call menu and marks OpenTalk's entries as OpenTalk. A floating widget in the Mattermost theme holds microphone, camera, screen share, raise hand, minimize, expand and leave; drag it anywhere and resize its width.
+- Expanded view on a dark surface derived from the theme, with speaker, grid and screen-focus layouts and a participant panel that becomes a drawer in narrow windows. Keyboard shortcuts use Ctrl (Cmd on macOS): Shift+Space microphone, Shift+V camera, Shift+E screen share, Shift+Y hand, Shift+P participant panel, Shift+F fullscreen, Shift+L leave, Shift+1 to Shift+3 layouts, and Esc to minimize. Call shortcuts can be turned off under **Settings > OpenTalk**. Pinning a participant affects only your own view.
+- Calls in direct and group messages ring with a non-blocking card at the bottom left (Join / Ignore), stacked like Mattermost Calls when several calls ring at once, each with its own 30-second auto-decline; when you are already in a call the card asks whether to switch. A push notification goes to each recipient following their Mattermost push settings, Do Not Disturb included. Ringing plays Mattermost's call notification sound and follows the user's notification settings, and a desktop notification is sent while Mattermost is in the background. A call that every recipient declines ends as missed.
+- While a call runs in another channel, a Join bar appears at the top of its message list like Calls', and plugin notices such as errors and prompts show in a column below the channel header. The call card offers Join, a guest link to share, dial-in details and End / Decline buttons; ended and missed cards collapse to a single line. The buttons also work in the Mattermost mobile app.
 - Moderation for the host: mute, remove, grant screen sharing, lower hands, and admit people from the waiting room.
 - Ending a call closes the OpenTalk room for every participant, whether they joined from Mattermost or from the OpenTalk web app.
 - On OpenTalk 26.4, a consent prompt when a recording, stream or transcription starts. Microphone and camera stay off until you agree.
@@ -261,13 +261,13 @@ With the embedded room server (the default in ot-setup and opentalk-compose), th
 | Enable waiting room by default | Effect |
 |---|---|
 | Off | The call allows direct guest access: everyone with the link or from Mattermost enters right away. |
-| On | Everyone but the host waits in the waiting room. The host sees a panel with **Admit** per person and **Admit all**; Admit all also turns the waiting room off for later arrivals. |
+| On | Everyone but the host waits in the waiting room. The host sees a panel with **Admit** per person and **Admit everyone and stop waiting**, which also lets later arrivals in directly. In one-to-one direct messages the person you call is let in directly when they accept. |
 
 The setting applies to calls created after the change. When a moderator removes someone, OpenTalk turns the waiting room on for guests of that call, so later guests wait for admission even with the setting off; the host's panel shows them.
 
 ### Ending
 
-- The host ends a call for everyone with **End call for everyone** in the leave prompt, the card's End button or `/opentalk end`. The plugin deletes the OpenTalk event, and OpenTalk closes the room for every participant.
+- The host ends a call for everyone with **End call for everyone** in the leave dialog, the card's End button or `/opentalk end`. The plugin deletes the OpenTalk event, and OpenTalk closes the room for every participant.
 - If OpenTalk cannot be told (the host's OpenTalk connection is gone, the controller is down or refuses), the call still ends in Mattermost. When the host ends it from the call, their client dismisses everyone in the room itself; from the card or the slash command, the reply says that people already in the OpenTalk room stay connected. The event is left behind for the `adhoc-event-cleanup` job, or for the host to end in OpenTalk.
 - The reaper ends calls without heartbeats, as described under [How it works](#how-it-works).
 
