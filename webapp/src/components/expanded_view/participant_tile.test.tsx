@@ -316,7 +316,7 @@ describe('ParticipantTile', () => {
                 />
             </Provider>,
         );
-        expect(screen.getByTestId('participant-tile-pin-p1').querySelector('i')).toHaveClass('icon', 'icon-pin');
+        expect(screen.getByTestId('participant-tile-pin-p1').querySelector('i')).toHaveClass('icon', 'icon-pin', 'icon-12');
         unmount();
 
         const pinned = makeStore({
@@ -335,6 +335,7 @@ describe('ParticipantTile', () => {
         const button = screen.getByTestId('participant-tile-pin-p1');
         expect(button.querySelector('i')).toBeNull();
         expect(button.querySelector('svg')).toHaveAttribute('aria-hidden', 'true');
+        expect(button.querySelector('svg')).toHaveAttribute('width', '14.4');
     });
 
     it('pins an unpinned participant', () => {

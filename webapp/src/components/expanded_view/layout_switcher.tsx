@@ -7,7 +7,7 @@ import type {LayoutMode} from '../../hooks/use_layout_mode';
 import {useT} from '../../util/i18n';
 import {Tooltip} from '../ui/tooltip';
 
-export interface LayoutSwitcherProps {
+interface LayoutSwitcherProps {
     mode: LayoutMode;
     onChange: (mode: LayoutMode) => void;
 }

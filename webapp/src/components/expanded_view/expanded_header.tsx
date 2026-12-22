@@ -13,7 +13,7 @@ import {selectSessionChannelDisplayName, selectJoinedAt, selectParticipantsById,
 import {Icon} from '../ui/icon';
 import {Tooltip} from '../ui/tooltip';
 
-export interface ExpandedHeaderProps {
+interface ExpandedHeaderProps {
     mode: LayoutMode;
     onModeChange: (mode: LayoutMode) => void;
     panelOpen: boolean;

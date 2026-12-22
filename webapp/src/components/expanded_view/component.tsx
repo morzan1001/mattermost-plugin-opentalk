@@ -30,7 +30,7 @@ import {Icon} from '../ui/icon';
 import {announce} from '../ui/live_region';
 import {Tooltip} from '../ui/tooltip';
 
-export const FALLBACK_DARK_BG = '#0c1018';
+const FALLBACK_DARK_BG = '#0c1018';
 
 function parseCssColor(value: string): [number, number, number] | null {
     const trimmed = value.trim();
