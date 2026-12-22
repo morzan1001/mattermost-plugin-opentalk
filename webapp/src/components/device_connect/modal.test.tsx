@@ -11,9 +11,9 @@ jest.mock('../../client/rest', () => ({
 
 import DeviceConnectModal from './modal';
 
-import {cancelDeviceConnect, getDeviceConnect, startDeviceConnect} from '../../client/rest';
+import {cancelDeviceConnect, getDeviceConnect, startDeviceConnect, type DeviceCode} from '../../client/rest';
 import reducer from '../../store/reducer';
-import {deviceConnectOpened} from '../../store/slice_device_connect';
+import {deviceConnectEnded, deviceConnectOpened} from '../../store/slice_device_connect';
 import {connectMethodSet} from '../../store/slice_oauth';
 import {PLUGIN_STATE_KEY, selectDeviceConnectOpen} from '../../util/selectors';
 
@@ -62,12 +62,46 @@ describe('DeviceConnectModal', () => {
     });
 
     it('shows the code in a labelled dialog that takes the focus', async () => {
+        let deliver: (code: DeviceCode | null) => void = () => {};
+        jest.mocked(getDeviceConnect).mockReturnValueOnce(new Promise((resolve) => {
+            deliver = resolve;
+        }));
         const store = makeStore();
-        await openWithCode(store);
+        store.dispatch(connectMethodSet('device'));
+        renderModal(store);
+        act(() => {
+            store.dispatch(deviceConnectOpened());
+        });
 
         const dialog = screen.getByRole('dialog', {name: 'Connect your OpenTalk account'});
         expect(dialog).toHaveAttribute('aria-modal', 'true');
         expect(document.activeElement).toBe(dialog);
+
+        await act(async () => {
+            deliver({
+                user_code: 'WDJB-MJHT',
+                verification_uri: 'https://kc.example/device',
+                expires_at: new Date(Date.now() + 600000).toISOString(),
+            });
+        });
+
+        expect(await screen.findByTestId('opentalk-device-code')).toHaveTextContent('WDJB-MJHT');
+        expect(document.activeElement).toHaveClass('ot-device-connect');
+        expect(dialog).toContainElement(document.activeElement as HTMLElement);
+    });
+
+    it('leaves focus on the dialog close button when the code ends', async () => {
+        const store = makeStore();
+        await openWithCode(store);
+        const close = screen.getByRole('button', {name: 'Close'});
+        close.focus();
+
+        act(() => {
+            store.dispatch(deviceConnectEnded('expired'));
+        });
+
+        expect(screen.getByRole('alert')).toHaveTextContent('The code has expired.');
+        expect(document.activeElement).toBe(close);
     });
 
     it('closes on Escape and cancels the code', async () => {
@@ -85,7 +119,7 @@ describe('DeviceConnectModal', () => {
         const store = makeStore();
         await openWithCode(store);
         const backdrop = screen.getByTestId('opentalk-device-connect-backdrop');
-        expect(backdrop).toHaveClass('ot-z-dialog');
+        expect(backdrop).toHaveClass('ot-dialog-backdrop');
 
         fireEvent.mouseDown(screen.getByTestId('opentalk-device-code'));
         fireEvent.click(backdrop);
@@ -102,7 +136,7 @@ describe('DeviceConnectModal', () => {
         store.dispatch(deviceConnectOpened());
         renderModal(store);
 
-        expect(screen.getByRole('button', {name: 'Sign in in a new tab'})).toBeInTheDocument();
+        expect(screen.getByRole('button', {name: 'Sign in with browser'})).toBeInTheDocument();
         expect(startDeviceConnect).not.toHaveBeenCalled();
     });
 });

@@ -297,10 +297,10 @@ describe('ExpandedView', () => {
                 </Provider>,
             );
             fireEvent.click(screen.getByRole('button', {name: /Leave or end call/}));
-            expect(screen.getByRole('button', {name: 'End meeting for everyone'})).toBeInTheDocument();
+            expect(screen.getByRole('button', {name: 'End call for everyone'})).toBeInTheDocument();
 
             fireEvent.keyDown(window, {key: 'Escape'});
-            expect(screen.queryByRole('button', {name: 'End meeting for everyone'})).toBeNull();
+            expect(screen.queryByRole('button', {name: 'End call for everyone'})).toBeNull();
             expect(store.dispatch).not.toHaveBeenCalledWith(setExpanded(false));
         });
 
@@ -409,13 +409,13 @@ describe('ExpandedView', () => {
             const overlay = renderAsHost();
             setFullscreenElement(overlay);
             fireEvent.click(screen.getByRole('button', {name: /Leave or end call/}));
-            expect(overlay).toContainElement(screen.getByRole('button', {name: 'End meeting for everyone'}));
+            expect(overlay).toContainElement(screen.getByRole('button', {name: 'End call for everyone'}));
         });
 
         it('mounts the leave prompt outside the overlay when not in fullscreen', () => {
             const overlay = renderAsHost();
             fireEvent.click(screen.getByRole('button', {name: /Leave or end call/}));
-            expect(overlay).not.toContainElement(screen.getByRole('button', {name: 'End meeting for everyone'}));
+            expect(overlay).not.toContainElement(screen.getByRole('button', {name: 'End call for everyone'}));
         });
 
         it('mounts the moderation menu inside the fullscreen element', () => {
@@ -441,7 +441,7 @@ describe('ExpandedView', () => {
                 </Provider>,
             );
             fireEvent.click(screen.getByRole('button', {name: /Leave or end call/}));
-            expect(screen.getByRole('button', {name: 'End meeting for everyone'})).toBeInTheDocument();
+            expect(screen.getByRole('button', {name: 'End call for everyone'})).toBeInTheDocument();
 
             rerender(
                 <Provider store={makeStore({...owner, status: 'idle'})}>
@@ -453,7 +453,7 @@ describe('ExpandedView', () => {
                     <ExpandedView/>
                 </Provider>,
             );
-            expect(screen.queryByRole('button', {name: 'End meeting for everyone'})).toBeNull();
+            expect(screen.queryByRole('button', {name: 'End call for everyone'})).toBeNull();
         });
     });
 
@@ -463,7 +463,7 @@ describe('ExpandedView', () => {
             (endActiveMeeting as jest.Mock).mockClear();
         });
 
-        it('room owner leaving a non-DM channel is offered "End meeting for everyone"', () => {
+        it('room owner leaving a non-DM channel is offered "End call for everyone"', () => {
             const store = makeStore({expanded: true, status: 'connected', isHost: true, isRoomOwner: true});
             render(
                 <Provider store={store}>
@@ -471,7 +471,7 @@ describe('ExpandedView', () => {
                 </Provider>,
             );
             fireEvent.click(screen.getByRole('button', {name: /Leave or end call/}));
-            fireEvent.click(screen.getByRole('button', {name: 'End meeting for everyone'}));
+            fireEvent.click(screen.getByRole('button', {name: 'End call for everyone'}));
             expect(endActiveMeeting).toHaveBeenCalled();
         });
 
@@ -485,7 +485,7 @@ describe('ExpandedView', () => {
             fireEvent.click(screen.getByRole('button', {name: /Leave/}));
             expect(leaveActiveConference).toHaveBeenCalled();
             expect(endActiveMeeting).not.toHaveBeenCalled();
-            expect(screen.queryByRole('button', {name: 'End meeting for everyone'})).not.toBeInTheDocument();
+            expect(screen.queryByRole('button', {name: 'End call for everyone'})).not.toBeInTheDocument();
         });
     });
 });

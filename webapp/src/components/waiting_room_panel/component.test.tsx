@@ -2,15 +2,15 @@ import {act, fireEvent, render, screen} from '@testing-library/react';
 import {Provider} from 'react-redux';
 import {createStore} from 'redux';
 
-import WaitingRoomPanel from './component';
-
-import {admitAllWaiting, admitParticipant} from '../../conference/controller';
-import {PLUGIN_STATE_KEY} from '../../util/selectors';
-
 jest.mock('../../conference/controller', () => ({
     admitParticipant: jest.fn(),
     admitAllWaiting: jest.fn(),
 }));
+
+import WaitingRoomPanel from './component';
+
+import {admitAllWaiting, admitParticipant} from '../../conference/controller';
+import {PLUGIN_STATE_KEY} from '../../util/selectors';
 
 const waiting = [
     {id: 'g1', displayName: 'Guest One'},
@@ -18,10 +18,16 @@ const waiting = [
 ];
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-function renderPanel(session: any, participants = waiting) {
+function renderPanel(session: any, participants = waiting, locale = 'en') {
+    const channelID = session.channelID ?? 'ch-1';
+    const channelType = session.channelType ?? 'O';
     const store = createStore(() => ({
+        entities: {
+            users: {currentUserId: 'u1', profiles: {u1: {locale}}},
+            channels: {channels: {[channelID]: {id: channelID, type: channelType}}},
+        },
         [PLUGIN_STATE_KEY]: {
-            session: {status: 'connected', isHost: true, ...session},
+            session: {status: 'connected', isHost: true, channelID, ...session},
             waitingRoom: {participants},
         },
     }));
@@ -36,23 +42,59 @@ beforeEach(() => {
     jest.clearAllMocks();
 });
 
+afterEach(() => {
+    const style = document.documentElement.style;
+    for (const name of ['--ot-widget-left', '--ot-widget-bottom', '--ot-widget-width', '--ot-widget-height', '--ot-widget-gap']) {
+        style.removeProperty(name);
+    }
+});
+
+function setWidgetVars(vars: {left: number; bottom: number; width: number; height: number; gap: number}) {
+    const style = document.documentElement.style;
+    style.setProperty('--ot-widget-left', `${vars.left}px`);
+    style.setProperty('--ot-widget-bottom', `${vars.bottom}px`);
+    style.setProperty('--ot-widget-width', `${vars.width}px`);
+    style.setProperty('--ot-widget-height', `${vars.height}px`);
+    style.setProperty('--ot-widget-gap', `${vars.gap}px`);
+}
+
 describe('WaitingRoomPanel', () => {
-    it('lists everyone waiting and admits a single participant', () => {
+    it('lists everyone waiting and admits a single participant by name', () => {
         renderPanel({});
         const panel = screen.getByTestId('waiting-room-panel');
-        expect(panel).toHaveClass('ot-z-widget');
+        expect(panel).toHaveClass('ot-z-widget', 'ot-surface');
+        expect(panel).toHaveRole('region');
+        expect(panel).toHaveAccessibleName('Waiting room');
         expect(panel).toHaveTextContent('2 people are waiting to join');
         expect(panel).toHaveTextContent('Guest One');
         expect(panel).toHaveTextContent('Guest Two');
 
-        fireEvent.click(screen.getByTestId('waiting-room-admit-g2'));
+        const admit = screen.getByRole('button', {name: 'Admit: Guest Two'});
+        expect(admit).toHaveClass('btn', 'btn-primary', 'btn-sm');
+        expect(admit).toHaveTextContent('Admit');
+        fireEvent.click(admit);
         expect(admitParticipant).toHaveBeenCalledWith('g2');
     });
 
-    it('admits everyone at once and explains that the waiting room turns off', () => {
+    it('uses the German copy and accessible names', () => {
+        renderPanel({}, waiting, 'de');
+        const panel = screen.getByTestId('waiting-room-panel');
+        expect(panel).toHaveAccessibleName('Warteraum');
+        expect(panel).toHaveTextContent('2 Personen warten auf Einlass');
+        expect(screen.getByRole('button', {name: 'Einlassen: Guest One'})).toHaveTextContent('Einlassen');
+        expect(screen.getByTestId('waiting-room-admit-all')).toHaveTextContent('Alle einlassen und Warteraum beenden');
+        expect(panel).toHaveTextContent('Später Kommende treten direkt bei.');
+    });
+
+    it('labels admit-all with its consequence and explains that later arrivals join directly', () => {
         renderPanel({});
         const button = screen.getByTestId('waiting-room-admit-all');
-        expect(button).toHaveAttribute('title', 'Turns the waiting room off: later arrivals join directly, too.');
+        expect(button).toHaveClass('btn', 'btn-tertiary', 'btn-sm');
+        expect(button).toHaveTextContent('Admit everyone and stop waiting');
+        expect(button).not.toHaveAttribute('title');
+        const hint = screen.getByText('Later arrivals join directly.');
+        expect(button).toHaveAttribute('aria-describedby', hint.id);
+
         fireEvent.click(button);
         expect(admitAllWaiting).toHaveBeenCalledTimes(1);
     });
@@ -70,6 +112,43 @@ describe('WaitingRoomPanel', () => {
     ])('renders nothing when %s', (_name, session, participants) => {
         renderPanel(session, participants);
         expect(screen.queryByTestId('waiting-room-panel')).not.toBeInTheDocument();
+    });
+
+    it('keeps the waiting room for a 1:1 direct message host when someone waits after a kick', () => {
+        renderPanel({channelType: 'D'});
+        expect(screen.getByTestId('waiting-room-panel')).toBeInTheDocument();
+    });
+
+    it('keeps the waiting room for group messages', () => {
+        renderPanel({channelType: 'G'});
+        expect(screen.getByTestId('waiting-room-panel')).toBeInTheDocument();
+    });
+
+    it('anchors beside the widget default corner when the widget publishes no box', () => {
+        renderPanel({});
+        const panel = screen.getByTestId('waiting-room-panel');
+
+        // jsdom viewport is 1024x768 with no channel view: desktop column fallback 305..980, widget corner at (321, 120).
+        expect(panel).toHaveStyle({left: '689px', bottom: '120px', width: '275px', maxHeight: '560px'});
+    });
+
+    it('anchors beside the dragged and widened widget box published on the root element', () => {
+        setWidgetVars({left: 40, bottom: 300, width: 500, height: 220, gap: 10});
+        renderPanel({});
+        expect(screen.getByTestId('waiting-room-panel')).toHaveStyle({left: '550px', bottom: '300px', width: '320px', maxHeight: '380px'});
+    });
+
+    it('keeps a usable height above a tall widened widget at 600x460', () => {
+        Object.defineProperty(window, 'innerWidth', {value: 600, configurable: true});
+        Object.defineProperty(window, 'innerHeight', {value: 460, configurable: true});
+        setWidgetVars({left: 16, bottom: 112, width: 420, height: 240, gap: 8});
+        try {
+            renderPanel({});
+            expect(screen.getByTestId('waiting-room-panel')).toHaveStyle({left: '16px', bottom: '16px', width: '320px', maxHeight: '356px'});
+        } finally {
+            Object.defineProperty(window, 'innerWidth', {value: 1024, configurable: true});
+            Object.defineProperty(window, 'innerHeight', {value: 768, configurable: true});
+        }
     });
 
     it('moves into the fullscreen element so it stays visible there', () => {

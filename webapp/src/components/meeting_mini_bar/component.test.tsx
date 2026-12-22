@@ -448,6 +448,7 @@ describe('MeetingMiniBar', () => {
         expect(leaveActiveConference).toHaveBeenCalled();
         expect(endActiveMeeting).not.toHaveBeenCalled();
         expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+        expect(screen.queryByRole('button', {name: 'End call for everyone'})).not.toBeInTheDocument();
     });
 
     describe('outgoing DM/GM ring', () => {

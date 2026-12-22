@@ -79,7 +79,7 @@ describe('ConnectionSettingsSection', () => {
 
         fireEvent.click(screen.getByRole('button', {name: 'Connect'}));
 
-        expect(screen.getByRole('button', {name: 'Sign in in a new tab'})).toBeInTheDocument();
-        expect(screen.getByRole('button', {name: 'Show a code for another device'})).toBeInTheDocument();
+        expect(screen.getByRole('button', {name: 'Sign in with browser'})).toBeInTheDocument();
+        expect(screen.getByRole('button', {name: 'Sign in with code'})).toBeInTheDocument();
     });
 });

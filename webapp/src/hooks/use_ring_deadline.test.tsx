@@ -3,7 +3,7 @@ import type {ReactNode} from 'react';
 import {Provider} from 'react-redux';
 import {createStore} from 'redux';
 
-import {useRingDeadline, useRingDeadlines} from './use_ring_deadline';
+import {useRingDeadlines} from './use_ring_deadline';
 
 import {INCOMING_CALL_FRESHNESS_MS, type IncomingCall} from '../store/slice_incoming_calls';
 
@@ -81,20 +81,5 @@ describe('useRingDeadlines', () => {
         });
         expect(onTimeout).not.toHaveBeenCalled();
         expect(jest.getTimerCount()).toBe(0);
-    });
-});
-
-describe('useRingDeadline', () => {
-    it('keeps the single-call signature for one prompt', () => {
-        const {wrapper} = setup();
-        const ring = call({receivedAt: Date.now()});
-        const onTimeout = jest.fn();
-
-        renderHook(() => useRingDeadline(ring, true, onTimeout), {wrapper});
-
-        act(() => {
-            jest.advanceTimersByTime(INCOMING_CALL_FRESHNESS_MS);
-        });
-        expect(onTimeout).toHaveBeenCalledTimes(1);
     });
 });

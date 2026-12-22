@@ -1,0 +1,71 @@
+.ot-waiting-room {
+    position: fixed;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    box-sizing: border-box;
+    padding: 12px;
+    border: var(--border-default);
+    border-radius: var(--ot-radius-m);
+    background: var(--ot-surface);
+    color: var(--ot-text);
+    box-shadow: var(--ot-shadow-menu), var(--ot-menu-ring);
+    font-family: var(--ot-font-family-body);
+    font-size: var(--ot-font-size-14);
+    line-height: var(--ot-line-height-20);
+}
+
+.ot-waiting-room__count {
+    flex-shrink: 0;
+    font-weight: 600;
+}
+
+.ot-waiting-room__list {
+    flex: 1 1 auto;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    overflow-y: auto;
+}
+
+.ot-waiting-room__row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-height: 32px;
+}
+
+.ot-waiting-room__name {
+    flex: 1 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.ot-waiting-room__admit {
+    flex-shrink: 0;
+}
+
+.ot-waiting-room__footer {
+    flex-shrink: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+}
+
+.ot-waiting-room .ot-waiting-room__admit-all.btn {
+    height: auto;
+    min-height: 32px;
+    padding: 6px 12px;
+    white-space: normal;
+    line-height: var(--ot-line-height-16);
+}
+
+.ot-waiting-room__hint {
+    margin: 0;
+    color: var(--ot-text-secondary);
+    font-size: var(--ot-font-size-12);
+    line-height: var(--ot-line-height-16);
+}

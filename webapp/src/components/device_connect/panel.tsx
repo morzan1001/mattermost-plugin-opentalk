@@ -2,6 +2,8 @@ import type React from 'react';
 import {useEffect, useLayoutEffect, useRef, useState} from 'react';
 import {useDispatch, useSelector, useStore} from 'react-redux';
 
+import './panel.css';
+
 import {openBrowserSignIn} from '../../client/connect';
 import {cancelDeviceConnect, getDeviceConnect, startDeviceConnect, type DeviceCode} from '../../client/rest';
 import {failureReason} from '../../conference/notices';
@@ -30,22 +32,6 @@ const ENDED: Record<DeviceConnectEnd, Translatable> = {
     },
     cancelled: {de: 'Die Anmeldung wurde abgebrochen.', en: 'The sign-in was cancelled.'},
 };
-
-const secondaryText: React.CSSProperties = {color: 'rgba(var(--center-channel-color-rgb), 0.75)'};
-
-const codeStyle: React.CSSProperties = {
-    fontFamily: 'Menlo, Consolas, monospace',
-    fontSize: 28,
-    fontWeight: 600,
-    letterSpacing: 4,
-    padding: '8px 16px',
-    borderRadius: 4,
-    border: '1px solid rgba(var(--center-channel-color-rgb), 0.16)',
-    background: 'rgba(var(--center-channel-color-rgb), 0.04)',
-    userSelect: 'all',
-};
-
-const actionsStyle: React.CSSProperties = {display: 'flex', gap: 8, justifyContent: 'flex-end', flexWrap: 'wrap'};
 
 function formatRemaining(ms: number): string {
     const seconds = Math.max(0, Math.ceil(ms / 1000));
@@ -184,6 +170,29 @@ export const DeviceConnectPanel: React.FC<Props> = ({offerBrowser, onClose}) => 
         }
     }, [connected]);
 
+    const view = endMessage === null ? phase.name : 'end';
+    const panelRef = useRef<HTMLDivElement>(null);
+    const newCodeRef = useRef<HTMLButtonElement>(null);
+    const lastView = useRef(view);
+
+    // A phase change replaces the focused control; keep focus on the new step instead of dropping it to the body.
+    useLayoutEffect(() => {
+        if (lastView.current === view) {
+            return;
+        }
+        lastView.current = view;
+        const panel = panelRef.current;
+        if (!panel) {
+            return;
+        }
+        const active = document.activeElement;
+        const dialog = panel.closest('[role="dialog"]');
+        if (active === null || active === document.body || active === panel || active === dialog) {
+            const target = view === 'end' ? newCodeRef.current ?? panel : panel;
+            target.focus();
+        }
+    }, [view]);
+
     const requestCode = () => {
         setPhase({name: 'starting'});
         setAttempt((a) => a + 1);
@@ -206,20 +215,24 @@ export const DeviceConnectPanel: React.FC<Props> = ({offerBrowser, onClose}) => 
 
     if (phase.name === 'choose') {
         return (
-            <div style={{display: 'flex', flexDirection: 'column', gap: 16}}>
-                <p style={{margin: 0, ...secondaryText}}>
+            <div
+                ref={panelRef}
+                tabIndex={-1}
+                className='ot-device-connect'
+            >
+                <p className='ot-device-connect__text ot-device-connect__secondary'>
                     {t({
                         de: 'Melde dich in einem neuen Tab bei OpenTalk an, oder bestätige einen Code auf einem anderen Gerät, zum Beispiel deinem Handy.',
                         en: 'Sign in to OpenTalk in a new tab, or confirm a code on another device, such as your phone.',
                     })}
                 </p>
-                <div style={{display: 'flex', flexDirection: 'column', gap: 8}}>
+                <div className='ot-device-connect__stack'>
                     <button
                         type='button'
                         className='btn btn-primary'
                         onClick={signInHere}
                     >
-                        {t({de: 'Im neuen Tab anmelden', en: 'Sign in in a new tab'})}
+                        {t({de: 'Im Browser anmelden', en: 'Sign in with browser'})}
                     </button>
                     <button
                         type='button'
@@ -227,38 +240,46 @@ export const DeviceConnectPanel: React.FC<Props> = ({offerBrowser, onClose}) => 
                         data-testid='opentalk-device-connect-use-code'
                         onClick={requestCode}
                     >
-                        {t({de: 'Code für ein anderes Gerät anzeigen', en: 'Show a code for another device'})}
+                        {t({de: 'Mit Code anmelden', en: 'Sign in with code'})}
                     </button>
                 </div>
-                <div style={actionsStyle}>{cancelButton}</div>
+                <div className='ot-device-connect__actions'>{cancelButton}</div>
             </div>
         );
     }
 
     if (phase.name === 'starting') {
         return (
-            <div style={{display: 'flex', flexDirection: 'column', gap: 16}}>
+            <div
+                ref={panelRef}
+                tabIndex={-1}
+                className='ot-device-connect'
+            >
                 <p
                     role='status'
-                    style={{margin: 0, ...secondaryText}}
+                    className='ot-device-connect__text ot-device-connect__secondary'
                 >
-                    {t({de: 'Code wird angefordert …', en: 'Requesting a code…'})}
+                    {t({de: 'Code wird angefordert…', en: 'Requesting a code…'})}
                 </p>
-                <div style={actionsStyle}>{cancelButton}</div>
+                <div className='ot-device-connect__actions'>{cancelButton}</div>
             </div>
         );
     }
 
     if (endMessage !== null) {
         return (
-            <div style={{display: 'flex', flexDirection: 'column', gap: 16}}>
+            <div
+                ref={panelRef}
+                tabIndex={-1}
+                className='ot-device-connect'
+            >
                 <p
                     role='alert'
-                    style={{margin: 0}}
+                    className='ot-device-connect__text'
                 >
                     {endMessage}
                 </p>
-                <div style={actionsStyle}>
+                <div className='ot-device-connect__actions'>
                     <button
                         type='button'
                         className='btn btn-tertiary'
@@ -267,6 +288,7 @@ export const DeviceConnectPanel: React.FC<Props> = ({offerBrowser, onClose}) => 
                         {t({de: 'Schließen', en: 'Close'})}
                     </button>
                     <button
+                        ref={newCodeRef}
                         type='button'
                         className='btn btn-primary'
                         onClick={requestCode}
@@ -296,14 +318,18 @@ export const DeviceConnectPanel: React.FC<Props> = ({offerBrowser, onClose}) => 
     };
 
     return (
-        <div style={{display: 'flex', flexDirection: 'column', gap: 16}}>
-            <p style={{margin: 0}}>
+        <div
+            ref={panelRef}
+            tabIndex={-1}
+            className='ot-device-connect'
+        >
+            <p className='ot-device-connect__text'>
                 {t({de: 'Öffne die Anmeldeseite, melde dich bei OpenTalk an und bestätige diesen Code:', en: 'Open the sign-in page, sign in to OpenTalk and confirm this code:'})}
             </p>
-            <div style={{display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap'}}>
+            <div className='ot-device-connect__code-row'>
                 <span
                     data-testid='opentalk-device-code'
-                    style={codeStyle}
+                    className='ot-device-connect__code'
                 >
                     {code.user_code}
                 </span>
@@ -315,27 +341,26 @@ export const DeviceConnectPanel: React.FC<Props> = ({offerBrowser, onClose}) => 
                     {copied ? t({de: 'Kopiert', en: 'Copied'}) : t({de: 'Code kopieren', en: 'Copy code'})}
                 </button>
             </div>
-            <p style={{margin: 0, ...secondaryText}}>
+            <p className='ot-device-connect__text ot-device-connect__secondary'>
                 {t({de: 'Auf einem anderen Gerät, zum Beispiel deinem Handy, öffnest du ', en: 'On another device, such as your phone, open '})}
                 <strong style={{userSelect: 'all', overflowWrap: 'anywhere'}}>{typedAddress}</strong>
                 {t({de: ' und gibst den Code dort ein.', en: ' and enter the code there.'})}
             </p>
-            <p style={{margin: 0, ...secondaryText}}>
+            <p className='ot-device-connect__text ot-device-connect__secondary'>
                 <span role='status'>{t({de: 'Warte auf deine Bestätigung.', en: 'Waiting for your confirmation.'})}</span>
                 {' '}
-                {t({de: `Der Code ist noch ${remaining} gültig.`, en: `The code is valid for ${remaining}.`})}
+                {t({de: `Der Code läuft in ${remaining} ab.`, en: `The code expires in ${remaining}.`})}
             </p>
             {offerBrowser && (
                 <button
                     type='button'
-                    className='btn btn-quaternary btn-sm'
-                    style={{alignSelf: 'flex-start'}}
+                    className='btn btn-quaternary btn-sm ot-device-connect__browser-link'
                     onClick={signInHere}
                 >
-                    {t({de: 'Stattdessen im neuen Tab anmelden', en: 'Sign in in a new tab instead'})}
+                    {t({de: 'Browser-Anmeldung nutzen', en: 'Use browser sign-in'})}
                 </button>
             )}
-            <div style={actionsStyle}>
+            <div className='ot-device-connect__actions'>
                 {cancelButton}
                 <button
                     type='button'

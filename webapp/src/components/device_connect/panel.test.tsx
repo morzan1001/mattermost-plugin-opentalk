@@ -64,7 +64,7 @@ describe('DeviceConnectPanel', () => {
 
         expect(await screen.findByTestId('opentalk-device-code')).toHaveTextContent('WDJB-MJHT');
         expect(screen.getByText('kc.example/realms/opentalk/device')).toBeInTheDocument();
-        expect(screen.getByText(/The code is valid for (10:00|9:59)\./)).toBeInTheDocument();
+        expect(screen.getByText(/The code expires in (10:00|9:59)\./)).toBeInTheDocument();
         expect(getDeviceConnect).toHaveBeenCalledTimes(1);
         expect(startDeviceConnect).toHaveBeenCalledTimes(1);
 
@@ -92,6 +92,26 @@ describe('DeviceConnectPanel', () => {
 
         expect(writeText).toHaveBeenCalledWith('WDJB-MJHT');
         expect(screen.getByRole('button', {name: 'Copied'})).toBeInTheDocument();
+    });
+
+    it('moves focus with the phase instead of dropping it to the body', async () => {
+        const store = makeStore();
+        renderPanel(store, true);
+
+        const useCode = screen.getByTestId('opentalk-device-connect-use-code');
+        useCode.focus();
+        fireEvent.click(useCode);
+        expect(document.activeElement).toHaveClass('ot-device-connect');
+
+        await screen.findByTestId('opentalk-device-code');
+        expect(document.activeElement).toHaveClass('ot-device-connect');
+
+        screen.getByRole('button', {name: 'Copy code'}).focus();
+        act(() => {
+            store.dispatch(deviceConnectEnded('identity_mismatch'));
+        });
+
+        expect(document.activeElement).toBe(screen.getByRole('button', {name: 'Get a new code'}));
     });
 
     it('reports how the server ended the code and asks for a new one on request', async () => {
@@ -131,7 +151,7 @@ describe('DeviceConnectPanel', () => {
         });
 
         await waitFor(() => expect(screen.getByTestId('opentalk-device-code')).toHaveTextContent('KDTR-XWQP'));
-        expect(screen.getByText(/The code is valid for (1:00|0:59)\./)).toBeInTheDocument();
+        expect(screen.getByText(/The code expires in (1:00|0:59)\./)).toBeInTheDocument();
     });
 
     it.each([
@@ -207,7 +227,7 @@ describe('DeviceConnectPanel', () => {
                 jest.advanceTimersByTime(3000);
             });
 
-            expect(screen.getByText('The code is valid for 10:00.', {exact: false})).toBeInTheDocument();
+            expect(screen.getByText('The code expires in 10:00.', {exact: false})).toBeInTheDocument();
         } finally {
             jest.useRealTimers();
         }
@@ -290,7 +310,7 @@ describe('DeviceConnectPanel', () => {
             const store = makeStore();
             const {onClose} = renderPanel(store, true);
 
-            fireEvent.click(screen.getByRole('button', {name: 'Sign in in a new tab'}));
+            fireEvent.click(screen.getByRole('button', {name: 'Sign in with browser'}));
 
             expect(mockOpen).toHaveBeenCalledWith('/plugins/com.github.morzan1001.mattermost-plugin-opentalk/oauth/start', '_blank', 'noopener');
             expect(onClose).toHaveBeenCalledTimes(1);
@@ -303,7 +323,7 @@ describe('DeviceConnectPanel', () => {
             fireEvent.click(screen.getByTestId('opentalk-device-connect-use-code'));
 
             expect(await screen.findByTestId('opentalk-device-code')).toHaveTextContent('WDJB-MJHT');
-            expect(screen.getByRole('button', {name: 'Sign in in a new tab instead'})).toBeInTheDocument();
+            expect(screen.getByRole('button', {name: 'Use browser sign-in'})).toBeInTheDocument();
         });
     });
 });

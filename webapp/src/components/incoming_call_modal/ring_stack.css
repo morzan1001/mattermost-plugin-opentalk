@@ -1,0 +1,249 @@
+.ot-ring-stack {
+    position: fixed;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    width: min(306px, calc(100vw - 32px));
+    box-sizing: border-box;
+    pointer-events: none;
+}
+
+.ot-ring-card {
+    position: relative;
+    box-sizing: border-box;
+    max-width: 100%;
+    overflow: hidden;
+    padding: 12px;
+    border: 1px solid rgba(255, 255, 255, 0.16);
+    border-radius: var(--ot-radius-m);
+    background: linear-gradient(rgba(0, 0, 0, 0.12), rgba(0, 0, 0, 0.12)), var(--ot-accent-live-bg);
+    box-shadow: var(--ot-shadow-widget);
+    color: #ffffff;
+    font-family: var(--ot-font-family-body);
+    font-size: var(--ot-font-size-14);
+    line-height: var(--ot-line-height-20);
+    pointer-events: auto;
+}
+
+.ot-ring-card__progress {
+    position: absolute;
+    top: 0;
+    left: 0;
+    height: 4px;
+    background: rgba(255, 255, 255, 0.72);
+}
+
+.ot-ring-card__head {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding-top: 4px;
+}
+
+.ot-ring-card__avatar {
+    flex-shrink: 0;
+    display: block;
+    border-radius: 50%;
+    background: rgba(0, 0, 0, 0.16);
+    object-fit: cover;
+}
+
+.ot-ring-card__initials {
+    flex-shrink: 0;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    box-sizing: border-box;
+    border-radius: 50%;
+    background: rgba(0, 0, 0, 0.24);
+    color: #ffffff;
+    font-weight: 600;
+    line-height: 1;
+}
+
+.ot-ring-card__headline {
+    flex: 1 1 auto;
+    min-width: 0;
+    margin: 0;
+    overflow-wrap: anywhere;
+    word-break: break-word;
+}
+
+.ot-ring-card__name {
+    font-weight: 600;
+    overflow-wrap: anywhere;
+    word-break: break-word;
+}
+
+.ot-ring-card__count {
+    flex-shrink: 0;
+    align-self: flex-start;
+    padding: 0 8px;
+    border-radius: var(--ot-radius-pill);
+    background: rgba(0, 0, 0, 0.24);
+    font-size: var(--ot-font-size-12);
+    font-weight: 600;
+    line-height: var(--ot-line-height-16);
+    white-space: nowrap;
+}
+
+.ot-ring-card__status {
+    margin: 4px 0 0;
+    color: rgba(255, 255, 255, 0.8);
+    font-size: var(--ot-font-size-12);
+    line-height: var(--ot-line-height-16);
+}
+
+.ot-ring-card__title-row {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 8px;
+    margin: 0 0 4px;
+}
+
+.ot-ring-card__title {
+    margin: 0;
+    min-width: 0;
+    font-weight: 600;
+    overflow-wrap: anywhere;
+    word-break: break-word;
+}
+
+.ot-ring-card__message {
+    margin: 0;
+    overflow-wrap: anywhere;
+    word-break: break-word;
+}
+
+.ot-ring-card__actions {
+    display: flex;
+    gap: 8px;
+    margin-top: 8px;
+}
+
+.ot-ring-card__btn {
+    flex: 1 1 auto;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: max-content;
+    min-height: 32px;
+    box-sizing: border-box;
+    padding: 4px 12px;
+    border: 1px solid transparent;
+    border-radius: var(--ot-radius-s);
+    font-family: inherit;
+    font-size: var(--ot-font-size-14);
+    font-weight: 600;
+    line-height: var(--ot-line-height-20);
+    white-space: nowrap;
+    cursor: pointer;
+    transition: background-color var(--ot-duration-quick) var(--ot-ease-transition);
+}
+
+.ot-ring-card__btn--accept {
+    background: #ffffff;
+    color: var(--ot-accent-live-bg);
+    font-weight: 700;
+}
+
+/* Near-white hover/active keeps the darkened live-green label at or above 4.5:1. */
+.ot-ring-card__btn--accept:hover:not(:disabled) {
+    background: rgba(255, 255, 255, 0.96);
+}
+
+.ot-ring-card__btn--accept:active:not(:disabled) {
+    background: rgba(255, 255, 255, 0.94);
+}
+
+.ot-ring-card__btn--decline {
+    border-color: rgba(255, 255, 255, 0.32);
+    background: rgba(0, 0, 0, 0.16);
+    color: #ffffff;
+}
+
+.ot-ring-card__btn--decline:hover:not(:disabled) {
+    background: rgba(0, 0, 0, 0.28);
+}
+
+.ot-ring-card__btn--decline:active:not(:disabled) {
+    background: rgba(0, 0, 0, 0.36);
+}
+
+.ot-ring-card__btn:disabled {
+    cursor: not-allowed;
+    opacity: 0.72;
+}
+
+.ot-ring-card .ot-ring-card__btn:focus-visible,
+.ot-ring-card .ot-ring-card__icon-btn:focus-visible {
+    outline-style: solid !important;
+    outline-width: 2px !important;
+    outline-color: #ffffff !important;
+    outline-offset: 2px;
+}
+
+.ot-ring-card--condensed {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 6px 8px;
+}
+
+.ot-ring-card--condensed .ot-ring-card__name {
+    flex: 1 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    font-size: var(--ot-font-size-14);
+    line-height: var(--ot-line-height-20);
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    overflow-wrap: normal;
+    word-break: normal;
+}
+
+.ot-ring-card--condensed .ot-ring-card__initials {
+    font-size: var(--ot-font-size-12);
+}
+
+.ot-ring-card--condensed .ot-ring-card__actions {
+    flex-shrink: 0;
+    gap: 4px;
+    margin-top: 0;
+}
+
+.ot-ring-card__icon-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 28px;
+    height: 28px;
+    padding: 0;
+    box-sizing: border-box;
+    border: 1px solid rgba(255, 255, 255, 0.32);
+    border-radius: var(--ot-radius-s);
+    background: rgba(0, 0, 0, 0.16);
+    color: #ffffff;
+    cursor: pointer;
+    transition: background-color var(--ot-duration-quick) var(--ot-ease-transition);
+}
+
+.ot-ring-card__icon-btn:hover:not(:disabled) {
+    background: rgba(0, 0, 0, 0.28);
+}
+
+.ot-ring-card__icon-btn--accept {
+    border-color: transparent;
+    background: #ffffff;
+    color: var(--ot-accent-live-bg);
+}
+
+.ot-ring-card__icon-btn--accept:hover:not(:disabled) {
+    background: rgba(255, 255, 255, 0.96);
+}
+
+.ot-ring-card__icon-btn:disabled {
+    cursor: not-allowed;
+    opacity: 0.72;
+}

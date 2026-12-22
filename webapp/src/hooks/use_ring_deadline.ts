@@ -39,8 +39,3 @@ export function useRingDeadlines(calls: IncomingCall[], active: boolean, onTimeo
         };
     }, [active, key, dispatch]);
 }
-
-// A ring lasts its own freshness window from its arrival, whichever prompt shows it.
-export function useRingDeadline(call: IncomingCall | null, active: boolean, onTimeout: () => void): void {
-    useRingDeadlines(call === null ? [] : [call], active, () => onTimeout());
-}
