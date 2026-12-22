@@ -250,9 +250,9 @@ With the embedded room server (the default in ot-setup and opentalk-compose), th
 
 ### Joining
 
-- **The host** starts the call and joins it as owner and moderator. `/opentalk start` creates the call without joining; the card's Join button joins it.
-- **Everyone else in Mattermost** joins as an OpenTalk guest under their Mattermost display name (nickname, else full name, else username). On OpenTalk 26.3 guests cannot be made moderators or banned; the host can remove them.
-- **Mobile app users** tap Join on the card, which opens the OpenTalk web app in the system browser.
+- **The host** starts the call and joins it as owner and moderator. `/opentalk start` creates the call and opens it in the Mattermost web app; if no web app tab reacts (for example in the mobile app), the reply carries the browser link.
+- **Everyone else in Mattermost** joins as an OpenTalk guest under their Mattermost display name (nickname, else full name, else username). On OpenTalk 26.3 guests cannot be made moderators or banned; the host can remove them. `/opentalk join` opens the running call in the Mattermost web app; if the user is already in another call it switches, and the reply carries the browser link as the fallback.
+- **Mobile app users** tap Join on the card, or run `/opentalk start` or `/opentalk join`; the browser link opens the OpenTalk web app in the system browser.
 - **External guests** use the card's guest link, `<Frontend URL>/room/<room id>`.
 - **Phone**: with Show dial-in details on, the card shows number, conference ID and PIN.
 
@@ -282,8 +282,8 @@ When a moderator starts a recording, a stream or a transcription in OpenTalk 26.
 | `/opentalk connect` | Connect your OpenTalk account, by browser sign-in or device code depending on Connect method. Connecting again replaces the current connection. |
 | `/opentalk disconnect` | Remove the connection and revoke its refresh token at Keycloak. |
 | `/opentalk info` | Show the connected OpenTalk account, its OpenTalk user ID and subject, and since when it is connected. `/opentalk status` is an alias. |
-| `/opentalk start` | Start a call in the current channel. |
-| `/opentalk join` | Join the channel's running call; the OpenTalk browser link is the fallback. |
+| `/opentalk start` | Start a call in the current channel and open it in Mattermost; the reply's browser link is the fallback. |
+| `/opentalk join` | Join the channel's running call and open it in Mattermost; the reply's browser link is the fallback. |
 | `/opentalk end` | End the channel's call for everyone (host only). |
 | `/opentalk dial-in` | Show number, conference ID and PIN of the channel's call (needs Show dial-in details). |
 | `/opentalk help` | Show the command list. |
