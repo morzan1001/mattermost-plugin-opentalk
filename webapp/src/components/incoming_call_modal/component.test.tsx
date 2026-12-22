@@ -37,6 +37,7 @@ function makeCall(overrides: Partial<IncomingCall> = {}): IncomingCall {
         roomID: 'room-1',
         hostUserID: 'host-user-1',
         hostName: 'Alice Tester',
+        rungAt: 1000,
         receivedAt: Date.now(),
         dismissed: false,
         ...overrides,
@@ -579,7 +580,7 @@ describe('IncomingCallModal', () => {
         );
 
         await act(async () => {
-            store.dispatch(incomingCallReceived(makeCall()));
+            store.dispatch(incomingCallReceived(makeCall({rungAt: 2000})));
         });
         expect(screen.getByRole('button', {name: 'Accept: Alice Tester'})).toBeEnabled();
         expect(screen.getByRole('button', {name: 'Decline: Alice Tester'})).toBeEnabled();
@@ -678,6 +679,62 @@ describe('IncomingCallModal', () => {
         expect(dispatched).toEqual(expect.arrayContaining([expect.objectContaining(incomingCallCleared({channelID: 'ch-1', roomID: 'room-1'}))]));
     });
 
+    describe('duplicate delivery', () => {
+        it('collapses the channel- and user-scoped frames of one ring into a single ring and deadline', async () => {
+            jest.useFakeTimers();
+            const rungAt = 1700000000000;
+            const now = Date.now();
+            const store = makeStore({status: 'idle'}, {byChannelID: {}});
+            renderStack(store);
+            const {start, stop} = useRingtoneMock();
+
+            const frame = makeCall({rungAt, receivedAt: now});
+            const delayed = makeCall({rungAt, receivedAt: now + 10});
+            const deliver = async (delivery: IncomingCall) => {
+                await act(async () => {
+                    store.dispatch(incomingCallReceived(delivery));
+                });
+            };
+            await deliver(frame);
+            await deliver(frame);
+            await deliver(delayed);
+            await deliver(delayed);
+
+            expect(start).toHaveBeenCalledTimes(1);
+            expect(stop).not.toHaveBeenCalled();
+            expect(announceSpy).toHaveBeenCalledTimes(1);
+
+            await act(async () => {
+                jest.advanceTimersByTime(29999);
+            });
+            expect(dismissIncomingCall).not.toHaveBeenCalled();
+
+            await act(async () => {
+                jest.advanceTimersByTime(1);
+            });
+            expect(dismissIncomingCall).toHaveBeenCalledTimes(1);
+        });
+
+        it('keeps a declined ring declined when a duplicate arrives late', async () => {
+            const rungAt = 1700000000000;
+            const store = makeStore({status: 'idle'}, {byChannelID: {}});
+            renderStack(store);
+
+            await act(async () => {
+                store.dispatch(incomingCallReceived(makeCall({rungAt})));
+            });
+            await act(async () => {
+                store.dispatch(incomingCallDismissed({channelID: 'ch-1'}));
+                store.dispatch(incomingCallReceived(makeCall({rungAt, receivedAt: Date.now() + 10})));
+            });
+
+            expect(screen.queryByTestId('incoming-call-modal')).not.toBeInTheDocument();
+            // eslint-disable-next-line @typescript-eslint/no-explicit-any
+            const state = store.getState() as any;
+            expect(state[stateKey].incomingCalls.byChannelID['ch-1'].dismissed).toBe(true);
+        });
+    });
+
     describe('freshness window', () => {
         it('auto-declines a fresh call with dismissIncomingCall after 30s and announces it', async () => {
             jest.useFakeTimers();
@@ -718,7 +775,7 @@ describe('IncomingCallModal', () => {
             expect(dismissIncomingCall).not.toHaveBeenCalled();
 
             await act(async () => {
-                store.dispatch(incomingCallReceived(makeCall()));
+                store.dispatch(incomingCallReceived(makeCall({rungAt: 2000})));
             });
 
             await act(async () => {

@@ -30,6 +30,7 @@ function mockCall(overrides: Partial<IncomingCall> = {}): IncomingCall {
         roomID: 'room-1',
         hostUserID: 'host-user-1',
         hostName: 'Bob Caller',
+        rungAt: 1000,
         receivedAt: Date.now(),
         dismissed: false,
         ...overrides,

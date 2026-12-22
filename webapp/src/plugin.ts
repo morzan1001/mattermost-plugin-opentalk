@@ -84,6 +84,7 @@ interface IncomingCallMessage {
         room_id: string;
         host_user_id: string;
         host_name: string;
+        rung_at: number;
         post_id?: string;
     };
 }
@@ -229,6 +230,7 @@ export default class Plugin {
                     roomID: msg.data.room_id,
                     hostUserID: msg.data.host_user_id,
                     hostName: msg.data.host_name,
+                    rungAt: msg.data.rung_at,
                     receivedAt: Date.now(),
                 }));
             },

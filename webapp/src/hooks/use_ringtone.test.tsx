@@ -232,6 +232,7 @@ describe('useRingtone ringing', () => {
             roomID: 'room-1',
             hostUserID: 'host-1',
             hostName: 'Alice Tester',
+            rungAt: 1000,
             receivedAt: 1000,
         };
         const {result} = renderRingtone({status: 'online', incomingCall: call});
@@ -256,6 +257,7 @@ describe('useRingtone ringing', () => {
             roomID: 'room-1',
             hostUserID: 'host-1',
             hostName: 'Alice Tester',
+            rungAt: 1000,
             receivedAt: 1000,
         };
         const {result, setIncomingCall} = renderRingtone({status: 'online', incomingCall: first});
@@ -266,7 +268,7 @@ describe('useRingtone ringing', () => {
         act(() => {
             result.current.stop();
         });
-        setIncomingCall({...first, roomID: 'room-2', receivedAt: 2000});
+        setIncomingCall({...first, roomID: 'room-2', rungAt: 2000, receivedAt: 2000});
         act(() => {
             result.current.start(CALL);
         });
@@ -314,6 +316,36 @@ describe('useRingtone desktop notification', () => {
         expect(dispatch).toHaveBeenCalledWith(notifyThunk);
         expect(notifyThunk).toHaveBeenCalledTimes(1);
         expect(ring).toHaveBeenCalledWith('Cheerful');
+    });
+
+    it('notifies once for a duplicate start of the same ring', () => {
+        setVisibility('hidden');
+        const incomingCall: IncomingCall = {
+            channelID: 'ch-1',
+            roomID: 'room-1',
+            hostUserID: 'host-1',
+            hostName: 'Alice Tester',
+            rungAt: 1000,
+            receivedAt: 1000,
+        };
+        const {result} = renderRingtone({
+            notifyProps: {desktop: 'all', calls_desktop_sound: 'true', desktop_sound: 'true'},
+            status: 'online',
+            incomingCall,
+        });
+
+        act(() => {
+            result.current.start(CALL);
+        });
+        act(() => {
+            result.current.stop();
+        });
+        act(() => {
+            result.current.start(CALL);
+        });
+
+        expect(sendDesktopNotificationToMe).toHaveBeenCalledTimes(1);
+        expect(notifyThunk).toHaveBeenCalledTimes(1);
     });
 
     it('skips the desktop notification when the channel is not in the store', () => {

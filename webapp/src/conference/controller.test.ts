@@ -2864,7 +2864,7 @@ describe('consent (controller 3.0)', () => {
 });
 
 describe('rings around a call', () => {
-    const ring = (channelID: string, receivedAt: number) => incomingCallReceived({channelID, roomID: `room-${channelID}`, hostUserID: 'host', hostName: 'Bob', receivedAt});
+    const ring = (channelID: string, receivedAt: number) => incomingCallReceived({channelID, roomID: `room-${channelID}`, hostUserID: 'host', hostName: 'Bob', rungAt: receivedAt, receivedAt});
 
     it('answers a ring for the call once it is joined another way', async () => {
         const store = makePluginStore();
