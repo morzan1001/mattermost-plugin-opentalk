@@ -4,6 +4,8 @@ import type {Action, Store} from 'redux';
 
 import type {GlobalState} from '@mattermost/types/store';
 
+import ChannelCallToast from './components/channel_call_toast/component';
+import {isChannelToastHosted} from './components/channel_call_toast/slot';
 import {startMeetingAction} from './components/channel_header_button/action';
 import CallButton, {CallButtonDropdown, CallButtonIcon, CallButtonText} from './components/channel_header_button/component';
 import PostTypeMeeting from './components/post_type_meeting/component';
@@ -38,12 +40,6 @@ jest.mock('./components/switch_call_modal/component', () => {
     const React = require('react');
     return function SwitchCallModalStub() {
         return React.createElement('div', {'data-testid': 'switch-call-modal'});
-    };
-});
-jest.mock('./components/reconnecting_banner/component', () => {
-    const React = require('react');
-    return function ReconnectingBannerStub() {
-        return React.createElement('div', {'data-testid': 'reconnecting-banner'});
     };
 });
 jest.mock('./components/screen_picker_modal/component', () => {
@@ -90,6 +86,12 @@ jest.mock('./components/post_type_meeting/component', () => {
         return React.createElement('div', {'data-testid': 'post-type-meeting'});
     };
 });
+jest.mock('./components/channel_call_toast/component', () => {
+    const React = require('react');
+    return function ChannelCallToastStub() {
+        return React.createElement('div', {'data-testid': 'channel-call-toast'});
+    };
+});
 jest.mock('./components/channel_header_button/component', () => {
     const React = require('react');
     const stub = (name: string, testId: string) => {
@@ -116,7 +118,6 @@ const SESSION_SURFACES = [
     'expanded-view',
     'incoming-call-modal',
     'switch-call-modal',
-    'reconnecting-banner',
     'screen-picker-modal',
     'waiting-room-panel',
     'consent-prompt',
@@ -195,10 +196,11 @@ describe('mountSessionRoot', () => {
 });
 
 describe('registerCallHostComponents', () => {
-    it('registers the post type and the call button in the host slots', () => {
+    it('registers the post type, the call button and the channel toast in the host slots', () => {
         const registerPostTypeComponent = jest.fn();
         const registerCallButtonAction = jest.fn();
-        const registry = {registerPostTypeComponent, registerCallButtonAction} as unknown as PluginRegistry;
+        const registerChannelToastComponent = jest.fn();
+        const registry = {registerPostTypeComponent, registerCallButtonAction, registerChannelToastComponent} as unknown as PluginRegistry;
         const store = makeStore();
 
         registerCallHostComponents(registry, store);
@@ -206,5 +208,18 @@ describe('registerCallHostComponents', () => {
         expect(registerPostTypeComponent).toHaveBeenCalledWith('custom_opentalk_meeting', PostTypeMeeting);
         const action = jest.mocked(startMeetingAction).mock.results[0].value;
         expect(registerCallButtonAction).toHaveBeenCalledWith(CallButton, CallButtonDropdown, action, CallButtonIcon, CallButtonText);
+        expect(registerChannelToastComponent).toHaveBeenCalledWith(ChannelCallToast);
+        expect(isChannelToastHosted()).toBe(true);
+    });
+
+    it('leaves the channel toast to the notice column when the host lacks the internal slot', () => {
+        const registerPostTypeComponent = jest.fn();
+        const registerCallButtonAction = jest.fn();
+        const registry = {registerPostTypeComponent, registerCallButtonAction} as unknown as PluginRegistry;
+        const store = makeStore();
+
+        registerCallHostComponents(registry, store);
+
+        expect(isChannelToastHosted()).toBe(false);
     });
 });

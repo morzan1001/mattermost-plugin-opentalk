@@ -22,13 +22,32 @@ describe('EnableAudioPrompt', () => {
     it('offers to start the remote audio the browser blocked', () => {
         renderPrompt({status: 'connected', audioBlocked: true});
 
-        fireEvent.click(screen.getByTestId('opentalk-enable-audio'));
+        const prompt = screen.getByRole('status');
+        expect(prompt).toHaveClass('ot-enable-audio');
+        expect(prompt).toHaveTextContent('Your browser is blocking audio playback.');
+        const button = screen.getByTestId('opentalk-enable-audio');
+        expect(button).toHaveClass('btn', 'btn-primary', 'btn-sm');
+        expect(button).toHaveTextContent('Enable audio');
+        expect(button.querySelector('i')).toHaveClass('icon', 'icon-volume-high', 'icon--no-spacing');
+
+        fireEvent.click(button);
 
         expect(resumeRemoteAudio).toHaveBeenCalledTimes(1);
     });
 
+    it('describes the action in a tooltip instead of a native title', () => {
+        const {container} = renderPrompt({status: 'connected', audioBlocked: true});
+
+        expect(container.querySelectorAll('[title]')).toHaveLength(0);
+        fireEvent.focus(screen.getByTestId('opentalk-enable-audio'));
+        expect(screen.getByRole('tooltip')).toHaveTextContent('Enable audio');
+    });
+
     it('stays hidden while audio plays or no call is connected', () => {
         renderPrompt({status: 'connected', audioBlocked: false});
-        expect(screen.queryByTestId('opentalk-enable-audio')).toBeNull();
+        expect(screen.queryByRole('status')).toBeNull();
+
+        renderPrompt({status: 'reconnecting', audioBlocked: true});
+        expect(screen.queryByRole('status')).toBeNull();
     });
 });

@@ -1,9 +1,13 @@
 import type React from 'react';
 import {useSelector} from 'react-redux';
 
+import './enable_audio_prompt.css';
+
 import {resumeRemoteAudio} from '../../conference/controller';
 import {useT} from '../../util/i18n';
 import {selectAudioBlocked, selectSessionStatus} from '../../util/selectors';
+import {Icon} from '../ui/icon';
+import {Tooltip} from '../ui/tooltip';
 
 export const EnableAudioPrompt: React.FC = () => {
     const t = useT();
@@ -15,25 +19,27 @@ export const EnableAudioPrompt: React.FC = () => {
     }
 
     return (
-        <button
-            type='button'
-            data-testid='opentalk-enable-audio'
-            onClick={resumeRemoteAudio}
-            style={{
-                pointerEvents: 'auto',
-                padding: '10px 16px',
-                borderRadius: 8,
-                border: 'none',
-                background: '#00B59C',
-                color: 'white',
-                cursor: 'pointer',
-                fontFamily: 'Inter, system-ui, sans-serif',
-                fontSize: 13,
-                fontWeight: 600,
-                boxShadow: '0 8px 28px rgba(0,0,0,0.4)',
-            }}
+        <div
+            className='ot-enable-audio'
+            role='status'
         >
-            {t({de: 'Ton aktivieren', en: 'Enable audio'})}
-        </button>
+            <span className='ot-enable-audio__text'>
+                {t({de: 'Dein Browser blockiert die Audioausgabe.', en: 'Your browser is blocking audio playback.'})}
+            </span>
+            <Tooltip title={t({de: 'Ton aktivieren', en: 'Enable audio'})}>
+                <button
+                    type='button'
+                    data-testid='opentalk-enable-audio'
+                    className='btn btn-primary btn-sm'
+                    onClick={resumeRemoteAudio}
+                >
+                    <Icon
+                        name='volume-high'
+                        size={12}
+                    />
+                    <span>{t({de: 'Ton aktivieren', en: 'Enable audio'})}</span>
+                </button>
+            </Tooltip>
+        </div>
     );
 };

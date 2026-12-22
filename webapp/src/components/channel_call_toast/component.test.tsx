@@ -9,6 +9,7 @@ import ChannelCallToast from './component';
 
 import {startConferenceConnection, switchConference} from '../../conference/controller';
 import {activeMeetingDismissed} from '../../store/slice_active_meetings';
+import {KICKED_TOAST_SUPPRESS_MS} from '../../store/slice_session';
 import {PLUGIN_STATE_KEY} from '../../util/selectors';
 
 const stateKey = PLUGIN_STATE_KEY;
@@ -95,6 +96,11 @@ beforeEach(() => {
     (switchConference as jest.Mock).mockResolvedValue(undefined);
 });
 
+afterEach(() => {
+    jest.useRealTimers();
+    delete window.WebappUtils;
+});
+
 describe('ChannelCallToast', () => {
     it('returns null when no active meeting in current channel', () => {
         const store = makeStore({activeMeetings: {byChannelID: {}}});
@@ -126,13 +132,21 @@ describe('ChannelCallToast', () => {
         expect(container.firstChild).toBeNull();
     });
 
-    it('renders banner when active meeting exists in a public channel', () => {
+    it('renders a theme-surface status bar with the call running in a public channel', () => {
         const store = makeStore({channelType: 'O'});
         renderToast(store);
-        expect(screen.getByTestId('channel-call-toast')).toBeInTheDocument();
-        expect(screen.getByText('Meeting running · started by Alice')).toBeInTheDocument();
-        expect(screen.getByText('Join')).toBeInTheDocument();
-        expect(screen.getByLabelText('Dismiss notification')).toBeInTheDocument();
+
+        const toast = screen.getByTestId('channel-call-toast');
+        expect(toast).toHaveRole('status');
+        expect(toast).toHaveClass('ot-channel-toast', 'ot-surface');
+        expect(toast).toHaveTextContent('OpenTalk call running · started by Alice');
+        expect(toast.querySelector('i.icon-phone-in-talk')).not.toBeNull();
+        expect(screen.getByText('OpenTalk call running · started by')).toHaveClass('ot-channel-toast__prefix');
+        expect(screen.getByText('Alice')).toHaveClass('ot-channel-toast__host');
+        expect(screen.getByText('Join')).toHaveClass('btn', 'btn-primary', 'btn-xs');
+        expect(screen.getByText('Join')).not.toHaveClass('ot-channel-toast__join--blocked');
+        const dismiss = screen.getByLabelText('Dismiss');
+        expect(dismiss).toHaveClass('btn', 'btn-icon', 'btn-xs');
     });
 
     it('renders banner when active meeting exists in a private channel', () => {
@@ -148,6 +162,16 @@ describe('ChannelCallToast', () => {
         const {container} = renderToast(store);
         expect(screen.queryByTestId('channel-call-toast')).not.toBeInTheDocument();
         expect(container.firstChild).toBeNull();
+    });
+
+    it('renders the inline fallback bar inside the notice column', () => {
+        const store = makeStore({channelType: 'O'});
+        render(
+            <Provider store={store}>
+                <ChannelCallToast inline={true}/>
+            </Provider>,
+        );
+        expect(screen.getByTestId('channel-call-toast')).toHaveClass('ot-channel-toast', 'ot-channel-toast--inline');
     });
 
     it('click Join calls startConferenceConnection with (roomID, channelID, displayName, store)', async () => {
@@ -170,8 +194,12 @@ describe('ChannelCallToast', () => {
         const store = makeStore({channelType: 'O', sessionOverrides: {status: 'connected', channelID: 'ch-other'}});
         renderToast(store);
 
+        const join = screen.getByText('Switch');
+        fireEvent.focus(join);
+        expect(screen.getByRole('tooltip')).toHaveTextContent('Leave the current call and join this one');
+
         await act(async () => {
-            fireEvent.click(screen.getByText('Switch'));
+            fireEvent.click(join);
         });
 
         expect(switchConference).toHaveBeenCalledWith('room-1', 'ch-1', 'tester', store);
@@ -196,13 +224,17 @@ describe('ChannelCallToast', () => {
         expect(screen.getByText('Join')).toBeEnabled();
     });
 
-    it('dismiss button dispatches activeMeetingDismissed', () => {
+    it('dismiss button dispatches activeMeetingDismissed and dismisses through a tooltip', () => {
         const store = makeStore({channelType: 'O'});
-        renderToast(store);
+        const {container} = renderToast(store);
 
-        const dismiss = screen.getByLabelText('Dismiss notification');
-        expect(dismiss.querySelector('i')).toHaveClass('icon', 'icon-close');
-        expect(screen.getByTestId('channel-call-toast').querySelector('i.icon-phone-in-talk')).not.toBeNull();
+        const dismiss = screen.getByLabelText('Dismiss');
+        expect(dismiss.querySelector('i')).toHaveClass('icon', 'icon-close', 'icon--no-spacing');
+        expect(container.querySelectorAll('[title]')).toHaveLength(0);
+
+        fireEvent.focus(dismiss);
+        expect(screen.getByRole('tooltip')).toHaveTextContent('Dismiss');
+
         fireEvent.click(dismiss);
 
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -218,6 +250,54 @@ describe('ChannelCallToast', () => {
     it('stays hidden while a dropped call is rejoining', () => {
         renderToast(makeStore({sessionOverrides: {status: 'idle', reconnectAttempt: 1}}));
         expect(screen.queryByTestId('channel-call-toast')).toBeNull();
+    });
+
+    it('stays hidden while the rejoin session is held in reconnecting before the first attempt', () => {
+        renderToast(makeStore({sessionOverrides: {status: 'reconnecting', reconnectAttempt: 0}}));
+        expect(screen.queryByTestId('channel-call-toast')).toBeNull();
+    });
+
+    it('hides the toast after a kick until the suppression window ends', () => {
+        jest.useFakeTimers();
+        jest.setSystemTime(1_000_000);
+        renderToast(makeStore({sessionOverrides: {kickedFrom: {channelID: 'ch-1', roomID: 'room-1', at: 999_000}}}));
+        expect(screen.queryByTestId('channel-call-toast')).toBeNull();
+
+        act(() => {
+            jest.advanceTimersByTime(KICKED_TOAST_SUPPRESS_MS - 1000);
+        });
+        expect(screen.getByTestId('channel-call-toast')).toHaveTextContent('Waiting room');
+    });
+
+    it('shows waiting-room wording after the kick window when the toast is mounted late', () => {
+        const kickedFrom = {channelID: 'ch-1', roomID: 'room-1', at: Date.now() - KICKED_TOAST_SUPPRESS_MS - 1};
+        renderToast(makeStore({sessionOverrides: {kickedFrom}}));
+
+        const toast = screen.getByTestId('channel-call-toast');
+        expect(toast).toHaveTextContent('OpenTalk call running · started by Alice · Waiting room');
+        fireEvent.focus(screen.getByText('Join'));
+        expect(screen.getByRole('tooltip')).toHaveTextContent('You will wait in the waiting room until a moderator lets you in');
+    });
+
+    it('ignores a kick for another room in the same channel', () => {
+        renderToast(makeStore({sessionOverrides: {kickedFrom: {channelID: 'ch-1', roomID: 'room-old', at: Date.now()}}}));
+        const toast = screen.getByTestId('channel-call-toast');
+        expect(toast).not.toHaveTextContent('Waiting room');
+    });
+
+    it('blocks joining from a popout window, where no call controls are mounted', () => {
+        window.WebappUtils = {popouts: {isPopoutWindow: () => true}};
+        const store = makeStore({channelType: 'O'});
+        renderToast(store);
+
+        const join = screen.getByText('Join');
+        expect(join).toHaveAttribute('aria-disabled', 'true');
+        expect(join).toHaveClass('ot-channel-toast__join--blocked');
+        fireEvent.focus(join);
+        expect(screen.getByRole('tooltip')).toHaveTextContent('OpenTalk calls are only available in the main window.');
+        fireEvent.click(join);
+        expect(startConferenceConnection).not.toHaveBeenCalled();
+        expect(switchConference).not.toHaveBeenCalled();
     });
 
     describe('under a ring prompt', () => {

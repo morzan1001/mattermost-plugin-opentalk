@@ -6,6 +6,8 @@ import type {Action, Store} from 'redux';
 import type {GlobalState} from '@mattermost/types/store';
 
 import AudioRenderer from './components/audio_renderer/component';
+import ChannelCallToast from './components/channel_call_toast/component';
+import {setChannelToastHosted} from './components/channel_call_toast/slot';
 import {startMeetingAction} from './components/channel_header_button/action';
 import CallButton, {CallButtonDropdown, CallButtonIcon, CallButtonText} from './components/channel_header_button/component';
 import ConsentPrompt from './components/consent_prompt/component';
@@ -15,7 +17,6 @@ import IncomingCallModal from './components/incoming_call_modal/component';
 import MeetingMiniBar from './components/meeting_mini_bar/component';
 import NoticeStack from './components/notice_stack/component';
 import PostTypeMeeting from './components/post_type_meeting/component';
-import ReconnectingBanner from './components/reconnecting_banner/component';
 import ScreenPickerModal from './components/screen_picker_modal/component';
 import SwitchCallModal from './components/switch_call_modal/component';
 import {LiveRegion} from './components/ui/live_region';
@@ -34,6 +35,14 @@ export function registerCallHostComponents(registry: PluginRegistry, store: Stor
         CallButtonIcon,
         CallButtonText,
     );
+
+    // INTERNAL host API: older Mattermost builds lack it and NoticeStack keeps the toast in its column.
+    if (typeof registry.registerChannelToastComponent === 'function') {
+        registry.registerChannelToastComponent(ChannelCallToast);
+        setChannelToastHosted(true);
+    } else {
+        setChannelToastHosted(false);
+    }
 }
 
 function RingSurface(): ReactElement {
@@ -53,7 +62,6 @@ function SessionSurfaces(): ReactElement {
             <MeetingMiniBar/>
             <ExpandedView/>
             <RingSurface/>
-            <ReconnectingBanner/>
             <ScreenPickerModal/>
             <WaitingRoomPanel/>
             <ConsentPrompt/>
