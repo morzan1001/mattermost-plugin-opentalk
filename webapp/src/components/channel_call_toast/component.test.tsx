@@ -11,6 +11,7 @@ import {startConferenceConnection, switchConference} from '../../conference/cont
 import {activeMeetingDismissed} from '../../store/slice_active_meetings';
 import {KICKED_TOAST_SUPPRESS_MS} from '../../store/slice_session';
 import {PLUGIN_STATE_KEY} from '../../util/selectors';
+import * as liveRegion from '../ui/live_region';
 
 const stateKey = PLUGIN_STATE_KEY;
 
@@ -90,15 +91,21 @@ function renderToast(store: ReturnType<typeof makeStore>) {
     );
 }
 
+let announceSpy: jest.SpyInstance;
+
 beforeEach(() => {
     jest.clearAllMocks();
+    announceSpy = jest.spyOn(liveRegion, 'announce').mockImplementation(() => {});
     (startConferenceConnection as jest.Mock).mockResolvedValue(undefined);
     (switchConference as jest.Mock).mockResolvedValue(undefined);
 });
 
 afterEach(() => {
+    announceSpy.mockRestore();
     jest.useRealTimers();
     delete window.WebappUtils;
+    document.getElementById('channel_view')?.remove();
+    document.getElementById('sidebar-right')?.remove();
 });
 
 describe('ChannelCallToast', () => {
@@ -137,7 +144,7 @@ describe('ChannelCallToast', () => {
         renderToast(store);
 
         const toast = screen.getByTestId('channel-call-toast');
-        expect(toast).toHaveRole('status');
+        expect(toast).not.toHaveAttribute('role');
         expect(toast).toHaveClass('ot-channel-toast', 'ot-surface');
         expect(toast).toHaveTextContent('OpenTalk call running · started by Alice');
         expect(toast.querySelector('i.icon-phone-in-talk')).not.toBeNull();
@@ -147,6 +154,45 @@ describe('ChannelCallToast', () => {
         expect(screen.getByText('Join')).not.toHaveClass('ot-channel-toast__join--blocked');
         const dismiss = screen.getByLabelText('Dismiss');
         expect(dismiss).toHaveClass('btn', 'btn-icon', 'btn-xs');
+        expect(announceSpy).toHaveBeenCalledWith('OpenTalk call running · started by Alice');
+    });
+
+    it('announces through the live region only while the toast is shown', () => {
+        const hidden = renderToast(makeStore({channelType: 'D'}));
+        expect(announceSpy).not.toHaveBeenCalled();
+        hidden.unmount();
+
+        renderToast(makeStore({channelType: 'O'}));
+        expect(announceSpy).toHaveBeenCalledTimes(1);
+        expect(announceSpy).toHaveBeenCalledWith('OpenTalk call running · started by Alice');
+    });
+
+    it('limits the hosted toast to the visible channel column so it stays clear of an open RHS', () => {
+        const view = document.createElement('div');
+        view.id = 'channel_view';
+        view.getBoundingClientRect = () => ({left: 329, width: 651, right: 980, top: 0, bottom: 700, height: 700, x: 329, y: 0, toJSON: () => ({})});
+        const rhs = document.createElement('div');
+        rhs.id = 'sidebar-right';
+        rhs.getBoundingClientRect = () => ({left: 580, width: 400, right: 980, top: 0, bottom: 700, height: 700, x: 580, y: 0, toJSON: () => ({})});
+        document.body.append(view, rhs);
+
+        renderToast(makeStore({channelType: 'O'}));
+
+        expect(screen.getByTestId('channel-call-toast')).toHaveStyle({maxWidth: '221px'});
+    });
+
+    it('does not widen the hosted toast past the visible channel column when the overlay RHS leaves a sliver', () => {
+        const view = document.createElement('div');
+        view.id = 'channel_view';
+        view.getBoundingClientRect = () => ({left: 240, width: 800, right: 1040, top: 0, bottom: 700, height: 700, x: 240, y: 0, toJSON: () => ({})});
+        const rhs = document.createElement('div');
+        rhs.id = 'sidebar-right';
+        rhs.getBoundingClientRect = () => ({left: 300, width: 500, right: 800, top: 0, bottom: 700, height: 700, x: 300, y: 0, toJSON: () => ({})});
+        document.body.append(view, rhs);
+
+        renderToast(makeStore({channelType: 'O'}));
+
+        expect(screen.getByTestId('channel-call-toast')).toHaveStyle({maxWidth: '30px'});
     });
 
     it('renders banner when active meeting exists in a private channel', () => {

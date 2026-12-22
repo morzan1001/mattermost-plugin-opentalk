@@ -9,6 +9,31 @@ import NoticeStack from './component';
 
 import {PLUGIN_STATE_KEY} from '../../util/selectors';
 import {setChannelToastHosted} from '../channel_call_toast/slot';
+import type {WidgetAnchor} from '../incoming_call_modal/floating';
+
+const WIDGET_VARS: Record<keyof WidgetAnchor, string> = {
+    left: '--ot-widget-left',
+    bottom: '--ot-widget-bottom',
+    width: '--ot-widget-width',
+    height: '--ot-widget-height',
+    gap: '--ot-widget-gap',
+};
+
+function setViewport(width: number, height: number) {
+    Object.defineProperty(window, 'innerWidth', {value: width, configurable: true});
+    Object.defineProperty(window, 'innerHeight', {value: height, configurable: true});
+}
+
+function setWidgetVars(vars: Partial<WidgetAnchor>) {
+    const style = document.documentElement.style;
+    for (const key of Object.keys(WIDGET_VARS) as Array<keyof WidgetAnchor>) {
+        if (vars[key] === undefined) {
+            style.removeProperty(WIDGET_VARS[key]);
+        } else {
+            style.setProperty(WIDGET_VARS[key], `${vars[key]}px`);
+        }
+    }
+}
 
 function renderStack(session: Record<string, unknown> = {status: 'connected', audioBlocked: true}) {
     const store = createStore(() => ({
@@ -48,12 +73,20 @@ function addColumnElement(id: string, bounds: DOMRect): HTMLDivElement {
     return el;
 }
 
+// Mirrors the stack's 8px horizontal padding, the banner's 12px padding and 1px border.
+function messageWidth(stackWidth: number): number {
+    return stackWidth - (2 * 8) - (2 * 12) - 2;
+}
+
 describe('NoticeStack', () => {
     beforeEach(() => {
+        setViewport(1024, 768);
+        setWidgetVars({});
         setChannelToastHosted(false);
     });
 
     afterEach(async () => {
+        setWidgetVars({});
         Object.defineProperty(document, 'fullscreenElement', {configurable: true, get: () => null});
         await act(async () => {
             document.getElementById('channel_view')?.remove();
@@ -67,7 +100,7 @@ describe('NoticeStack', () => {
 
         const stack = screen.getByTestId('opentalk-notice-stack');
         expect(stack).toHaveClass('ot-notice-stack', 'ot-surface', 'ot-z-widget');
-        expect(stack).not.toHaveClass('ot-notice-stack--toast-hosted');
+        expect(stack.style.top).toBe('108px');
         expect(stack).toContainElement(screen.getByTestId('opentalk-notice-banner'));
         expect(stack).toContainElement(screen.getByTestId('opentalk-enable-audio'));
         expect(stack).toContainElement(screen.getByTestId('channel-call-toast'));
@@ -82,13 +115,125 @@ describe('NoticeStack', () => {
         expect(stack).not.toContainElement(screen.queryByTestId('channel-call-toast'));
         expect(stack).toContainElement(screen.getByTestId('opentalk-notice-banner'));
         expect(stack).toContainElement(screen.getByTestId('opentalk-enable-audio'));
-        expect(stack).toHaveClass('ot-notice-stack--toast-hosted');
+        expect(stack.style.top).toBe('150px');
     });
 
     it('starts below the hosted channel toast band on desktop and mobile', () => {
+        setChannelToastHosted(true);
+        const {unmount} = renderStack({status: 'idle'});
+        expect(screen.getByTestId('opentalk-notice-stack').style.top).toBe('150px');
+        unmount();
+
+        setViewport(600, 460);
+        renderStack({status: 'idle'});
+        expect(screen.getByTestId('opentalk-notice-stack').style.top).toBe('94px');
+    });
+
+    it('follows the viewport across the mobile header breakpoint', () => {
+        renderStack({status: 'idle'});
+        expect(screen.getByTestId('opentalk-notice-stack').style.top).toBe('108px');
+
+        act(() => {
+            setViewport(600, 460);
+            window.dispatchEvent(new Event('resize'));
+        });
+        expect(screen.getByTestId('opentalk-notice-stack').style.top).toBe('52px');
+    });
+
+    it('keeps the column above the widget with a readable message width at 1024x700 with the RHS open', () => {
+        setViewport(1024, 700);
+        setWidgetVars({left: 345, bottom: 112, width: 219, height: 220, gap: 8});
+        addColumnElement('channel_view', rect(329, 651));
+        addColumnElement('sidebar-right', rect(580, 400));
+        renderStack();
+
+        const stack = screen.getByTestId('opentalk-notice-stack');
+        const width = parseFloat(stack.style.width);
+        const stackBottom = 700 - parseFloat(stack.style.bottom);
+        const widgetTop = 700 - 112 - 220;
+        expect(stack.style.left).toBe('329px');
+        expect(width).toBe(251);
+        expect(stackBottom).toBeLessThanOrEqual(widgetTop - 8);
+        expect(messageWidth(width)).toBeGreaterThanOrEqual(200);
+
         const css = readFileSync(resolve(__dirname, 'component.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '').replace(/\s+/g, ' ');
-        expect(css).toContain('.ot-notice-stack.ot-notice-stack--toast-hosted { top: calc(44px + 56px + 10px + 32px + 8px); }');
-        expect(css).toContain('.ot-notice-stack.ot-notice-stack--toast-hosted { top: calc(44px + 10px + 32px + 8px); }');
+        expect(css).toContain('container-type: inline-size;');
+        expect(css).toContain('@container (max-width: 380px) { .ot-notice-stack .ot-notice-banner, .ot-notice-stack .ot-reconnecting-banner, .ot-notice-stack .ot-enable-audio, .ot-notice-stack .ot-channel-toast--inline { flex-wrap: wrap; justify-content: flex-end; }');
+        expect(css).toContain('.ot-notice-stack .ot-notice-banner__message, .ot-notice-stack .ot-reconnecting-banner__body, .ot-notice-stack .ot-enable-audio__text { flex: 1 1 100%; }');
+    });
+
+    it('moves beside the widget at 600x460 when the hosted toast leaves less than one banner above it', () => {
+        setViewport(600, 460);
+        setWidgetVars({left: 17, bottom: 127, width: 330, height: 209, gap: 8});
+        setChannelToastHosted(true);
+        addColumnElement('channel_view', rect(0, 600));
+        renderStack();
+
+        const stack = screen.getByTestId('opentalk-notice-stack');
+        const left = parseFloat(stack.style.left);
+        const width = parseFloat(stack.style.width);
+        expect(stack.style.top).toBe('94px');
+        expect(stack.style.bottom).toBe('8px');
+        expect(left).toBeGreaterThanOrEqual(17 + 330 + 8);
+        expect(left + width).toBeLessThanOrEqual(600);
+    });
+
+    it('moves the full column below a widened widget at 600x460', () => {
+        setViewport(600, 460);
+        setWidgetVars({left: 16, bottom: 127, width: 500, height: 209, gap: 8});
+        setChannelToastHosted(true);
+        addColumnElement('channel_view', rect(0, 600));
+        renderStack();
+
+        const stack = screen.getByTestId('opentalk-notice-stack');
+        expect(stack.style.left).toBe('0px');
+        expect(stack.style.width).toBe('600px');
+        expect(stack.style.top).toBe('341px');
+        expect(stack.style.bottom).toBe('8px');
+    });
+
+    it('follows the published widget box when it changes', async () => {
+        setViewport(1024, 700);
+        setWidgetVars({left: 345, bottom: 112, width: 219, height: 200, gap: 8});
+        addColumnElement('channel_view', rect(329, 651));
+        addColumnElement('sidebar-right', rect(580, 400));
+        renderStack();
+        const stack = screen.getByTestId('opentalk-notice-stack');
+        expect(stack.style.bottom).toBe('320px');
+
+        await act(async () => {
+            setWidgetVars({left: 345, bottom: 112, width: 219, height: 240, gap: 8});
+            await Promise.resolve();
+        });
+        expect(stack.style.bottom).toBe('360px');
+        expect(700 - parseFloat(stack.style.bottom)).toBeLessThanOrEqual(700 - 112 - 240 - 8);
+    });
+
+    it('keeps the column clear of the widget only while the widget is on screen', () => {
+        const {unmount} = renderStack({status: 'connected'});
+        expect(screen.getByTestId('opentalk-notice-stack').style.bottom).toBe('288px');
+        unmount();
+
+        renderStack({status: 'idle'});
+        expect(screen.getByTestId('opentalk-notice-stack').style.bottom).toBe('8px');
+    });
+
+    it('drops the widget clearance in the expanded view, where the widget is hidden', () => {
+        setWidgetVars({left: 345, bottom: 112, width: 219, height: 200, gap: 8});
+        renderStack({status: 'connected', expanded: true});
+        expect(screen.getByTestId('opentalk-notice-stack').style.bottom).toBe('8px');
+    });
+
+    it('stays inside the channel view when an overlay RHS leaves only a sliver', () => {
+        addColumnElement('channel_view', rect(240, 800));
+        addColumnElement('sidebar-right', rect(300, 500));
+        renderStack({status: 'idle'});
+
+        const stack = screen.getByTestId('opentalk-notice-stack');
+        expect(stack.style.left).toBe('240px');
+        expect(stack.style.width).toBe('60px');
+        expect(parseFloat(stack.style.left)).toBeGreaterThanOrEqual(240);
+        expect(stack).toHaveAttribute('data-host', 'channel');
     });
 
     it('renders the reconnect banner in the column while a call is being restored', () => {
@@ -133,17 +278,16 @@ describe('NoticeStack', () => {
     });
 
     it('moves into the full-width overlay RHS below its header at the 600px mobile layout', () => {
+        setViewport(600, 460);
         addColumnElement('channel_view', rect(0, 600));
         addColumnElement('sidebar-right', rect(0, 600));
-        renderStack();
+        renderStack({status: 'idle'});
 
         const stack = screen.getByTestId('opentalk-notice-stack');
         expect(stack).toHaveAttribute('data-host', 'rhs');
         expect(stack.style.left).toBe('0px');
         expect(stack.style.width).toBe('600px');
-
-        const css = readFileSync(resolve(__dirname, 'component.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '').replace(/\s+/g, ' ');
-        expect(css).toContain('.ot-notice-stack[data-host=\'rhs\'] { top: calc(56px + 8px); }');
+        expect(stack.style.top).toBe('64px');
     });
 
     it('moves into the channel column once it mounts after the admin route', async () => {

@@ -44,7 +44,11 @@
 }
 
 .ot-channel-toast__prefix {
-    flex: 0 0 auto;
+    flex: 0 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
 }
 
 .ot-channel-toast__host {

@@ -5,7 +5,7 @@ import {useDispatch, useStore} from 'react-redux';
 
 import './ring_stack.css';
 
-import {useWidgetAnchor} from './floating';
+import {ringStackPlacement, useWidgetAnchor} from './floating';
 
 import {apiURL, dismissIncomingCall, type DismissReason} from '../../client/rest';
 import {startConferenceConnection, switchConference} from '../../conference/controller';
@@ -29,8 +29,6 @@ import {announce} from '../ui/live_region';
 import {Tooltip} from '../ui/tooltip';
 
 type RingStackVariant = 'ring' | 'switch';
-
-const RING_VIEWPORT_MARGIN = 8;
 
 function callKey(call: IncomingCall): string {
     return `${call.channelID}:${call.roomID}:${call.receivedAt}`;
@@ -277,7 +275,7 @@ export function RingStack({variant, calls, busyKey, onAccept, onDecline}: RingSt
             return undefined;
         }
         const measure = () => {
-            const height = stack.getBoundingClientRect().height;
+            const height = stack.scrollHeight || stack.getBoundingClientRect().height;
             const viewportHeight = window.innerHeight;
             setFit((prev) => (prev.height === height && prev.viewportHeight === viewportHeight ? prev : {height, viewportHeight}));
         };
@@ -295,12 +293,7 @@ export function RingStack({variant, calls, busyKey, onAccept, onDecline}: RingSt
         return null;
     }
     const [full, ...older] = calls;
-
-    // The switch prompt appears in a call, where the widget owns the corner and can be dragged or resized.
-    const preferredBottom = variant === 'switch' ? anchor.bottom + anchor.height + anchor.gap : anchor.bottom;
-
-    // Overlap the widget rather than push the cards off the top of the viewport when the space above it is short.
-    const bottom = Math.min(preferredBottom, Math.max(RING_VIEWPORT_MARGIN, fit.viewportHeight - fit.height - RING_VIEWPORT_MARGIN));
+    const placement = ringStackPlacement(variant, fit.viewportHeight, fit.height, anchor);
 
     // A dismissed call leaves the stack while its request is in flight; only an action on a listed call locks the stack.
     const busyShown = busyKey !== null && calls.some((call) => callKey(call) === busyKey);
@@ -309,7 +302,7 @@ export function RingStack({variant, calls, busyKey, onAccept, onDecline}: RingSt
         <div
             ref={stackRef}
             className={`ot-ring-stack ot-surface ot-z-ring ot-ring-stack--${variant}`}
-            style={{left: anchor.left, bottom}}
+            style={{left: anchor.left, bottom: placement.bottom, maxHeight: placement.maxHeight}}
             role='region'
             aria-label={t({de: 'Eingehende Anrufe', en: 'Incoming calls'})}
             data-testid={variant === 'ring' ? 'incoming-call-modal' : 'switch-call-modal'}

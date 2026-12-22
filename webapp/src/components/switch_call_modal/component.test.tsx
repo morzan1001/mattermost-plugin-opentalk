@@ -1,3 +1,6 @@
+import {readFileSync} from 'fs';
+import {resolve} from 'path';
+
 import {render, screen, fireEvent, act} from '@testing-library/react';
 import {Provider} from 'react-redux';
 import {createStore} from 'redux';
@@ -158,7 +161,7 @@ describe('SwitchCallModal', () => {
         expect(screen.getByTestId('switch-call-modal')).toHaveStyle({left: '100px', bottom: '468px'});
     });
 
-    it('keeps the switch prompt on screen above a tall widget in a short viewport', () => {
+    it('moves the switch prompt over the widget body in a short viewport, clear of the header', () => {
         const viewportHeight = 460;
         Object.defineProperty(window, 'innerHeight', {value: viewportHeight, configurable: true});
         setWidgetVars({left: 16, bottom: 130, width: 360, height: 212, gap: 8});
@@ -186,12 +189,24 @@ describe('SwitchCallModal', () => {
                 window.dispatchEvent(new Event('resize'));
             });
 
+            expect(stack.style.maxHeight).toBe('258px');
             const bottom = parseFloat(stack.style.bottom);
-            expect(bottom).toBe(282);
-            expect(viewportHeight - bottom - 170).toBe(8);
+            expect(bottom).toBe(96);
+            const cardTop = viewportHeight - bottom - 170;
+            const widgetTop = viewportHeight - 130 - 212;
+            expect(cardTop).toBe(194);
+            expect(cardTop).toBeGreaterThanOrEqual(88);
+            expect(cardTop).toBeGreaterThanOrEqual(widgetTop + 76);
         } finally {
             Object.defineProperty(window, 'innerHeight', {value: 768, configurable: true});
         }
+    });
+
+    it('clamps long caller names to two lines in the switch card', () => {
+        const css = readFileSync(resolve(__dirname, '../incoming_call_modal/ring_stack.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '').replace(/\s+/g, ' ');
+        expect(css).toContain('.ot-ring-card--switch:not(.ot-ring-card--condensed) .ot-ring-card__name { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }');
+        expect(css).toContain('overflow-y: auto;');
+        expect(css).toContain('.ot-ring-stack > * { flex: 0 0 auto; }');
     });
 
     it('returns null when every ringing entry is dismissed', () => {

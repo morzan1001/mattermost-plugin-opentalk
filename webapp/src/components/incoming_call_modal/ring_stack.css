@@ -5,7 +5,13 @@
     gap: 8px;
     width: min(306px, calc(100vw - 32px));
     box-sizing: border-box;
+    overflow-y: auto;
+    overscroll-behavior: contain;
     pointer-events: none;
+}
+
+.ot-ring-stack > * {
+    flex: 0 0 auto;
 }
 
 .ot-ring-card {
@@ -73,6 +79,13 @@
     font-weight: 600;
     overflow-wrap: anywhere;
     word-break: break-word;
+}
+
+.ot-ring-card--switch:not(.ot-ring-card--condensed) .ot-ring-card__name {
+    display: -webkit-box;
+    overflow: hidden;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
 }
 
 .ot-ring-card__count {

@@ -1,37 +1,47 @@
 .ot-notice-stack {
     position: fixed;
-    /* Global header 44px plus the 56px channel header, then an 8px gap. */
-    top: calc(44px + 56px + 8px);
     display: flex;
     flex-direction: column;
     align-items: center;
     gap: var(--ot-space-2);
     box-sizing: border-box;
-    padding: 0 var(--ot-space-4);
+    padding: 0 var(--ot-space-2);
+    overflow-x: hidden;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    container-type: inline-size;
     pointer-events: none;
 }
 
 .ot-notice-stack > * {
+    flex: 0 0 auto;
     max-width: min(560px, 100%);
 }
 
-/* The hosted channel toast occupies the top of the post list: 10px margin and a 32px bar. */
-.ot-notice-stack.ot-notice-stack--toast-hosted {
-    top: calc(44px + 56px + 10px + 32px + 8px);
-}
-
-@media screen and (max-width: 768px) {
-    .ot-notice-stack {
-        /* Mobile layout has only the 44px channel header. */
-        top: 52px;
+/* Narrower than the widget corner: give the message the full row and move the actions underneath. */
+@container (max-width: 380px) {
+    .ot-notice-stack .ot-notice-banner,
+    .ot-notice-stack .ot-reconnecting-banner,
+    .ot-notice-stack .ot-enable-audio,
+    .ot-notice-stack .ot-channel-toast--inline {
+        flex-wrap: wrap;
+        justify-content: flex-end;
     }
 
-    .ot-notice-stack.ot-notice-stack--toast-hosted {
-        top: calc(44px + 10px + 32px + 8px);
+    .ot-notice-stack .ot-notice-banner__message,
+    .ot-notice-stack .ot-reconnecting-banner__body,
+    .ot-notice-stack .ot-enable-audio__text {
+        flex: 1 1 100%;
     }
-}
 
-/* The full-width mobile RHS starts its own 56px header at the top of the viewport; sit below it. */
-.ot-notice-stack[data-host='rhs'] {
-    top: calc(56px + 8px);
+    .ot-notice-stack .ot-channel-toast--inline {
+        height: auto;
+        min-height: 32px;
+        padding-top: var(--ot-space-1);
+        padding-bottom: var(--ot-space-1);
+    }
+
+    .ot-notice-stack .ot-channel-toast--inline .ot-channel-toast__message {
+        flex: 1 1 calc(100% - 24px);
+    }
 }
