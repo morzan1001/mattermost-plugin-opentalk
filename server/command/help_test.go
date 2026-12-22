@@ -66,6 +66,16 @@ func TestHelp_IncludesMobileSection(t *testing.T) {
 		"English mobile section must mention that the call opens in the browser")
 }
 
+func TestHelp_MobileButtonsMatchTheCallPost(t *testing.T) {
+	de := buildHelp("de")
+	assert.Contains(t, de, "*Anruf beenden* (nur der Gastgeber")
+	assert.Contains(t, de, "Direkt- und Gruppenunterhaltungen zusätzlich *Ablehnen*")
+
+	en := buildHelp("en")
+	assert.Contains(t, en, "*End call* button (only the host")
+	assert.Contains(t, en, "direct and group message calls, a *Decline* button")
+}
+
 func TestBuildHelp_CallWordingStatusAliasAndFallback(t *testing.T) {
 	de := buildHelp("de")
 	assert.Contains(t, de, "**OpenTalk-Plugin – Befehle**")
