@@ -1,6 +1,8 @@
 import type React from 'react';
 import {useDispatch, useSelector} from 'react-redux';
 
+import './component.css';
+
 import type {GlobalState} from '@mattermost/types/store';
 
 import {setRaiseHandsAllowed} from '../../conference/controller';
@@ -10,43 +12,6 @@ import {initialsOf} from '../../util/initials';
 import {selectIsHost, selectIsSpeaking, selectLocalParticipantId, selectParticipantOrder, selectParticipantsById, selectPinnedParticipantId, selectRaiseHandsEnabled} from '../../util/selectors';
 import {ParticipantMenu} from '../participant_menu/component';
 import {Icon} from '../ui/icon';
-
-const badgeStyle: React.CSSProperties = {display: 'flex', lineHeight: 0, opacity: 0.85};
-
-const avatarStyle: React.CSSProperties = {
-    width: 28,
-    height: 28,
-    flexShrink: 0,
-    borderRadius: '50%',
-    background: 'rgba(255,255,255,0.12)',
-    display: 'flex',
-    alignItems: 'center',
-    justifyContent: 'center',
-    fontSize: 11,
-    fontWeight: 600,
-};
-
-const rowButtonStyle: React.CSSProperties = {
-    display: 'flex',
-    alignItems: 'center',
-    gap: 8,
-    width: '100%',
-    padding: '6px 32px 6px 10px',
-    border: 'none',
-    background: 'transparent',
-    color: 'inherit',
-    font: 'inherit',
-    textAlign: 'left',
-    cursor: 'pointer',
-};
-
-const nameStyle: React.CSSProperties = {
-    flex: 1,
-    fontSize: 13,
-    overflow: 'hidden',
-    textOverflow: 'ellipsis',
-    whiteSpace: 'nowrap',
-};
 
 const ParticipantRow: React.FC<{participantId: string}> = ({participantId}) => {
     const t = useT();
@@ -66,30 +31,52 @@ const ParticipantRow: React.FC<{participantId: string}> = ({participantId}) => {
     const isPinned = pinnedId === participantId;
     const togglePin = () => dispatch(setPinnedParticipant(isPinned ? null : participantId));
 
+    const statusWords: string[] = [];
+    if (isMuted) {
+        statusWords.push(t({de: 'stummgeschaltet', en: 'muted'}));
+    }
+    if (handRaised) {
+        statusWords.push(t({de: 'Hand gehoben', en: 'hand raised'}));
+    }
+    if (isModerator) {
+        statusWords.push(t({de: 'Moderator', en: 'moderator'}));
+    }
+    if (isSpeaking) {
+        statusWords.push(t({de: 'spricht', en: 'speaking'}));
+    }
+    const ariaLabel = [label, ...statusWords, t({de: 'für mich anheften', en: 'pin for me'})].join(', ');
+
     return (
         <div
             data-testid={`participant-row-${participantId}`}
-            style={{position: 'relative', background: isPinned ? 'rgba(255,255,255,0.10)' : 'transparent'}}
+            className={isPinned ? 'ot-participant-panel__row ot-participant-panel__row--pinned' : 'ot-participant-panel__row'}
         >
             <button
                 type='button'
                 aria-pressed={isPinned}
-                aria-label={`${label}, ${t({de: 'für mich anheften', en: 'pin for me'})}`}
+                aria-label={ariaLabel}
                 onClick={togglePin}
-                style={rowButtonStyle}
+                className='ot-participant-panel__row-button'
             >
-                <span style={avatarStyle}>{initialsOf(displayName)}</span>
-                <span style={nameStyle}>{label}</span>
+                <span
+                    className='ot-participant-panel__avatar'
+                    aria-hidden='true'
+                >
+                    {initialsOf(displayName)}
+                </span>
+                <span className='ot-participant-panel__name'>{label}</span>
                 {isSpeaking && (
                     <span
                         data-testid={`participant-row-speaking-${participantId}`}
-                        style={{width: 6, height: 6, flexShrink: 0, borderRadius: '50%', background: '#00B59C'}}
+                        className='ot-participant-panel__speaking'
+                        aria-hidden='true'
                     />
                 )}
                 {isMuted && (
                     <span
                         data-testid={`participant-row-muted-${participantId}`}
-                        style={badgeStyle}
+                        className='ot-participant-panel__status'
+                        aria-hidden='true'
                     >
                         <Icon
                             name='microphone-off'
@@ -100,7 +87,8 @@ const ParticipantRow: React.FC<{participantId: string}> = ({participantId}) => {
                 {handRaised && (
                     <span
                         data-testid={`participant-row-hand-${participantId}`}
-                        style={badgeStyle}
+                        className='ot-participant-panel__status'
+                        aria-hidden='true'
                     >
                         <Icon
                             name='hand-right'
@@ -111,7 +99,8 @@ const ParticipantRow: React.FC<{participantId: string}> = ({participantId}) => {
                 {isModerator && (
                     <span
                         data-testid={`participant-row-moderator-${participantId}`}
-                        style={badgeStyle}
+                        className='ot-participant-panel__status'
+                        aria-hidden='true'
                     >
                         <Icon
                             name='crown-outline'
@@ -133,9 +122,7 @@ const RaiseHandsToggle: React.FC = () => {
     const enabled = useSelector(selectRaiseHandsEnabled);
 
     return (
-        <label
-            style={{display: 'flex', alignItems: 'center', gap: 8, padding: '8px 10px', fontSize: 12, borderBottom: '1px solid rgba(255,255,255,0.08)', cursor: 'pointer'}}
-        >
+        <label className='ot-participant-panel__raise-hands'>
             <input
                 type='checkbox'
                 data-testid='raise-hands-toggle'
@@ -147,20 +134,22 @@ const RaiseHandsToggle: React.FC = () => {
     );
 };
 
-export const ParticipantPanel: React.FC = () => {
+export interface ParticipantPanelProps {
+    drawer?: boolean;
+}
+
+export const ParticipantPanel: React.FC<ParticipantPanelProps> = ({drawer = false}) => {
+    const t = useT();
     const order = useSelector(selectParticipantOrder);
     const isHost = useSelector(selectIsHost);
 
     return (
         <div
+            id='participant-panel'
             data-testid='participant-panel'
-            style={{
-                width: 260,
-                flexShrink: 0,
-                overflowY: 'auto',
-                background: 'rgba(255,255,255,0.04)',
-                borderLeft: '1px solid rgba(255,255,255,0.08)',
-            }}
+            role='region'
+            aria-label={t({de: 'Teilnehmer', en: 'Participants'})}
+            className={drawer ? 'ot-participant-panel ot-participant-panel--drawer' : 'ot-participant-panel'}
         >
             {isHost && <RaiseHandsToggle/>}
             {order.map((id) => (

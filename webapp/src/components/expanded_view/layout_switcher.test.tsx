@@ -38,16 +38,22 @@ describe('LayoutSwitcher', () => {
         expect(screen.getByText('Screen')).toBeInTheDocument();
     });
 
-    it('marks the active button as pressed with a teal background', () => {
+    it('groups the layout buttons under a label', () => {
+        renderSwitcher('speaker', jest.fn());
+        expect(screen.getByRole('group', {name: 'Layout'})).toBeInTheDocument();
+    });
+
+    it('marks the active button as pressed', () => {
         const onChange = jest.fn();
         renderSwitcher('grid', onChange);
 
         const activeBtn = screen.getByTestId('layout-switcher-grid');
         expect(activeBtn).toHaveAttribute('aria-pressed', 'true');
-        expect(activeBtn).toHaveStyle({background: '#00B59C'});
+        expect(activeBtn).toHaveClass('ot-layout-switcher__button', 'ot-layout-switcher__button--active');
 
         expect(screen.getByTestId('layout-switcher-speaker')).toHaveAttribute('aria-pressed', 'false');
         expect(screen.getByTestId('layout-switcher-screen-focus')).toHaveAttribute('aria-pressed', 'false');
+        expect(screen.getByTestId('layout-switcher-speaker')).not.toHaveClass('ot-layout-switcher__button--active');
     });
 
     it('marks "speaker" as active when mode is "speaker"', () => {
@@ -96,5 +102,16 @@ describe('LayoutSwitcher', () => {
 
         expect(onChange).toHaveBeenCalledTimes(1);
         expect(onChange).toHaveBeenCalledWith('screen-focus');
+    });
+
+    it('shows the layout shortcut in a tooltip on focus instead of a native title', () => {
+        renderSwitcher('speaker', jest.fn());
+        const grid = screen.getByTestId('layout-switcher-grid');
+        expect(grid).not.toHaveAttribute('title');
+
+        fireEvent.focus(grid);
+        const tooltip = screen.getByRole('tooltip');
+        expect(tooltip).toHaveTextContent('Grid');
+        expect(tooltip).toHaveTextContent('2');
     });
 });

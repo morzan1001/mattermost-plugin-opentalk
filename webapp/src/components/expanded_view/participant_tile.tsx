@@ -2,6 +2,8 @@ import type React from 'react';
 import {useRef, useState} from 'react';
 import {useDispatch, useSelector} from 'react-redux';
 
+import './component.css';
+
 import type {GlobalState} from '@mattermost/types/store';
 
 import * as trackRegistry from '../../conference/livekit/track_registry';
@@ -13,8 +15,9 @@ import {selectIsSpeaking, selectParticipantsById, selectPinnedParticipantId, sel
 import {ParticipantMenu} from '../participant_menu/component';
 import {Icon} from '../ui/icon';
 import {PinOffIcon} from '../ui/local_icon';
+import {Tooltip} from '../ui/tooltip';
 
-const VideoTileInner: React.FC<{trackId: string; participantId: string}> = ({trackId, participantId}) => {
+const VideoTileInner: React.FC<{trackId: string; participantId: string; contain: boolean}> = ({trackId, participantId, contain}) => {
     const elRef = useRef<HTMLVideoElement | null>(null);
     useAttachTrack(trackId, elRef, 'participant tile video');
 
@@ -25,7 +28,8 @@ const VideoTileInner: React.FC<{trackId: string; participantId: string}> = ({tra
             playsInline={true}
             muted={true}
             data-testid={`participant-tile-video-${participantId}`}
-            style={{width: '100%', height: '100%', objectFit: 'cover'}}
+            className={contain ? 'ot-stage-tile__video ot-stage-tile__video--contain' : 'ot-stage-tile__video'}
+            style={{width: '100%', height: '100%', objectFit: contain ? 'contain' : 'cover'}}
         />
     );
 };
@@ -55,6 +59,7 @@ export const ParticipantTile: React.FC<ParticipantTileProps> = ({participantId, 
     const showVideo = trackId != null && hasRegistryTrack && !cameraOff;
 
     const displayName: string = participant?.displayName ?? '';
+    const name = displayName || participantId.slice(0, 8);
     const isSpeaking = useSelector((state: GlobalState) => selectIsSpeaking(state, participantId));
     const isMuted = participant?.muted === true;
     const handRaised = participant?.handRaised === true;
@@ -68,47 +73,31 @@ export const ParticipantTile: React.FC<ParticipantTileProps> = ({participantId, 
     const pinnedId = useSelector(selectPinnedParticipantId);
     const isPinned = pinnedId === participantId;
 
-    const speakingStyle: React.CSSProperties = isSpeaking ? {outline: '2px solid #00B59C', outlineOffset: 1} : {};
+    const statusWords: string[] = [];
+    if (isMuted) {
+        statusWords.push(t({de: 'stummgeschaltet', en: 'muted'}));
+    }
+    if (handRaised) {
+        statusWords.push(t({de: 'Hand gehoben', en: 'hand raised'}));
+    }
+    if (isModerator) {
+        statusWords.push(t({de: 'Moderator', en: 'moderator'}));
+    }
+    if (isSpeaking) {
+        statusWords.push(t({de: 'spricht', en: 'speaking'}));
+    }
+    const ariaLabel = statusWords.length > 0 ? `${name}: ${statusWords.join(', ')}` : name;
 
-    const rootStyle: React.CSSProperties = {
-        width,
-        height,
-        borderRadius: 6,
-        overflow: 'hidden',
-        background: 'rgba(255,255,255,0.08)',
-        position: 'relative',
-        display: 'flex',
-        alignItems: 'center',
-        justifyContent: 'center',
-        flexShrink: 0,
-        fontSize: 18,
-        fontWeight: 600,
-        color: 'white',
-        ...speakingStyle,
-    };
-
-    const labelStyle: React.CSSProperties = {
-        position: 'absolute',
-        bottom: 2,
-        left: 4,
-        right: 4,
-        fontSize: 13,
-        fontWeight: 500,
-        color: 'white',
-        background: 'rgba(0,0,0,0.5)',
-        padding: '1px 5px',
-        borderRadius: 3,
-        overflow: 'hidden',
-        textOverflow: 'ellipsis',
-        whiteSpace: 'nowrap',
-        textAlign: 'center',
-    };
+    const pinLabel = isPinned ? t({de: 'Anheftung lösen', en: 'Unpin'}) : t({de: 'Für mich anheften', en: 'Pin for me'});
 
     return (
         <div
             data-testid={`participant-tile-${participantId}`}
             data-speaking={isSpeaking ? 'true' : undefined}
-            style={rootStyle}
+            role='group'
+            aria-label={ariaLabel}
+            className={isSpeaking ? 'ot-stage-tile ot-stage-tile--speaking' : 'ot-stage-tile'}
+            style={{width, height}}
             onPointerEnter={() => setHovered(true)}
             onPointerLeave={() => setHovered(false)}
         >
@@ -116,24 +105,26 @@ export const ParticipantTile: React.FC<ParticipantTileProps> = ({participantId, 
                 <VideoTileInner
                     trackId={trackId}
                     participantId={participantId}
+                    contain={overrideTrackId !== undefined}
                 />
             ) : (
-                initialsOf(displayName || participantId.slice(0, 8))
+                <span
+                    className='ot-stage-tile__initials'
+                    aria-hidden='true'
+                >
+                    {initialsOf(name)}
+                </span>
             )}
             {(isMuted || handRaised || isModerator) && (
                 <div
-                    style={{
-                        position: 'absolute',
-                        top: 4,
-                        left: 4,
-                        display: 'flex',
-                        gap: 4,
-                    }}
+                    className='ot-stage-tile__badges'
+                    aria-hidden='true'
                 >
                     {isMuted && (
                         <span
                             data-testid={`participant-tile-muted-${participantId}`}
-                            style={{display: 'flex', padding: 5, borderRadius: 4, background: 'rgba(227,53,76,0.85)', color: 'white', lineHeight: 0}}
+                            className='ot-stage-tile__badge ot-stage-tile__badge--muted'
+                            aria-hidden='true'
                         >
                             <Icon
                                 name='microphone-off'
@@ -143,7 +134,9 @@ export const ParticipantTile: React.FC<ParticipantTileProps> = ({participantId, 
                     )}
                     {handRaised && (
                         <span
-                            style={{display: 'flex', padding: 5, borderRadius: 4, background: 'rgba(0,181,156,0.85)', color: 'white', lineHeight: 0}}
+                            data-testid={`participant-tile-hand-${participantId}`}
+                            className='ot-stage-tile__badge ot-stage-tile__badge--hand'
+                            aria-hidden='true'
                         >
                             <Icon
                                 name='hand-right'
@@ -154,7 +147,8 @@ export const ParticipantTile: React.FC<ParticipantTileProps> = ({participantId, 
                     {isModerator && (
                         <span
                             data-testid={`participant-tile-moderator-${participantId}`}
-                            style={{display: 'flex', padding: 5, borderRadius: 4, background: 'rgba(255,184,0,0.85)', color: 'white', lineHeight: 0}}
+                            className='ot-stage-tile__badge ot-stage-tile__badge--moderator'
+                            aria-hidden='true'
                         >
                             <Icon
                                 name='crown-outline'
@@ -165,36 +159,31 @@ export const ParticipantTile: React.FC<ParticipantTileProps> = ({participantId, 
                 </div>
             )}
             <ParticipantMenu participantId={participantId}/>
-            <button
-                type='button'
-                data-testid={`participant-tile-pin-${participantId}`}
-                onClick={() => dispatch(setPinnedParticipant(isPinned ? null : participantId))}
-                title={isPinned ? t({de: 'Anheftung lösen', en: 'Unpin'}) : t({de: 'Für mich anheften', en: 'Pin for me'})}
-                aria-label={isPinned ? t({de: 'Anheftung lösen', en: 'Unpin'}) : t({de: 'Für mich anheften', en: 'Pin for me'})}
-                style={{
-                    position: 'absolute',
-                    top: 4,
-                    right: 32,
-                    display: 'flex',
-                    padding: 4,
-                    borderRadius: 4,
-                    border: 'none',
-                    background: isPinned ? 'rgba(0,181,156,0.85)' : 'rgba(0,0,0,0.5)',
-                    color: 'white',
-                    cursor: 'pointer',
-                    lineHeight: 0,
-                }}
+            <Tooltip title={pinLabel}>
+                <button
+                    type='button'
+                    data-testid={`participant-tile-pin-${participantId}`}
+                    onClick={() => dispatch(setPinnedParticipant(isPinned ? null : participantId))}
+                    aria-label={`${pinLabel}: ${name}`}
+                    aria-pressed={isPinned}
+                    className={isPinned ? 'ot-stage-tile__control ot-stage-tile__control--pin ot-stage-tile__control--active' : 'ot-stage-tile__control ot-stage-tile__control--pin'}
+                >
+                    {isPinned ? (
+                        <PinOffIcon size={12}/>
+                    ) : (
+                        <Icon
+                            name='pin'
+                            size={12}
+                        />
+                    )}
+                </button>
+            </Tooltip>
+            <span
+                data-testid={`participant-tile-label-${participantId}`}
+                className={showLabel ? 'ot-stage-tile__label' : 'ot-sr-only'}
             >
-                {isPinned ? (
-                    <PinOffIcon/>
-                ) : (
-                    <Icon
-                        name='pin'
-                        size={12}
-                    />
-                )}
-            </button>
-            {showLabel && <span style={labelStyle}>{displayName || participantId.slice(0, 8)}</span>}
+                {name}
+            </span>
         </div>
     );
 };

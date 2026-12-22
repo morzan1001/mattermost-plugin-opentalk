@@ -10,6 +10,7 @@ import {
     getMuteOnJoin,
     setMuteOnJoin,
 } from '../../conference/livekit/devices';
+import {isCallShortcutsEnabled, setCallShortcutsEnabled} from '../../hooks/use_call_shortcuts';
 import {useT} from '../../util/i18n';
 
 interface DeviceOption {
@@ -51,6 +52,7 @@ function colorSchemeOf(background: string): 'light' | 'dark' | undefined {
 export const OpenTalkSettingsSection: React.FC = () => {
     const t = useT();
     const [muteOnJoin, setMuteOnJoinState] = useState<boolean>(getMuteOnJoin);
+    const [shortcutsEnabled, setShortcutsEnabledState] = useState<boolean>(isCallShortcutsEnabled);
     const [audioDevices, setAudioDevices] = useState<DeviceOption[]>([]);
     const [videoDevices, setVideoDevices] = useState<DeviceOption[]>([]);
     const [micId, setMicIdState] = useState<string>(() => getPreferredMicId() ?? '');
@@ -116,6 +118,12 @@ export const OpenTalkSettingsSection: React.FC = () => {
         setMuteOnJoin(next);
     };
 
+    const onShortcutsChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+        const next = e.target.checked;
+        setShortcutsEnabledState(next);
+        setCallShortcutsEnabled(next);
+    };
+
     const onMicChange = (e: React.ChangeEvent<HTMLSelectElement>) => {
         const v = e.target.value;
         setMicIdState(v);
@@ -145,6 +153,16 @@ export const OpenTalkSettingsSection: React.FC = () => {
                     onChange={onMuteOnJoinChange}
                 />
                 <span>{t({de: 'Anrufen stummgeschaltet beitreten', en: 'Join calls muted'})}</span>
+            </label>
+
+            <label style={{display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer'}}>
+                <input
+                    type='checkbox'
+                    data-testid='opentalk-call-shortcuts-toggle'
+                    checked={shortcutsEnabled}
+                    onChange={onShortcutsChange}
+                />
+                <span>{t({de: 'Tastaturkürzel für Anrufe', en: 'Call keyboard shortcuts'})}</span>
             </label>
 
             <label style={{display: 'flex', flexDirection: 'column', gap: 4}}>

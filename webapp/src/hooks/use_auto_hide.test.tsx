@@ -1,6 +1,27 @@
-import {renderHook, act} from '@testing-library/react';
+import {render, renderHook, screen, act} from '@testing-library/react';
 
 import {useAutoHide} from './use_auto_hide';
+
+function ChromeHarness({enabled = true}: {enabled?: boolean}) {
+    const {visible, holdProps} = useAutoHide(enabled, 4000);
+    return (
+        <>
+            <div
+                data-testid='chrome'
+                {...holdProps}
+            >
+                <button data-testid='first'>{'First'}</button>
+                <button data-testid='second'>{'Second'}</button>
+            </div>
+            <button data-testid='outside'>{'Outside'}</button>
+            <span data-testid='state'>{visible ? 'visible' : 'hidden'}</span>
+        </>
+    );
+}
+
+function focus(testId: string): void {
+    act(() => screen.getByTestId(testId).focus());
+}
 
 beforeEach(() => jest.useFakeTimers());
 afterEach(() => jest.useRealTimers());
@@ -117,4 +138,50 @@ it('does not strand the chrome hidden when the pointer is already resting throug
         jest.advanceTimersByTime(10000);
     });
     expect(result.current.visible).toBe(true);
+});
+
+it('keeps the chrome visible while a descendant has focus and re-arms once focus leaves', () => {
+    render(<ChromeHarness/>);
+    focus('first');
+    expect(screen.getByTestId('state')).toHaveTextContent('visible');
+
+    act(() => {
+        jest.advanceTimersByTime(10000);
+    });
+    expect(screen.getByTestId('state')).toHaveTextContent('visible');
+
+    // Moving focus inside the chrome is not a reason to restart the hide.
+    focus('second');
+    expect(screen.getByTestId('state')).toHaveTextContent('visible');
+
+    focus('outside');
+    act(() => {
+        jest.advanceTimersByTime(3999);
+    });
+    expect(screen.getByTestId('state')).toHaveTextContent('visible');
+    act(() => {
+        jest.advanceTimersByTime(1);
+    });
+    expect(screen.getByTestId('state')).toHaveTextContent('hidden');
+});
+
+it('reveals hidden chrome as soon as a control inside it receives focus', () => {
+    render(<ChromeHarness/>);
+    act(() => {
+        jest.advanceTimersByTime(4000);
+    });
+    expect(screen.getByTestId('state')).toHaveTextContent('hidden');
+
+    focus('first');
+    expect(screen.getByTestId('state')).toHaveTextContent('visible');
+});
+
+it('does not hide while focus is inside even when activity re-arms the timer', () => {
+    render(<ChromeHarness/>);
+    focus('first');
+    act(() => {
+        window.dispatchEvent(new Event('pointermove'));
+        jest.advanceTimersByTime(5000);
+    });
+    expect(screen.getByTestId('state')).toHaveTextContent('visible');
 });

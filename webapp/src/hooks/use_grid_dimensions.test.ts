@@ -9,6 +9,18 @@ describe('bestGridFit', () => {
         expect(fit.tileWidth).toBeGreaterThan(800);
     });
 
+    it('gives two participants two columns on a landscape stage where stacking would win on area', () => {
+        const fit = bestGridFit(2, 1024, 700, 8, ASPECT);
+        expect(fit.columns).toBe(2);
+        expect(fit.tileWidth).toBeCloseTo((1024 - 8) / 2, 5);
+        expect(fit.tileWidth / fit.tileHeight).toBeCloseTo(ASPECT, 5);
+    });
+
+    it('keeps two participants stacked on square and portrait stages', () => {
+        expect(bestGridFit(2, 900, 900, 8, ASPECT).columns).toBe(1);
+        expect(bestGridFit(2, 600, 1000, 8, ASPECT).columns).toBe(1);
+    });
+
     it('prefers the arrangement with the largest tile area', () => {
         const fit = bestGridFit(4, 1000, 1000, 8, ASPECT);
         expect(fit.columns).toBe(2);
