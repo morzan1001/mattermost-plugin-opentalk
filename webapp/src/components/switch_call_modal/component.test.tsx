@@ -4,17 +4,24 @@ import {createStore} from 'redux';
 
 jest.mock('../../client/rest');
 jest.mock('../../conference/controller');
+jest.mock('../../hooks/use_ringtone', () => {
+    const start = jest.fn();
+    const stop = jest.fn();
+    return {useRingtone: () => ({start, stop})};
+});
 
 import SwitchCallModal from './component';
 
 import {dismissIncomingCall} from '../../client/rest';
 import {switchConference} from '../../conference/controller';
-import {incomingCallDismissed, incomingCallCleared, incomingCallsReducer} from '../../store/slice_incoming_calls';
+import {useRingtone} from '../../hooks/use_ringtone';
+import {incomingCallDismissed, incomingCallCleared, incomingCallsReducer, type IncomingCall} from '../../store/slice_incoming_calls';
 import {PLUGIN_STATE_KEY} from '../../util/selectors';
+import * as liveRegion from '../ui/live_region';
 
 const stateKey = PLUGIN_STATE_KEY;
 
-function mockCall() {
+function mockCall(overrides: Partial<IncomingCall> = {}): IncomingCall {
     return {
         channelID: 'ch-1',
         roomID: 'room-1',
@@ -22,6 +29,7 @@ function mockCall() {
         hostName: 'Bob Caller',
         receivedAt: Date.now(),
         dismissed: false,
+        ...overrides,
     };
 }
 
@@ -43,7 +51,7 @@ function makeStore(sessionOverrides: any = {}, initialCalls: any = {byChannelID:
                 users: {
                     currentUserId: 'u1',
                     profiles: {
-                        u1: {username: 'tester', nickname: '', first_name: '', last_name: ''},
+                        u1: {username: 'tester', nickname: '', first_name: '', last_name: '', locale: 'en'},
                     },
                 },
             },
@@ -73,10 +81,18 @@ function renderModal(store: ReturnType<typeof makeStore>) {
     );
 }
 
+let announceSpy: jest.SpyInstance;
+
 beforeEach(() => {
     jest.clearAllMocks();
+    announceSpy = jest.spyOn(liveRegion, 'announce').mockImplementation(() => {});
     (dismissIncomingCall as jest.Mock).mockResolvedValue(undefined);
     (switchConference as jest.Mock).mockResolvedValue(undefined);
+    jest.useRealTimers();
+});
+
+afterEach(() => {
+    announceSpy.mockRestore();
     jest.useRealTimers();
 });
 
@@ -98,18 +114,23 @@ describe('SwitchCallModal', () => {
         expect(container.firstChild).toBeNull();
     });
 
-    it('renders modal when user is in another call AND there is an incoming call', () => {
+    it('shows the switch prompt as a non-blocking region stacked above the call widget', () => {
         const store = makeStore(
             {status: 'connected', channelID: 'ch-live'},
             {byChannelID: {'ch-1': mockCall()}},
         );
         renderModal(store);
-        expect(screen.getByTestId('switch-call-modal')).toBeInTheDocument();
-        expect(screen.getByTestId('switch-call-modal')).toHaveClass('ot-z-switch-dialog');
-        expect(screen.getByText('You are already in a meeting')).toBeInTheDocument();
-        expect(screen.getByText('Bob Caller')).toBeInTheDocument();
-        expect(screen.getByText('Switch')).toBeInTheDocument();
-        expect(screen.getByText('Cancel')).toBeInTheDocument();
+
+        const stack = screen.getByRole('region', {name: 'Incoming calls'});
+        expect(stack).toBe(screen.getByTestId('switch-call-modal'));
+        expect(stack).toHaveClass('ot-z-ring', 'ot-surface');
+        expect(stack).toHaveStyle({left: '16px', bottom: '288px'});
+        expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+        expect(screen.getByTestId('ring-card-switch')).toHaveTextContent('You are already in a call');
+        expect(screen.getByTestId('ring-card-switch')).toHaveTextContent('Bob Caller is calling you. Do you want to leave the current call and switch?');
+        expect(screen.getByRole('button', {name: 'Switch: Bob Caller'})).toBeInTheDocument();
+        expect(screen.getByRole('button', {name: 'Cancel: Bob Caller'})).toBeInTheDocument();
+        expect(announceSpy).toHaveBeenCalledWith('Bob Caller is calling you. Press Tab to Switch or Cancel.');
     });
 
     it('returns null when every ringing entry is dismissed', () => {
@@ -151,7 +172,7 @@ describe('SwitchCallModal', () => {
         expect(container.firstChild).toBeNull();
     });
 
-    it('click Cancel calls dismissIncomingCall and dispatches incomingCallDismissed', async () => {
+    it('click Cancel calls dismissIncomingCall and dispatches incomingCallDismissed then incomingCallCleared', async () => {
         jest.useFakeTimers();
         const store = makeStore(
             {status: 'connected'},
@@ -160,33 +181,20 @@ describe('SwitchCallModal', () => {
         renderModal(store);
 
         await act(async () => {
-            fireEvent.click(screen.getByText('Cancel'));
+            fireEvent.click(screen.getByRole('button', {name: 'Cancel: Bob Caller'}));
         });
 
         expect(dismissIncomingCall).toHaveBeenCalledWith('ch-1', 'room-1', 'declined');
 
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
         const dispatched = (store as any).dispatchedActions as unknown[];
-        const dismissedAction = incomingCallDismissed({channelID: 'ch-1'});
-        expect(dispatched).toEqual(
-            expect.arrayContaining([
-                expect.objectContaining(dismissedAction),
-            ]),
-        );
+        expect(dispatched).toEqual(expect.arrayContaining([expect.objectContaining(incomingCallDismissed({channelID: 'ch-1'}))]));
 
-        // Advance timers to trigger the setTimeout for incomingCallCleared
         await act(async () => {
             jest.advanceTimersByTime(300);
         });
 
-        const clearedAction = incomingCallCleared({channelID: 'ch-1', roomID: 'room-1'});
-        expect(dispatched).toEqual(
-            expect.arrayContaining([
-                expect.objectContaining(clearedAction),
-            ]),
-        );
-
-        jest.useRealTimers();
+        expect(dispatched).toEqual(expect.arrayContaining([expect.objectContaining(incomingCallCleared({channelID: 'ch-1', roomID: 'room-1'}))]));
     });
 
     it('switches through the controller and clears the ring once the session moved to the caller', async () => {
@@ -197,7 +205,7 @@ describe('SwitchCallModal', () => {
         renderModal(store);
 
         await act(async () => {
-            fireEvent.click(screen.getByText('Switch'));
+            fireEvent.click(screen.getByRole('button', {name: 'Switch: Bob Caller'}));
         });
 
         expect(switchConference).toHaveBeenCalledWith('room-1', 'ch-1', 'tester', store);
@@ -210,19 +218,48 @@ describe('SwitchCallModal', () => {
         renderModal(store);
 
         await act(async () => {
-            fireEvent.click(screen.getByText('Switch'));
+            fireEvent.click(screen.getByRole('button', {name: 'Switch: Bob Caller'}));
         });
 
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
         expect((store as any).dispatchedActions).not.toContainEqual(incomingCallCleared({channelID: 'ch-1', roomID: 'room-1'}));
-        expect(screen.getByText('Switch')).not.toBeDisabled();
+        expect(screen.getByRole('button', {name: 'Switch: Bob Caller'})).toBeEnabled();
+    });
+
+    it('shows a localized busy label while switching', async () => {
+        const store = makeStore({status: 'connected', channelID: 'ch-0'}, {byChannelID: {'ch-1': mockCall()}});
+        (switchConference as jest.Mock).mockReturnValue(new Promise(() => {}));
+        renderModal(store);
+
+        await act(async () => {
+            fireEvent.click(screen.getByRole('button', {name: 'Switch: Bob Caller'}));
+        });
+
+        expect(screen.getByRole('button', {name: 'Switching…: Bob Caller'})).toBeDisabled();
+        expect(screen.getByRole('button', {name: 'Cancel: Bob Caller'})).toBeDisabled();
+    });
+
+    it('renders two simultaneous rings as a stack and surfaces the older one after the newest is handled', async () => {
+        const now = Date.now();
+        const store = makeStore({status: 'connected', channelID: 'ch-0'}, {byChannelID: {
+            'ch-1': mockCall({receivedAt: now - 5000, hostName: 'Alice First'}),
+            'ch-2': mockCall({channelID: 'ch-2', roomID: 'room-2', hostUserID: 'host-2', hostName: 'Bob Later', receivedAt: now}),
+        }});
+        renderModal(store);
+
+        expect(screen.getByTestId('ring-card-switch')).toHaveTextContent('Bob Later is calling you.');
+        expect(screen.getByTestId('incoming-call-count')).toHaveTextContent('2 calls');
+        expect(screen.getByTestId('ring-card-condensed')).toHaveTextContent('Alice First');
+
+        await act(async () => {
+            fireEvent.click(screen.getByRole('button', {name: 'Cancel: Bob Later'}));
+        });
+
+        expect(screen.getByTestId('ring-card-switch')).toHaveTextContent('Alice First is calling you.');
+        expect(screen.queryByTestId('ring-card-condensed')).not.toBeInTheDocument();
     });
 
     describe('ring timeout', () => {
-        afterEach(() => {
-            jest.useRealTimers();
-        });
-
         it('declines a ring the user ignored once it times out', async () => {
             jest.useFakeTimers();
             const store = makeStore({status: 'connected', channelID: 'ch-0'}, {byChannelID: {'ch-1': mockCall()}});
@@ -237,6 +274,7 @@ describe('SwitchCallModal', () => {
                 jest.advanceTimersByTime(1);
             });
             expect(dismissIncomingCall).toHaveBeenCalledWith('ch-1', 'room-1', 'timeout');
+            expect(announceSpy).toHaveBeenCalledWith('Missed call from Bob Caller');
         });
 
         it('lets a ring time out without a decline after the user tried to switch', async () => {
@@ -245,7 +283,7 @@ describe('SwitchCallModal', () => {
             renderModal(store);
 
             await act(async () => {
-                fireEvent.click(screen.getByText('Switch'));
+                fireEvent.click(screen.getByRole('button', {name: 'Switch: Bob Caller'}));
             });
             await act(async () => {
                 jest.advanceTimersByTime(30000);
@@ -257,12 +295,19 @@ describe('SwitchCallModal', () => {
         });
     });
 
-    describe('keyboard', () => {
-        it('focuses the dialog rather than Switch when a call rings', () => {
+    describe('ringing and keyboard', () => {
+        it('rings once for the switch prompt and stops when the call is handled', async () => {
             const store = makeStore({status: 'connected', channelID: 'ch-0'}, {byChannelID: {'ch-1': mockCall()}});
             renderModal(store);
+            const {start, stop} = useRingtone() as unknown as {start: jest.Mock; stop: jest.Mock};
 
-            expect(document.activeElement).toBe(screen.getByRole('dialog'));
+            expect(start).toHaveBeenCalledTimes(1);
+            expect(start).toHaveBeenCalledWith(expect.objectContaining({channelID: 'ch-1', hostName: 'Bob Caller'}));
+
+            await act(async () => {
+                fireEvent.click(screen.getByRole('button', {name: 'Cancel: Bob Caller'}));
+            });
+            expect(stop).toHaveBeenCalled();
         });
 
         it('leaves the focus in the text field the user is typing in', () => {
@@ -278,6 +323,19 @@ describe('SwitchCallModal', () => {
             } finally {
                 composer.remove();
             }
+        });
+
+        it('Escape neither cancels nor switches the call', async () => {
+            const store = makeStore({status: 'connected', channelID: 'ch-0'}, {byChannelID: {'ch-1': mockCall()}});
+            renderModal(store);
+
+            await act(async () => {
+                fireEvent.keyDown(window, {key: 'Escape'});
+            });
+
+            expect(dismissIncomingCall).not.toHaveBeenCalled();
+            expect(switchConference).not.toHaveBeenCalled();
+            expect(screen.getByTestId('switch-call-modal')).toBeInTheDocument();
         });
     });
 
