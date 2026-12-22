@@ -191,7 +191,7 @@ describe('IncomingCallModal', () => {
         expect(screen.getByTestId('incoming-call-modal')).toHaveStyle({left: '321px', bottom: '120px'});
     });
 
-    it('keeps a tall ring stack inside a short viewport', () => {
+    it('caps a tall ring stack below the header clearance in a short viewport', () => {
         const viewportHeight = 460;
         Object.defineProperty(window, 'innerHeight', {value: viewportHeight, configurable: true});
         try {
@@ -214,9 +214,41 @@ describe('IncomingCallModal', () => {
                 window.dispatchEvent(new Event('resize'));
             });
 
+            expect(stack.style.maxHeight).toBe('364px');
             const bottom = parseFloat(stack.style.bottom);
-            expect(bottom).toBe(52);
-            expect(viewportHeight - bottom - 400).toBe(8);
+            expect(bottom).toBe(8);
+            expect(viewportHeight - bottom - 364).toBe(88);
+        } finally {
+            Object.defineProperty(window, 'innerHeight', {value: 768, configurable: true});
+        }
+    });
+
+    it('keeps the newest of many simultaneous rings visible by capping the stack height', () => {
+        const viewportHeight = 460;
+        Object.defineProperty(window, 'innerHeight', {value: viewportHeight, configurable: true});
+        const now = Date.now();
+        const byChannelID: Record<string, IncomingCall> = {};
+        for (let i = 0; i < 8; i++) {
+            byChannelID[`ch-${i}`] = makeCall({
+                channelID: `ch-${i}`,
+                roomID: `room-${i}`,
+                hostUserID: `host-${i}`,
+                hostName: `Caller ${i}`,
+                receivedAt: now - (i * 1000),
+            });
+        }
+        try {
+            const store = makeStore({status: 'idle'}, {byChannelID});
+            renderStack(store);
+            const stack = screen.getByTestId('incoming-call-modal');
+            Object.defineProperty(stack, 'scrollHeight', {value: 520, configurable: true});
+            act(() => {
+                window.dispatchEvent(new Event('resize'));
+            });
+
+            expect(stack.style.maxHeight).toBe('364px');
+            expect(screen.getAllByTestId('ring-caller-name')[0]).toHaveTextContent('Caller 0');
+            expect(screen.getAllByTestId('ring-card-condensed')).toHaveLength(7);
         } finally {
             Object.defineProperty(window, 'innerHeight', {value: 768, configurable: true});
         }

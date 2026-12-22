@@ -1,6 +1,6 @@
 import {act, renderHook} from '@testing-library/react';
 
-import {useWaitingRoomPlacement, useWidgetAnchor, waitingRoomPlacement, type WidgetAnchor} from './floating';
+import {ringStackPlacement, useWaitingRoomPlacement, useWidgetAnchor, waitingRoomPlacement, type WidgetAnchor} from './floating';
 
 const WIDGET_VARS: Record<keyof WidgetAnchor, string> = {
     left: '--ot-widget-left',
@@ -83,6 +83,50 @@ describe('waitingRoomPlacement', () => {
     it('stays inside an open right sidebar', () => {
         expect(waitingRoomPlacement(1024, 700, 580, {left: 321, bottom: 120, width: 360, height: 160, gap: 8})).
             toEqual({left: 321, bottom: 288, width: 243, maxHeight: 324});
+    });
+
+    it('falls back below the header when the side panel would be too short', () => {
+        expect(waitingRoomPlacement(600, 460, 600, {left: 16, bottom: 300, width: 360, height: 100, gap: 8})).
+            toEqual({left: 16, bottom: 16, width: 320, maxHeight: 356});
+    });
+});
+
+describe('ringStackPlacement', () => {
+    const anchor = {left: 16, bottom: 120, width: 360, height: 160, gap: 8};
+
+    it('keeps a ring stack above the widget corner when it fits below the header', () => {
+        expect(ringStackPlacement('ring', 900, 150, anchor)).toEqual({bottom: 120, maxHeight: 804});
+    });
+
+    it('caps a tall ring stack and keeps it below the header clearance', () => {
+        const placement = ringStackPlacement('ring', 460, 500, anchor);
+        expect(placement).toEqual({bottom: 8, maxHeight: 364});
+        expect(460 - placement.bottom - 364).toBe(88);
+    });
+
+    it('slides a medium ring stack down to the header clearance instead of off the screen', () => {
+        expect(ringStackPlacement('ring', 460, 300, anchor)).toEqual({bottom: 72, maxHeight: 364});
+    });
+
+    it('keeps the switch prompt above the widget when it fits', () => {
+        expect(ringStackPlacement('switch', 768, 150, {left: 321, bottom: 120, width: 360, height: 160, gap: 8})).
+            toEqual({bottom: 288, maxHeight: 672});
+    });
+
+    it('moves the switch prompt over the widget body at 600x460 instead of over the header', () => {
+        const widget = {left: 16, bottom: 130, width: 360, height: 212, gap: 8};
+        expect(ringStackPlacement('switch', 460, 170, widget)).toEqual({bottom: 96, maxHeight: 258});
+        expect(ringStackPlacement('switch', 460, 400, widget)).toEqual({bottom: 8, maxHeight: 258});
+    });
+
+    it('scrolls the switch stack above the widget on desktop when that leaves more room', () => {
+        expect(ringStackPlacement('switch', 768, 400, {left: 321, bottom: 120, width: 360, height: 160, gap: 8})).
+            toEqual({bottom: 288, maxHeight: 392});
+    });
+
+    it('never lifts the switch prompt into the header clearance', () => {
+        const placement = ringStackPlacement('switch', 460, 500, {left: 16, bottom: 112, width: 360, height: 76, gap: 8});
+        expect(460 - placement.bottom - Math.min(500, placement.maxHeight)).toBeGreaterThanOrEqual(88);
     });
 });
 

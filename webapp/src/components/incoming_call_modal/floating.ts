@@ -8,6 +8,10 @@ const WIDGET_DEFAULT_WIDTH = 360;
 const WIDGET_DEFAULT_HEIGHT = 160;
 const FLOATING_VIEWPORT_MARGIN = 16;
 const FLOATING_HEADER_CLEARANCE = 88;
+const RING_VIEWPORT_MARGIN = 8;
+
+// Drag handle 24px plus the widget info/status row 52px.
+const WIDGET_HEADER_HEIGHT = 76;
 const WAITING_PANEL_WIDTH = 320;
 const WAITING_PANEL_MIN_SIDE_WIDTH = 180;
 
@@ -167,12 +171,13 @@ export function waitingRoomPlacement(viewportWidth: number, viewportHeight: numb
     const width = Math.max(0, Math.min(WAITING_PANEL_WIDTH, rightEdge - anchor.left));
     const sideLeft = anchor.left + anchor.width + anchor.gap;
     const sideWidth = Math.min(WAITING_PANEL_WIDTH, rightEdge - sideLeft);
-    if (sideWidth >= WAITING_PANEL_MIN_SIDE_WIDTH) {
+    const sideMaxHeight = Math.max(0, viewportHeight - anchor.bottom - FLOATING_HEADER_CLEARANCE);
+    if (sideWidth >= WAITING_PANEL_MIN_SIDE_WIDTH && sideMaxHeight >= WAITING_PANEL_MIN_HEIGHT) {
         return {
             left: sideLeft,
             bottom: anchor.bottom,
             width: sideWidth,
-            maxHeight: Math.max(0, viewportHeight - anchor.bottom - FLOATING_HEADER_CLEARANCE),
+            maxHeight: sideMaxHeight,
         };
     }
     const bottom = anchor.bottom + anchor.height + anchor.gap;
@@ -198,4 +203,40 @@ export function waitingRoomPlacement(viewportWidth: number, viewportHeight: numb
 export function useWaitingRoomPlacement(): WaitingRoomPlacement {
     const {viewportWidth, viewportHeight, columnRight, anchor} = useFloatingLayout(true);
     return waitingRoomPlacement(viewportWidth, viewportHeight, columnRight, anchor);
+}
+
+interface RingStackPlacement {
+    bottom: number;
+    maxHeight: number;
+}
+
+export function ringStackPlacement(variant: 'ring' | 'switch', viewportHeight: number, contentHeight: number, anchor: WidgetAnchor): RingStackPlacement {
+    const maxHeight = Math.max(0, viewportHeight - FLOATING_HEADER_CLEARANCE - RING_VIEWPORT_MARGIN);
+    if (variant === 'ring') {
+        const height = Math.min(contentHeight, maxHeight);
+        const clearsHeader = viewportHeight - anchor.bottom - height >= FLOATING_HEADER_CLEARANCE;
+        return {
+            bottom: clearsHeader ? anchor.bottom : Math.max(RING_VIEWPORT_MARGIN, viewportHeight - height - FLOATING_HEADER_CLEARANCE),
+            maxHeight,
+        };
+    }
+
+    const aboveBottom = anchor.bottom + anchor.height + anchor.gap;
+    const aboveSpace = Math.max(0, viewportHeight - aboveBottom - FLOATING_HEADER_CLEARANCE);
+    if (contentHeight <= aboveSpace) {
+        return {bottom: aboveBottom, maxHeight};
+    }
+
+    // No room above the widget: cover its body rather than the header, keeping the drag handle and status row visible.
+    const widgetTop = viewportHeight - anchor.bottom - anchor.height;
+    const bodyTop = Math.max(FLOATING_HEADER_CLEARANCE, widgetTop + WIDGET_HEADER_HEIGHT);
+    const bodySpace = Math.max(0, viewportHeight - bodyTop - RING_VIEWPORT_MARGIN);
+    if (aboveSpace >= bodySpace) {
+        return {bottom: aboveBottom, maxHeight: aboveSpace};
+    }
+    const height = Math.min(contentHeight, bodySpace);
+    return {
+        bottom: Math.max(RING_VIEWPORT_MARGIN, viewportHeight - bodyTop - height),
+        maxHeight: bodySpace,
+    };
 }
