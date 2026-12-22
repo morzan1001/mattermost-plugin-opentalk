@@ -1,5 +1,6 @@
 import type {Store, Action} from 'redux';
 
+import {joinRequestKey, releaseJoinClaim} from './join_claim';
 import {endedNotice, reportFailure} from './notices';
 import {SessionEndedError} from './signaling/conference_room';
 
@@ -56,6 +57,7 @@ function isTerminal(err: unknown): boolean {
 
 function stop(rejoin: Pending): void {
     pending = null;
+    releaseJoinClaim(joinRequestKey(rejoin.channelID, rejoin.roomID));
     rejoin.store.dispatch(rejoinStopped());
 }
 
@@ -85,6 +87,7 @@ function runAttempt(rejoin: Pending, join: JoinAttempt): void {
         }
         if (rejoin.attempt >= REJOIN_MAX_ATTEMPTS) {
             pending = null;
+            releaseJoinClaim(joinRequestKey(rejoin.channelID, rejoin.roomID));
             rejoin.store.dispatch(reconnectFailed({channelID: rejoin.channelID, roomID: rejoin.roomID, reason: 'attempts_exhausted'}));
             reportFailure(rejoin.store.dispatch, RESTORE_FAILED, err, {action: 'rejoin'});
             return;

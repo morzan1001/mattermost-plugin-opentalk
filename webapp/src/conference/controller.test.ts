@@ -195,6 +195,7 @@ import {
     retryFailedConference,
     _reset,
 } from './controller';
+import {claimJoinRequest, joinClaimStorageKey, releaseJoinClaim} from './join_claim';
 import {joinRequestedConference} from './join_request';
 import {isElectron, getDesktopSources, captureDesktopStream} from './livekit/desktop_capturer';
 import {getMuteOnJoin} from './livekit/devices';
@@ -1875,6 +1876,34 @@ describe('joinRequestedConference', () => {
     });
 });
 
+describe('join claim release on leave', () => {
+    it('releases the request claim of the call being left', async () => {
+        const key = 'ch-1:room-1';
+        releaseJoinClaim(key);
+        window.localStorage.clear();
+        try {
+            const store = makeTestStoreWithSession({});
+            startConferenceConnection('room-1', 'ch-1', 'Alice', store);
+            await Promise.resolve();
+            c().trigger('connected', joinedEvent());
+            await Promise.resolve();
+            const claim = claimJoinRequest(key);
+            await jest.advanceTimersByTimeAsync(100);
+            expect(await claim).toBe(true);
+
+            await leaveActiveConference();
+
+            expect(window.localStorage.getItem(joinClaimStorageKey(key))).toBeNull();
+            const next = claimJoinRequest(key);
+            await jest.advanceTimersByTimeAsync(100);
+            expect(await next).toBe(true);
+        } finally {
+            releaseJoinClaim(key);
+            window.localStorage.clear();
+        }
+    });
+});
+
 describe('switchConference', () => {
     async function inCall() {
         const store = makeTestStoreWithSession({});
@@ -1935,6 +1964,58 @@ describe('switchConference', () => {
 
         expect(oldMedia.disconnect).toHaveBeenCalled();
         expect(c().connect).toHaveBeenCalledWith('room-2', 'ch-2', 'Alice', 'device-secret-xyz', 'wss://ot.example/v1/signaling/switch-tok');
+    });
+
+    it('drops an authorised switch when the user moved to another call while the join request was pending', async () => {
+        const store = await inCall();
+        let answerJoin!: (value: {websocket_url: string}) => void;
+        jest.mocked(joinMeeting).mockReturnValueOnce(new Promise((resolve) => {
+            answerJoin = resolve;
+        }));
+        const switching = switchConference('room-2', 'ch-2', 'Alice', store);
+        await Promise.resolve();
+
+        await leaveActiveConference();
+        startConferenceConnection('room-3', 'ch-3', 'Bob', store);
+        await Promise.resolve();
+        c().trigger('connected', joinedEvent({self: {id: 'self', displayName: 'Bob'}}));
+        await Promise.resolve();
+        const newClient = c();
+        dispatched = [];
+
+        answerJoin({websocket_url: 'wss://ot.example/v1/signaling/late-tok'});
+        await switching;
+
+        expect(newClient.leave).not.toHaveBeenCalled();
+        expect(newClient.connect).toHaveBeenCalledTimes(1);
+        expect(c()).toBe(newClient);
+        expect(dispatched.find((a) => a.type === 'opentalk/session/disconnected')).toBeUndefined();
+        expect(selectSession(store.getState())).toMatchObject({status: 'connected', channelID: 'ch-3', roomID: 'room-3'});
+    });
+
+    it('drops a refused switch silently when the user moved to another call while the join request was pending', async () => {
+        const store = await inCall();
+        let rejectJoin!: (err: Error) => void;
+        jest.mocked(joinMeeting).mockReturnValueOnce(new Promise((_resolve, reject) => {
+            rejectJoin = reject;
+        }));
+        const switching = switchConference('room-2', 'ch-2', 'Alice', store);
+        await Promise.resolve();
+
+        await leaveActiveConference();
+        startConferenceConnection('room-3', 'ch-3', 'Bob', store);
+        await Promise.resolve();
+        c().trigger('connected', joinedEvent({self: {id: 'self', displayName: 'Bob'}}));
+        await Promise.resolve();
+        const newClient = c();
+        dispatched = [];
+
+        rejectJoin(new RestError(404, 'not_found'));
+        await switching;
+
+        expect(dispatched.find((a) => a.type === 'opentalk/notice/set')).toBeUndefined();
+        expect(newClient.leave).not.toHaveBeenCalled();
+        expect(selectSession(store.getState())).toMatchObject({status: 'connected', channelID: 'ch-3', roomID: 'room-3'});
     });
 });
 
@@ -2067,6 +2148,100 @@ describe('endActiveMeeting', () => {
             message: 'Failed to end the call: Your OpenTalk account is not connected, or its connection has expired',
             action: 'connect',
         });
+    });
+
+    it('does not debrief a new call when the end request resolves mattermost_only after it started', async () => {
+        const store = makeTestStoreWithSession({});
+        startConferenceConnection('room-1', 'ch-end', 'Alice', store);
+        await Promise.resolve();
+        c().trigger('connected', joinedEvent({isRoomOwner: true}));
+        const oldClient = c();
+        let answer!: (outcome: 'mattermost_only') => void;
+        jest.mocked(endMeeting).mockReturnValueOnce(new Promise((resolve) => {
+            answer = resolve;
+        }));
+        const ending = endActiveMeeting();
+        await Promise.resolve();
+
+        await leaveActiveConference();
+        startConferenceConnection('room-2', 'ch-2', 'Bob', store);
+        await Promise.resolve();
+        c().trigger('connected', joinedEvent({self: {id: 'self', displayName: 'Bob'}}));
+        await Promise.resolve();
+        const newClient = c();
+        expect(newClient).not.toBe(oldClient);
+        dispatched = [];
+
+        answer('mattermost_only');
+        await ending;
+
+        expect(newClient.debrief).not.toHaveBeenCalled();
+        expect(newClient.leave).not.toHaveBeenCalled();
+        expect(dispatched.find((a) => a.type === 'opentalk/notice/set')).toBeUndefined();
+        expect(selectSession(store.getState())).toMatchObject({status: 'connected', channelID: 'ch-2', roomID: 'room-2'});
+    });
+
+    it('does not debrief, notify or leave a new call when the end request rejects after it started', async () => {
+        const store = makeTestStoreWithSession({});
+        startConferenceConnection('room-1', 'ch-end', 'Alice', store);
+        await Promise.resolve();
+        c().trigger('connected', joinedEvent({isRoomOwner: true}));
+        let rejectEnd!: (err: Error) => void;
+        jest.mocked(endMeeting).mockReturnValueOnce(new Promise((_resolve, reject) => {
+            rejectEnd = reject;
+        }));
+        const ending = endActiveMeeting();
+        await Promise.resolve();
+
+        await leaveActiveConference();
+        startConferenceConnection('room-2', 'ch-2', 'Bob', store);
+        await Promise.resolve();
+        c().trigger('connected', joinedEvent({self: {id: 'self', displayName: 'Bob'}}));
+        await Promise.resolve();
+        const newClient = c();
+        dispatched = [];
+
+        rejectEnd(new RestError(500, 'internal_error'));
+        await ending;
+
+        expect(newClient.debrief).not.toHaveBeenCalled();
+        expect(newClient.leave).not.toHaveBeenCalled();
+        expect(dispatched.find((a) => a.type === 'opentalk/notice/set')).toBeUndefined();
+        expect(selectSession(store.getState())).toMatchObject({status: 'connected', channelID: 'ch-2', roomID: 'room-2'});
+    });
+
+    it('keeps the ending room of a newer end when an older end finishes later', async () => {
+        const store = makeTestStoreWithSession({});
+        startConferenceConnection('room-1', 'ch-end', 'Alice', store);
+        await Promise.resolve();
+        c().trigger('connected', joinedEvent({isRoomOwner: true}));
+        let finishFirst!: (outcome: 'ended') => void;
+        jest.mocked(endMeeting).mockReturnValueOnce(new Promise((resolve) => {
+            finishFirst = resolve;
+        }));
+        const first = endActiveMeeting();
+        await Promise.resolve();
+
+        await leaveActiveConference();
+        startConferenceConnection('room-2', 'ch-2', 'Bob', store);
+        await Promise.resolve();
+        c().trigger('connected', joinedEvent({self: {id: 'self', displayName: 'Bob'}}));
+        await Promise.resolve();
+        let finishSecond!: (outcome: 'ended') => void;
+        jest.mocked(endMeeting).mockReturnValueOnce(new Promise((resolve) => {
+            finishSecond = resolve;
+        }));
+        const second = endActiveMeeting();
+        await Promise.resolve();
+
+        finishFirst('ended');
+        await first;
+        dispatched = [];
+        leaveEndedMeeting('room-2');
+        expect(dispatched.find((a) => a.type === 'opentalk/session/disconnected')).toBeUndefined();
+
+        finishSecond('ended');
+        await second;
     });
 });
 
