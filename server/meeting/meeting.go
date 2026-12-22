@@ -432,12 +432,16 @@ func (s *Service) Dismiss(ctx context.Context, channelID, roomID, userID string,
 		if userID == am.HostUserID {
 			return HostDeclined, nil, nil
 		}
-		if slices.Contains(am.Dismissed, userID) {
+		alreadyDismissed := slices.Contains(am.Dismissed, userID)
+		explicitlyDeclined := reason != DismissTimeout
+		if alreadyDismissed && (!explicitlyDeclined || slices.Contains(am.Declined, userID)) {
 			s.stopRinging(am, userID)
 			return Declined, nil, nil
 		}
-		am.Dismissed = append(am.Dismissed, userID)
-		if reason != DismissTimeout {
+		if !alreadyDismissed {
+			am.Dismissed = append(am.Dismissed, userID)
+		}
+		if explicitlyDeclined {
 			am.Declined = append(am.Declined, userID)
 		}
 

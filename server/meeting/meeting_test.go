@@ -643,6 +643,35 @@ func TestDismiss_GroupCallIsMissedOnceEveryPersonDeclined(t *testing.T) {
 	assert.Equal(t, []string{"bob"}, ended[0].payload["declined_user_ids"], "only whoever declined is named, not who let it ring out")
 }
 
+func TestDismiss_LateExplicitDeclineAfterTimeoutIsRecorded(t *testing.T) {
+	e := newEnv(t)
+	e.seed(t, "gm", nil)
+
+	outcome, _, err := e.svc.Dismiss(ctx, "gm", roomID, "bob", DismissTimeout)
+	require.NoError(t, err)
+	assert.Equal(t, Declined, outcome)
+	stored := e.stored(t, "gm")
+	assert.Equal(t, []string{"bob"}, stored.Dismissed)
+	assert.Empty(t, stored.Declined)
+
+	outcome, _, err = e.svc.Dismiss(ctx, "gm", roomID, "bob", DismissDeclined)
+	require.NoError(t, err)
+	assert.Equal(t, Declined, outcome)
+	stored = e.stored(t, "gm")
+	assert.Equal(t, []string{"bob"}, stored.Dismissed, "the late decline must not duplicate the dismissal")
+	assert.Equal(t, []string{"bob"}, stored.Declined)
+
+	outcome, card, err := e.svc.Dismiss(ctx, "gm", roomID, "carol", DismissTimeout)
+	require.NoError(t, err)
+	assert.Equal(t, Missed, outcome)
+	require.NotNil(t, card)
+	assert.Equal(t, "MISSED", card.GetProp("status"))
+	ended := e.api.eventsNamed("meeting_ended")
+	require.Len(t, ended, 1)
+	assert.Equal(t, "declined", ended[0].payload["outcome"])
+	assert.Equal(t, []string{"bob"}, ended[0].payload["declined_user_ids"])
+}
+
 func TestDismiss_AnsweredCallIsNeverMissed(t *testing.T) {
 	e := newEnv(t)
 	e.seed(t, "dm", nil)
