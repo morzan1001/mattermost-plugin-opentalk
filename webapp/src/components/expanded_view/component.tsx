@@ -13,7 +13,7 @@ import {SpeakerLayout} from './speaker_layout';
 
 import {leaveActiveConference, endActiveMeeting, lowerAllHands, resetHand, toggleMic, toggleCam, toggleScreenShare, raiseLocalHand, lowerLocalHand} from '../../conference/controller';
 import {useAutoHide} from '../../hooks/use_auto_hide';
-import {CALL_SHORTCUTS, useCallShortcuts} from '../../hooks/use_call_shortcuts';
+import {CALL_SHORTCUTS, useCallShortcuts, useCallShortcutsEnabled} from '../../hooks/use_call_shortcuts';
 import {useEscapeLayer} from '../../hooks/use_escape_layer';
 import {useFocusTrap} from '../../hooks/use_focus_trap';
 import {useFullscreen} from '../../hooks/use_fullscreen';
@@ -162,11 +162,12 @@ const ExpandedView: React.FC = () => {
 
     const overlayRef = useRef<HTMLDivElement | null>(null);
     const titleId = useId();
-    const [panelOpen, setPanelOpen] = usePanelOpen();
+    const active = expanded && status === 'connected';
+    const [panelOpen, setPanelOpen] = usePanelOpen(active);
     const narrow = useIsNarrowViewport();
     const {isFullscreen, toggle: toggleFullscreen} = useFullscreen(overlayRef);
-    const active = expanded && status === 'connected';
     const chrome = useAutoHide(active);
+    const shortcutsEnabled = useCallShortcutsEnabled();
     const darkBackground = useThemeDarkBackground(active);
 
     useFocusTrap(active, overlayRef);
@@ -382,7 +383,7 @@ const ExpandedView: React.FC = () => {
                     >
                         <ControlsBar
                             showExpand={false}
-                            shortcuts={CALL_SHORTCUTS}
+                            shortcuts={shortcutsEnabled ? CALL_SHORTCUTS : undefined}
                             onLeave={onLeaveClick}
                             onMinimize={collapse}
                         />

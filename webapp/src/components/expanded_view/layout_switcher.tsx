@@ -2,7 +2,7 @@ import type React from 'react';
 
 import './component.css';
 
-import {LAYOUT_SHORTCUTS} from '../../hooks/use_call_shortcuts';
+import {LAYOUT_SHORTCUTS, useCallShortcutsEnabled} from '../../hooks/use_call_shortcuts';
 import type {LayoutMode} from '../../hooks/use_layout_mode';
 import {useT} from '../../util/i18n';
 import {Tooltip} from '../ui/tooltip';
@@ -16,6 +16,7 @@ const MODES: LayoutMode[] = ['speaker', 'grid', 'screen-focus'];
 
 export const LayoutSwitcher: React.FC<LayoutSwitcherProps> = ({mode, onChange}) => {
     const t = useT();
+    const shortcutsEnabled = useCallShortcutsEnabled();
 
     const labels: Record<LayoutMode, string> = {
         speaker: t({de: 'Sprecher', en: 'Speaker'}),
@@ -35,7 +36,7 @@ export const LayoutSwitcher: React.FC<LayoutSwitcherProps> = ({mode, onChange}) 
                     <Tooltip
                         key={btnMode}
                         title={labels[btnMode]}
-                        shortcut={LAYOUT_SHORTCUTS[btnMode]}
+                        shortcut={shortcutsEnabled ? LAYOUT_SHORTCUTS[btnMode] : undefined}
                     >
                         <button
                             type='button'

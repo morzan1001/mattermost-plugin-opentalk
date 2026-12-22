@@ -517,6 +517,15 @@ describe('ExpandedView', () => {
             expect(tooltip).toHaveTextContent('Space');
         });
 
+        it('omits shortcut hints from control tooltips when shortcuts are disabled', () => {
+            localStorage.setItem('opentalk:call-shortcuts:v1', 'false');
+            renderExpanded({});
+            fireEvent.focus(screen.getByTestId('controls-mic'));
+            const tooltip = screen.getByRole('tooltip');
+            expect(tooltip).toHaveTextContent('Unmute microphone');
+            expect(tooltip.querySelector('.ot-tooltip__shortcut')).toBeNull();
+        });
+
         it('renders the participant panel when it is open', () => {
             localStorage.setItem('opentalk:panel-open:v1', 'true');
             renderExpanded({order: ['p1'], byId: {p1: {id: 'p1', displayName: 'Anna'}}});

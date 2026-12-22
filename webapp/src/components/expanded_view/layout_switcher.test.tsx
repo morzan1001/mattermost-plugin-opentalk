@@ -115,3 +115,16 @@ describe('LayoutSwitcher', () => {
         expect(tooltip).toHaveTextContent('2');
     });
 });
+
+it('omits the layout shortcut hint when call shortcuts are disabled', () => {
+    localStorage.setItem('opentalk:call-shortcuts:v1', 'false');
+    try {
+        renderSwitcher('speaker', jest.fn());
+        fireEvent.focus(screen.getByTestId('layout-switcher-grid'));
+        const tooltip = screen.getByRole('tooltip');
+        expect(tooltip).toHaveTextContent('Grid');
+        expect(tooltip.querySelector('.ot-tooltip__shortcut')).toBeNull();
+    } finally {
+        localStorage.removeItem('opentalk:call-shortcuts:v1');
+    }
+});

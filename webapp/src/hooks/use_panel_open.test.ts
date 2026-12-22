@@ -78,3 +78,22 @@ it('keeps a wide-viewport close across narrow cycles', () => {
     setViewportWidth(1200);
     expect(result.current[0]).toBe(false);
 });
+
+it('resets the transient drawer when the view becomes inactive', () => {
+    localStorage.setItem(STORAGE_KEY, 'true');
+    setViewportWidth(600);
+    const {result, rerender} = renderHook(({active}) => usePanelOpen(active), {
+        initialProps: {active: true},
+    });
+    expect(result.current[0]).toBe(false);
+
+    act(() => result.current[1](true));
+    expect(result.current[0]).toBe(true);
+
+    rerender({active: false});
+    expect(result.current[0]).toBe(false);
+
+    rerender({active: true});
+    expect(result.current[0]).toBe(false);
+    expect(localStorage.getItem(STORAGE_KEY)).toBe('true');
+});

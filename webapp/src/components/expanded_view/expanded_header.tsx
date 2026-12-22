@@ -5,7 +5,7 @@ import './component.css';
 
 import {LayoutSwitcher} from './layout_switcher';
 
-import {FULLSCREEN_SHORTCUT, PANEL_SHORTCUT} from '../../hooks/use_call_shortcuts';
+import {FULLSCREEN_SHORTCUT, PANEL_SHORTCUT, useCallShortcutsEnabled} from '../../hooks/use_call_shortcuts';
 import type {LayoutMode} from '../../hooks/use_layout_mode';
 import {useMeetingDuration} from '../../hooks/use_meeting_duration';
 import {useT} from '../../util/i18n';
@@ -25,6 +25,7 @@ export interface ExpandedHeaderProps {
 
 export const ExpandedHeader: React.FC<ExpandedHeaderProps> = ({mode, onModeChange, panelOpen, onTogglePanel, isFullscreen, onToggleFullscreen, titleId}) => {
     const t = useT();
+    const shortcutsEnabled = useCallShortcutsEnabled();
     const channelName = useSelector(selectSessionChannelDisplayName);
     const {participantCount} = useSelector(selectSession);
     const joinedAt = useSelector(selectJoinedAt);
@@ -66,7 +67,7 @@ export const ExpandedHeader: React.FC<ExpandedHeaderProps> = ({mode, onModeChang
 
             <Tooltip
                 title={panelLabel}
-                shortcut={PANEL_SHORTCUT}
+                shortcut={shortcutsEnabled ? PANEL_SHORTCUT : undefined}
             >
                 <button
                     type='button'
@@ -86,7 +87,7 @@ export const ExpandedHeader: React.FC<ExpandedHeaderProps> = ({mode, onModeChang
 
             <Tooltip
                 title={fullscreenLabel}
-                shortcut={FULLSCREEN_SHORTCUT}
+                shortcut={shortcutsEnabled ? FULLSCREEN_SHORTCUT : undefined}
             >
                 <button
                     type='button'

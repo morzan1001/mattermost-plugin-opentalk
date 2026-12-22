@@ -19,9 +19,13 @@ export interface CallShortcutHandlers {
 const SHORTCUTS_STORAGE_KEY = 'opentalk:call-shortcuts:v1';
 
 let settingRevision = 0;
+let memoryOverride: boolean | null = null;
 const settingListeners = new Set<() => void>();
 
 export function isCallShortcutsEnabled(): boolean {
+    if (memoryOverride !== null) {
+        return memoryOverride;
+    }
     try {
         return localStorage.getItem(SHORTCUTS_STORAGE_KEY) !== 'false';
     } catch {
@@ -32,8 +36,9 @@ export function isCallShortcutsEnabled(): boolean {
 export function setCallShortcutsEnabled(enabled: boolean): void {
     try {
         localStorage.setItem(SHORTCUTS_STORAGE_KEY, String(enabled));
+        memoryOverride = null;
     } catch {
-        // Storage may be unavailable - the toggle still applies for this page.
+        memoryOverride = enabled;
     }
     settingRevision += 1;
     settingListeners.forEach((listener) => listener());
@@ -44,6 +49,15 @@ function subscribeSetting(onChange: () => void): () => void {
     return () => {
         settingListeners.delete(onChange);
     };
+}
+
+function useSettingRevision(): number {
+    return useSyncExternalStore(subscribeSetting, () => settingRevision, () => 0);
+}
+
+export function useCallShortcutsEnabled(): boolean {
+    useSettingRevision();
+    return isCallShortcutsEnabled();
 }
 
 function chord(...keys: string[]): TooltipShortcut {
@@ -125,7 +139,7 @@ function runShortcut(e: KeyboardEvent, handlers: CallShortcutHandlers): boolean 
 }
 
 export function useCallShortcuts(enabled: boolean, handlers: CallShortcutHandlers): void {
-    const revision = useSyncExternalStore(subscribeSetting, () => settingRevision, () => 0);
+    const revision = useSettingRevision();
 
     // A ref keeps the listener bound once while still calling the latest handlers.
     // Layout effect: must flush before a keydown, delivered outside React's root, can fire.

@@ -137,6 +137,25 @@ describe('ExpandedHeader', () => {
         expect(screen.getByRole('tooltip')).toHaveTextContent('Full screen');
     });
 
+    it('omits shortcut hints when call shortcuts are disabled', () => {
+        localStorage.setItem('opentalk:call-shortcuts:v1', 'false');
+        try {
+            renderHeader({panelOpen: false, isFullscreen: false});
+            const panel = screen.getByTestId('expanded-header-panel-toggle');
+            fireEvent.focus(panel);
+            expect(screen.getByRole('tooltip')).toHaveTextContent('Show participant list');
+            expect(screen.getByRole('tooltip').querySelector('.ot-tooltip__shortcut')).toBeNull();
+
+            fireEvent.blur(panel);
+            const fullscreen = screen.getByTestId('expanded-header-fullscreen-toggle');
+            fireEvent.focus(fullscreen);
+            expect(screen.getByRole('tooltip')).toHaveTextContent('Full screen');
+            expect(screen.getByRole('tooltip').querySelector('.ot-tooltip__shortcut')).toBeNull();
+        } finally {
+            localStorage.removeItem('opentalk:call-shortcuts:v1');
+        }
+    });
+
     it('toggles the panel and fullscreen through their buttons', () => {
         const onTogglePanel = jest.fn();
         const onToggleFullscreen = jest.fn();

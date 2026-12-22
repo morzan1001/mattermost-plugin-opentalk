@@ -1,7 +1,7 @@
 import type {FocusEvent} from 'react';
 import {useCallback, useEffect, useRef, useState} from 'react';
 
-export interface AutoHideHoldProps {
+interface AutoHideHoldProps {
     onPointerEnter: () => void;
     onPointerLeave: () => void;
     onFocus: (e: FocusEvent<HTMLElement>) => void;
@@ -14,7 +14,7 @@ export function useAutoHide(enabled: boolean, idleMs = 4000): {
 } {
     const [hidden, setHidden] = useState(false);
     const heldRef = useRef(false);
-    const focusedRef = useRef<Set<HTMLElement>>(new Set());
+    const focusHostsRef = useRef<Set<HTMLElement>>(new Set());
     const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
     const clearTimer = useCallback(() => {
@@ -24,17 +24,41 @@ export function useAutoHide(enabled: boolean, idleMs = 4000): {
         }
     }, []);
 
+    const isFocusHeld = useCallback(() => {
+        const active = document.activeElement;
+        if (!active) {
+            return false;
+        }
+        for (const host of focusHostsRef.current) {
+            if (!host.isConnected) {
+                focusHostsRef.current.delete(host);
+                continue;
+            }
+            if (host.contains(active)) {
+                return true;
+            }
+        }
+        return false;
+    }, []);
+
     const arm = useCallback(() => {
         clearTimer();
-        if (!enabled || heldRef.current || focusedRef.current.size > 0) {
+        if (!enabled || heldRef.current) {
             return;
         }
-        timerRef.current = setTimeout(() => {
-            if (focusedRef.current.size === 0) {
-                setHidden(true);
+        const tick = (): void => {
+            timerRef.current = null;
+            if (heldRef.current) {
+                return;
             }
-        }, idleMs);
-    }, [enabled, idleMs, clearTimer]);
+            if (isFocusHeld()) {
+                timerRef.current = setTimeout(tick, idleMs);
+                return;
+            }
+            setHidden(true);
+        };
+        timerRef.current = setTimeout(tick, idleMs);
+    }, [enabled, idleMs, clearTimer, isFocusHeld]);
 
     useEffect(() => {
         if (!enabled) {
@@ -63,10 +87,10 @@ export function useAutoHide(enabled: boolean, idleMs = 4000): {
         if (!enabled) {
             return undefined;
         }
-        const focused = focusedRef.current;
+        const focusHosts = focusHostsRef.current;
         return () => {
             heldRef.current = false;
-            focused.clear();
+            focusHosts.clear();
             setHidden(false);
         };
     }, [enabled]);
@@ -84,16 +108,16 @@ export function useAutoHide(enabled: boolean, idleMs = 4000): {
 
     // A focused control must never fade out; blur to outside the chrome restarts the idle timer.
     const onFocus = useCallback((e: FocusEvent<HTMLElement>) => {
-        focusedRef.current.add(e.currentTarget);
-        clearTimer();
+        focusHostsRef.current.add(e.currentTarget);
         setHidden(false);
-    }, [clearTimer]);
+        arm();
+    }, [arm]);
 
     const onBlur = useCallback((e: FocusEvent<HTMLElement>) => {
         if (e.relatedTarget && e.currentTarget.contains(e.relatedTarget as Node)) {
             return;
         }
-        focusedRef.current.delete(e.currentTarget);
+        focusHostsRef.current.delete(e.currentTarget);
         arm();
     }, [arm]);
 
