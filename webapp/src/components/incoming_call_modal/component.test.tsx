@@ -426,7 +426,7 @@ describe('IncomingCallModal', () => {
             expect(screen.getByTestId('ring-card-ring')).toHaveTextContent('Alice Tester is calling…');
         });
 
-        it('announces an older call that expires while it waits', async () => {
+        it('announces an older call that expires while it waits, keeping the top call ringing', async () => {
             jest.useFakeTimers();
             const now = Date.now();
             const store = twoRingStore(
@@ -434,6 +434,9 @@ describe('IncomingCallModal', () => {
                 makeCall({channelID: 'ch-2', roomID: 'room-2', hostUserID: 'host-user-2', hostName: 'Bob Later', receivedAt: now}),
             );
             renderStack(store);
+            const {start, stop} = useRingtoneMock();
+            expect(start).toHaveBeenCalledTimes(1);
+            expect(start).toHaveBeenLastCalledWith(expect.objectContaining({hostName: 'Bob Later'}));
 
             await act(async () => {
                 jest.advanceTimersByTime(1000);
@@ -442,6 +445,51 @@ describe('IncomingCallModal', () => {
             expect(dismissIncomingCall).toHaveBeenCalledWith('ch-1', 'room-1', 'timeout');
             expect(announceSpy).toHaveBeenCalledWith('Missed call from Alice Tester');
             expect(screen.getByTestId('ring-card-ring')).toHaveTextContent('Bob Later is calling…');
+            expect(stop).not.toHaveBeenCalled();
+            expect(start).toHaveBeenCalledTimes(1);
+        });
+
+        it('keeps the top call ringing when the condensed call is declined', async () => {
+            const now = Date.now();
+            const store = twoRingStore(
+                makeCall({channelID: 'ch-1', roomID: 'room-1', hostName: 'Alice Tester', receivedAt: now - 5000}),
+                makeCall({channelID: 'ch-2', roomID: 'room-2', hostUserID: 'host-user-2', hostName: 'Bob Later', receivedAt: now}),
+            );
+            renderStack(store);
+            const {start, stop} = useRingtoneMock();
+            expect(start).toHaveBeenCalledTimes(1);
+
+            await act(async () => {
+                fireEvent.click(screen.getByRole('button', {name: 'Decline: Alice Tester'}));
+            });
+
+            expect(dismissIncomingCall).toHaveBeenCalledWith('ch-1', 'room-1', 'declined');
+            expect(screen.queryByTestId('ring-card-condensed')).not.toBeInTheDocument();
+            expect(screen.getByTestId('ring-card-ring')).toHaveTextContent('Bob Later is calling…');
+            expect(stop).not.toHaveBeenCalled();
+            expect(start).toHaveBeenCalledTimes(1);
+        });
+
+        it('keeps the top call ringing when a condensed Accept fails', async () => {
+            const now = Date.now();
+            const store = twoRingStore(
+                makeCall({channelID: 'ch-1', roomID: 'room-1', hostName: 'Alice Tester', receivedAt: now - 5000}),
+                makeCall({channelID: 'ch-2', roomID: 'room-2', hostUserID: 'host-user-2', hostName: 'Bob Later', receivedAt: now}),
+            );
+            (startConferenceConnection as jest.Mock).mockResolvedValue(undefined);
+            renderStack(store);
+            const {start, stop} = useRingtoneMock();
+            expect(start).toHaveBeenCalledTimes(1);
+
+            await act(async () => {
+                fireEvent.click(screen.getByRole('button', {name: 'Accept: Alice Tester'}));
+            });
+
+            expect(startConferenceConnection).toHaveBeenCalledWith('room-1', 'ch-1', 'tester', expect.any(Object));
+            expect(screen.getByTestId('ring-card-ring')).toHaveTextContent('Bob Later is calling…');
+            expect(screen.getByRole('button', {name: 'Accept: Alice Tester'})).toBeEnabled();
+            expect(stop).not.toHaveBeenCalled();
+            expect(start).toHaveBeenCalledTimes(1);
         });
     });
 

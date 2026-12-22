@@ -28,9 +28,9 @@ import {Icon} from '../ui/icon';
 import {announce} from '../ui/live_region';
 import {Tooltip} from '../ui/tooltip';
 
-export type RingStackVariant = 'ring' | 'switch';
+type RingStackVariant = 'ring' | 'switch';
 
-export function callKey(call: IncomingCall): string {
+function callKey(call: IncomingCall): string {
     return `${call.channelID}:${call.roomID}:${call.receivedAt}`;
 }
 
@@ -65,7 +65,7 @@ function CallerAvatar({call, small}: {call: IncomingCall; small: boolean}): Reac
         return (
             <span
                 className='ot-ring-card__initials'
-                style={{width: size, height: size, fontSize: small ? 11 : 14}}
+                style={{width: size, height: size}}
                 data-testid='incoming-call-initials'
                 aria-hidden='true'
             >
@@ -316,7 +316,7 @@ export function RingStack({variant, calls, busyKey, onAccept, onDecline}: RingSt
     );
 }
 
-export interface RingPrompt {
+interface RingPrompt {
     busyKey: string | null;
     onAccept: (call: IncomingCall) => void;
     onDecline: (call: IncomingCall) => void;
@@ -342,6 +342,7 @@ export function useRingPrompt(variant: RingStackVariant, calls: IncomingCall[], 
     const topName = top?.hostName;
     const answered = top?.answered === true;
 
+    // Only the top call rings; acting on a condensed call must not silence it.
     useEffect(() => {
         if (!top || !topKey || answered) {
             return undefined;
@@ -372,7 +373,6 @@ export function useRingPrompt(variant: RingStackVariant, calls: IncomingCall[], 
 
     const dismiss = async (call: IncomingCall, reason: DismissReason) => {
         setBusyKey(callKey(call));
-        ringtone.stop();
         dispatch(incomingCallDismissed({channelID: call.channelID}));
         try {
             await dismissIncomingCall(call.channelID, call.roomID, reason);
@@ -394,7 +394,10 @@ export function useRingPrompt(variant: RingStackVariant, calls: IncomingCall[], 
     useRingDeadlines(calls, active, (call) => {
         const key = callKey(call);
         const current = latestCalls.current.find((c) => callKey(c) === key);
-        if (current?.answered) {
+        if (!current) {
+            return;
+        }
+        if (current.answered) {
             dispatch(incomingCallCleared({channelID: call.channelID, roomID: call.roomID}));
             return;
         }
@@ -406,7 +409,6 @@ export function useRingPrompt(variant: RingStackVariant, calls: IncomingCall[], 
         const key = callKey(call);
         setBusyKey(key);
         dispatch(incomingCallAnswered({channelID: call.channelID, roomID: call.roomID}));
-        ringtone.stop();
         const displayName = selectCurrentDisplayName(store.getState());
         if (variant === 'ring') {
             await startConferenceConnection(call.roomID, call.channelID, displayName, store);
