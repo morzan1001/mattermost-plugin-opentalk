@@ -5,13 +5,14 @@ import {createStore} from 'redux';
 import NoticeStack from './component';
 
 import {PLUGIN_STATE_KEY} from '../../util/selectors';
+import {setChannelToastHosted} from '../channel_call_toast/slot';
 
 function renderStack() {
     const store = createStore(() => ({
         entities: {users: {currentUserId: 'u1'}, channels: {currentChannelId: 'ch-1', channels: {'ch-1': {type: 'O'}}}},
         [PLUGIN_STATE_KEY]: {
             session: {status: 'connected', audioBlocked: true},
-            notice: {message: 'Could not join the meeting', kind: 'error', seq: 1},
+            notice: {message: 'Could not join the call', kind: 'error', seq: 1},
             activeMeetings: {byChannelID: {'ch-1': {channelID: 'ch-1', roomID: 'r', hostUserID: 'h', hostName: 'Bob', receivedAt: 1}}},
         },
     }));
@@ -22,19 +23,88 @@ function renderStack() {
     );
 }
 
+function rect(left: number, width: number): DOMRect {
+    return {
+        left,
+        width,
+        right: left + width,
+        top: 0,
+        height: 0,
+        bottom: 0,
+        x: left,
+        y: 0,
+        toJSON: () => ({}),
+    } as DOMRect;
+}
+
+function addColumnElement(id: string, bounds: DOMRect): HTMLDivElement {
+    const el = document.createElement('div');
+    el.id = id;
+    el.getBoundingClientRect = () => bounds;
+    document.body.appendChild(el);
+    return el;
+}
+
 describe('NoticeStack', () => {
-    afterEach(() => {
-        Object.defineProperty(document, 'fullscreenElement', {configurable: true, get: () => null});
+    beforeEach(() => {
+        setChannelToastHosted(false);
     });
 
-    it('stacks the notice, the audio prompt and the channel toast in one column', () => {
+    afterEach(() => {
+        Object.defineProperty(document, 'fullscreenElement', {configurable: true, get: () => null});
+        document.getElementById('channel_view')?.remove();
+        document.getElementById('sidebar-right')?.remove();
+    });
+
+    it('stacks the notice, the audio prompt and the fallback toast in one column below the header', () => {
         renderStack();
 
         const stack = screen.getByTestId('opentalk-notice-stack');
-        expect(stack).toHaveClass('ot-z-widget');
+        expect(stack).toHaveClass('ot-notice-stack', 'ot-surface', 'ot-z-widget');
         expect(stack).toContainElement(screen.getByTestId('opentalk-notice-banner'));
         expect(stack).toContainElement(screen.getByTestId('opentalk-enable-audio'));
         expect(stack).toContainElement(screen.getByTestId('channel-call-toast'));
+        expect(screen.getByTestId('channel-call-toast')).toHaveClass('ot-channel-toast--inline');
+    });
+
+    it('leaves the channel toast to Mattermost\'s post-list slot when it is hosted there', () => {
+        setChannelToastHosted(true);
+        renderStack();
+
+        const stack = screen.getByTestId('opentalk-notice-stack');
+        expect(stack).not.toContainElement(screen.queryByTestId('channel-call-toast'));
+        expect(stack).toContainElement(screen.getByTestId('opentalk-notice-banner'));
+        expect(stack).toContainElement(screen.getByTestId('opentalk-enable-audio'));
+    });
+
+    it('centres across the window when no channel column is mounted', () => {
+        renderStack();
+
+        const stack = screen.getByTestId('opentalk-notice-stack');
+        expect(stack.style.left).toBe('0px');
+        expect(stack.style.right).toBe('0px');
+    });
+
+    it('stays inside the channel column and clear of an open RHS', () => {
+        const view = addColumnElement('channel_view', rect(240, 800));
+        const rhs = addColumnElement('sidebar-right', rect(640, 400));
+        renderStack();
+
+        const stack = screen.getByTestId('opentalk-notice-stack');
+        expect(stack.style.left).toBe('240px');
+        expect(stack.style.width).toBe('400px');
+        expect(view).toBeInTheDocument();
+        expect(rhs).toBeInTheDocument();
+    });
+
+    it('keeps the full channel column when the RHS sits beside it as its own column', () => {
+        addColumnElement('channel_view', rect(240, 800));
+        addColumnElement('sidebar-right', rect(1040, 400));
+        renderStack();
+
+        const stack = screen.getByTestId('opentalk-notice-stack');
+        expect(stack.style.left).toBe('240px');
+        expect(stack.style.width).toBe('800px');
     });
 
     it('moves into the fullscreen call view, which hides everything else', () => {

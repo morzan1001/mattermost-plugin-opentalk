@@ -1,0 +1,23 @@
+.ot-notice-stack {
+    position: fixed;
+    /* Global header 44px plus the 56px channel header, then an 8px gap. */
+    top: calc(44px + 56px + 8px);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: var(--ot-space-2);
+    box-sizing: border-box;
+    padding: 0 var(--ot-space-4);
+    pointer-events: none;
+}
+
+.ot-notice-stack > * {
+    max-width: min(560px, 100%);
+}
+
+@media screen and (max-width: 768px) {
+    .ot-notice-stack {
+        /* Mobile layout has only the 44px channel header. */
+        top: 52px;
+    }
+}

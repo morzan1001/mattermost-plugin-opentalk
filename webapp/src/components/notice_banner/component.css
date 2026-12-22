@@ -1,0 +1,40 @@
+/* Compass SectionNotice: radius 4, info/danger tint, padding 12, 14/20 600 title. */
+.ot-notice-banner {
+    display: flex;
+    align-items: center;
+    gap: var(--ot-space-3);
+    box-sizing: border-box;
+    width: 100%;
+    padding: var(--ot-space-3);
+    border: 1px solid transparent;
+    border-radius: var(--ot-radius-s);
+    background-color: var(--ot-surface);
+    color: var(--ot-text);
+    box-shadow: var(--ot-shadow-widget);
+    font-family: var(--ot-font-family-body);
+    font-size: var(--ot-font-size-14);
+    line-height: var(--ot-line-height-20);
+    pointer-events: auto;
+}
+
+.ot-notice-banner--info {
+    border-color: rgba(var(--semantic-color-info, 93, 137, 234), 0.16);
+    background-image: linear-gradient(rgba(var(--semantic-color-info, 93, 137, 234), 0.04), rgba(var(--semantic-color-info, 93, 137, 234), 0.04));
+}
+
+.ot-notice-banner--error {
+    border-color: rgba(var(--semantic-color-danger, 210, 75, 78), 0.16);
+    background-image: linear-gradient(rgba(var(--semantic-color-danger, 210, 75, 78), 0.04), rgba(var(--semantic-color-danger, 210, 75, 78), 0.04));
+}
+
+.ot-notice-banner__message {
+    flex: 1 1 auto;
+    min-width: 0;
+    font-weight: 600;
+    overflow-wrap: anywhere;
+}
+
+.ot-notice-banner .btn {
+    flex-shrink: 0;
+    white-space: nowrap;
+}
