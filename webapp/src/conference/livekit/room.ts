@@ -42,6 +42,8 @@ const FINAL_DISCONNECT_REASONS = new Set<DisconnectReason>([
     DisconnectReason.PARTICIPANT_REMOVED,
     DisconnectReason.ROOM_DELETED,
     DisconnectReason.ROOM_CLOSED,
+    DisconnectReason.USER_REJECTED,
+    DisconnectReason.USER_UNAVAILABLE,
 ]);
 
 // The roomserver builds LiveKit identities as "<participant_id>:<connection_id>";
