@@ -1,0 +1,162 @@
+.ot-root,
+.ot-surface,
+.ot-dialog {
+    font-family: var(--ot-font-family-body);
+}
+
+/* Compass glyphs carry a .2em margin that plugin layout spacing would double. */
+:is(.ot-root, .ot-surface, .ot-dialog) .icon::before {
+    margin: 0;
+}
+
+.ot-sr-only {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    margin: -1px;
+    overflow: hidden;
+    clip: rect(0, 0, 0, 0);
+    clip-path: inset(50%);
+    white-space: nowrap;
+    border: 0;
+}
+
+/* Mattermost's *:focus{outline:none} and .btn{outline:none !important} need an !important override. */
+:is(.ot-root, .ot-surface, .ot-dialog) :focus-visible,
+.ot-focusable:focus-visible {
+    outline-style: solid !important;
+    outline-width: var(--ot-focus-width) !important;
+    outline-color: var(--ot-focus-color) !important;
+    outline-offset: var(--ot-focus-offset);
+}
+
+:is(.ot-root, .ot-surface, .ot-dialog) .btn-danger:focus-visible,
+:is(.ot-root, .ot-surface, .ot-dialog) .btn-tertiary.btn-danger:focus-visible,
+.ot-focusable--danger:focus-visible {
+    outline-color: var(--ot-focus-color-danger) !important;
+}
+
+.ot-z-expanded {
+    z-index: var(--ot-z-expanded);
+}
+
+.ot-z-widget {
+    z-index: var(--ot-z-widget);
+}
+
+.ot-z-ring {
+    z-index: var(--ot-z-ring);
+}
+
+.ot-z-backdrop {
+    z-index: var(--ot-z-backdrop);
+}
+
+.ot-z-dialog {
+    z-index: var(--ot-z-dialog);
+}
+
+.ot-z-menu {
+    z-index: var(--ot-z-menu);
+}
+
+.ot-z-tooltip {
+    z-index: var(--ot-z-tooltip);
+}
+
+.ot-z-switch-dialog {
+    z-index: var(--ot-z-switch-dialog);
+}
+
+:is(.ot-root, .ot-surface, .ot-dialog) .btn.btn-primary:not(:disabled) {
+    background-color: var(--ot-accent-primary-bg);
+}
+
+:is(.ot-root, .ot-surface, .ot-dialog) .btn.btn-primary:not(:disabled):hover {
+    background-color: var(--ot-accent-primary-bg-hover);
+}
+
+:is(.ot-root, .ot-surface, .ot-dialog) .btn.btn-primary:not(:disabled):active,
+:is(.ot-root, .ot-surface, .ot-dialog) .btn.btn-primary:not(:disabled):focus {
+    background-color: var(--ot-accent-primary-bg-active);
+}
+
+:is(.ot-root, .ot-surface, .ot-dialog) .btn.btn-secondary:not(.btn-danger),
+:is(.ot-root, .ot-surface, .ot-dialog) .btn.btn-tertiary:not(.btn-danger),
+:is(.ot-root, .ot-surface, .ot-dialog) .btn.btn-quaternary:not(.btn-danger) {
+    color: var(--ot-accent-text);
+}
+
+:is(.ot-root, .ot-surface, .ot-dialog) .btn.btn-danger:not(.btn-tertiary):not(.btn-secondary):not(:disabled) {
+    background: var(--ot-accent-danger-bg);
+}
+
+:is(.ot-root, .ot-surface, .ot-dialog) .btn.btn-danger:not(.btn-tertiary):not(.btn-secondary):not(:disabled):hover {
+    background: var(--ot-accent-danger-bg-hover);
+}
+
+:is(.ot-root, .ot-surface, .ot-dialog) .btn.btn-danger:not(.btn-tertiary):not(.btn-secondary):not(:disabled):active,
+:is(.ot-root, .ot-surface, .ot-dialog) .btn.btn-danger:not(.btn-tertiary):not(.btn-secondary):not(:disabled):focus {
+    background: var(--ot-accent-danger-bg-active);
+}
+
+:is(.ot-root, .ot-surface, .ot-dialog) .btn.btn-tertiary.btn-danger,
+:is(.ot-root, .ot-surface, .ot-dialog) .btn.btn-tertiary.btn-danger:hover,
+:is(.ot-root, .ot-surface, .ot-dialog) .btn.btn-tertiary.btn-danger:active,
+:is(.ot-root, .ot-surface, .ot-dialog) .btn.btn-tertiary.btn-danger:focus {
+    color: var(--ot-accent-danger-text);
+}
+
+:is(.ot-root, .ot-surface, .ot-dialog) .form-control,
+.form-control.ot-form-control,
+.ot-form-control {
+    height: 40px;
+    min-height: 40px;
+    box-sizing: border-box;
+    padding: 0 12px;
+    border: var(--border-default);
+    border-radius: var(--ot-radius-s);
+    background-color: var(--ot-surface);
+    color: var(--ot-text);
+    box-shadow: none;
+    font-family: inherit;
+    font-size: var(--ot-font-size-14);
+}
+
+:is(.ot-root, .ot-surface, .ot-dialog) .form-control:hover:not(:disabled),
+.form-control.ot-form-control:hover:not(:disabled),
+.ot-form-control:hover:not(:disabled) {
+    border-color: var(--ot-border-strong-color);
+}
+
+:is(.ot-root, .ot-surface, .ot-dialog) .form-control:focus,
+.form-control.ot-form-control:focus,
+.ot-form-control:focus {
+    border-color: var(--ot-focus-color);
+    box-shadow: 0 0 0 1px var(--ot-focus-color);
+}
+
+:is(.ot-root, .ot-surface, .ot-dialog) .form-control:disabled,
+.form-control.ot-form-control:disabled,
+.ot-form-control:disabled {
+    background-color: var(--ot-hover-bg);
+    color: var(--ot-text-disabled);
+    cursor: not-allowed;
+}
+
+@media (prefers-reduced-motion: reduce) {
+    :root {
+        --ot-duration-quick: 0ms;
+        --ot-duration-moderate: 0ms;
+    }
+
+    :is(.ot-root, .ot-surface, .ot-dialog) *,
+    :is(.ot-root, .ot-surface, .ot-dialog) *::before,
+    :is(.ot-root, .ot-surface, .ot-dialog) *::after {
+        animation-duration: 0.01ms !important;
+        animation-iteration-count: 1 !important;
+        transition-duration: 0.01ms !important;
+        scroll-behavior: auto !important;
+    }
+}
