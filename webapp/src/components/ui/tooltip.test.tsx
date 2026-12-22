@@ -1,7 +1,9 @@
 import {act, fireEvent, render, screen} from '@testing-library/react';
+import type {ReactElement} from 'react';
 
-import {Tooltip} from './tooltip';
+import {HostTooltipScope, Tooltip} from './tooltip';
 
+import {useEscapeLayer} from '../../hooks/use_escape_layer';
 import type {WithTooltipProps} from '../../types/mattermost-webapp';
 
 function clearHost(): void {
@@ -44,6 +46,29 @@ describe('Tooltip', () => {
         expect(received[0].isVertical).toBe(true);
         expect(received[0].forcedPlacement).toBe('bottom');
         expect(received[0].disabled).toBe(false);
+    });
+
+    it('uses the fallback tooltip inside a scope that disallows the host tooltip', () => {
+        const received: WithTooltipProps[] = [];
+        function HostWithTooltip(props: WithTooltipProps) {
+            received.push(props);
+            return <div data-testid='host-tooltip'>{props.children}</div>;
+        }
+        window.WebappUtils = {components: {WithTooltip: HostWithTooltip}};
+
+        render(
+            <HostTooltipScope allowHost={false}>
+                <Tooltip title='Mute'>
+                    <button type='button'>{'Mic'}</button>
+                </Tooltip>
+            </HostTooltipScope>,
+        );
+
+        expect(received).toHaveLength(0);
+        expect(screen.queryByTestId('host-tooltip')).not.toBeInTheDocument();
+
+        fireEvent.focus(screen.getByRole('button', {name: 'Mic'}));
+        expect(screen.getByRole('tooltip')).toHaveTextContent('Mute');
     });
 
     it('uses the fullscreen-aware fallback inside the fullscreen element, even when the host tooltip exists', () => {
@@ -129,9 +154,30 @@ describe('Tooltip', () => {
         fireEvent.keyDown(button, {key: 'Escape'});
         expect(screen.queryByRole('tooltip')).not.toBeInTheDocument();
 
-        // Escape closed only the tooltip, not the overlay underneath.
-        expect(windowKeydown).not.toHaveBeenCalled();
+        expect(windowKeydown).toHaveBeenCalledTimes(1);
         window.removeEventListener('keydown', windowKeydown);
+    });
+
+    it('closes the tooltip and the Escape layer underneath on one Escape', () => {
+        const onEscape = jest.fn();
+        function TooltipInLayer(): ReactElement {
+            useEscapeLayer(true, onEscape);
+            return (
+                <Tooltip title='Mute'>
+                    <button type='button'>{'Mic'}</button>
+                </Tooltip>
+            );
+        }
+
+        render(<TooltipInLayer/>);
+        const button = screen.getByRole('button', {name: 'Mic'});
+        fireEvent.focus(button);
+        expect(screen.getByRole('tooltip')).toBeInTheDocument();
+
+        fireEvent.keyDown(button, {key: 'Escape'});
+
+        expect(screen.queryByRole('tooltip')).not.toBeInTheDocument();
+        expect(onEscape).toHaveBeenCalledTimes(1);
     });
 
     it('opens after the hover delay and closes when the pointer leaves', () => {
