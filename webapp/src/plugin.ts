@@ -15,6 +15,7 @@ import {
     leaveEndedMeeting,
     debugState,
 } from './conference/controller';
+import {handleCallJoinRequest, type CallJoinRequest} from './conference/join_request';
 import manifest from './manifest';
 import {mountSessionRoot, registerCallHostComponents} from './root';
 import reducer from './store/reducer';
@@ -103,6 +104,10 @@ interface IncomingCallDismissedMessage {
         room_id: string;
         mm_user_id: string;
     };
+}
+
+interface CallJoinRequestMessage {
+    data: CallJoinRequest;
 }
 
 // Only the copy addressed to the removed user (broadcast.user_id) carries data.channel_id.
@@ -234,6 +239,12 @@ export default class Plugin {
                 if (msg.data.mm_user_id === selectCurrentUserId(store.getState())) {
                     store.dispatch(incomingCallCleared({channelID: msg.data.channel_id, roomID: msg.data.room_id}));
                 }
+            },
+        );
+        registry.registerWebSocketEventHandler(
+            `custom_${pluginId}_call_join_request`,
+            (msg: CallJoinRequestMessage) => {
+                handleCallJoinRequest(msg.data, store);
             },
         );
         registerOpenTalkUserSettings(registry);

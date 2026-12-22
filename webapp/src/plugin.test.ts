@@ -12,6 +12,10 @@ jest.mock('./conference/controller', () => ({
     activeConferenceRoomID: jest.fn(),
 }));
 
+jest.mock('./conference/join_request', () => ({
+    handleCallJoinRequest: jest.fn(() => Promise.resolve()),
+}));
+
 jest.mock('./root', () => ({
     mountSessionRoot: jest.fn(),
     registerCallHostComponents: jest.fn(),
@@ -25,6 +29,7 @@ import type {GlobalState} from '@mattermost/types/store';
 import {getActiveMeeting, getConnectionStatus} from './client/rest';
 import KeycloakClientExport from './components/keycloak_client_export/component';
 import {activeConferenceChannelID, activeConferenceRoomID, leaveActiveConference, leaveEndedMeeting} from './conference/controller';
+import {handleCallJoinRequest} from './conference/join_request';
 import manifest from './manifest';
 import Plugin from './plugin';
 import {mountSessionRoot, registerCallHostComponents} from './root';
@@ -177,6 +182,16 @@ describe('Plugin', () => {
             `custom_${pluginId}_user_connected_state`,
             expect.any(Function),
         );
+    });
+
+    it('hands call_join_request messages to the in-app join handler', () => {
+        const s = setup();
+        const handler = wsHandler(s, 'call_join_request');
+        const data = {channel_id: 'ch-1', room_id: 'room-1', action: 'join' as const};
+
+        handler({data});
+
+        expect(handleCallJoinRequest).toHaveBeenCalledWith(data, s.store);
     });
 
     it('ws-event-handler dispatches setConnected on incoming message', () => {

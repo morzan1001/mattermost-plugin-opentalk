@@ -195,6 +195,7 @@ import {
     retryFailedConference,
     _reset,
 } from './controller';
+import {joinRequestedConference} from './join_request';
 import {isElectron, getDesktopSources, captureDesktopStream} from './livekit/desktop_capturer';
 import {getMuteOnJoin} from './livekit/devices';
 import {pickScreenSource} from './livekit/screen_picker';
@@ -1708,6 +1709,89 @@ describe('leaveActiveConference', () => {
 
         expect(clientRef.leave).toHaveBeenCalled();
         expect(jest.getTimerCount()).toBe(0);
+    });
+});
+
+describe('joinRequestedConference', () => {
+    let focus: jest.SpyInstance;
+
+    beforeEach(() => {
+        focus = jest.spyOn(window, 'focus').mockImplementation(() => {});
+    });
+
+    afterEach(() => {
+        focus.mockRestore();
+    });
+
+    function requestStore() {
+        dispatched = [];
+        const initial = sessionReducer(undefined as never, {type: '@@INIT'}) as unknown as Record<string, unknown>;
+        const state = {
+            entities: {users: {currentUserId: 'u1', profiles: {u1: {username: 'Alice'}}}},
+            [PLUGIN_KEY]: {session: initial},
+        };
+        return createStore(
+            // eslint-disable-next-line @typescript-eslint/no-explicit-any
+            (current: any = state, action: AnyAction) => {
+                dispatched.push(action);
+                if (!action.type.startsWith('opentalk/session/')) {
+                    return current;
+                }
+                return {...current, [PLUGIN_KEY]: {...current[PLUGIN_KEY], session: sessionReducer(current[PLUGIN_KEY].session, action)}};
+            },
+        );
+    }
+
+    async function inCall() {
+        const store = requestStore();
+        startConferenceConnection('room-1', 'ch-1', 'Alice', store);
+        await Promise.resolve();
+        c().trigger('connected', joinedEvent());
+        await Promise.resolve();
+        return store;
+    }
+
+    it('joins and focuses the window when idle', async () => {
+        const store = requestStore();
+
+        await joinRequestedConference('room-1', 'ch-1', store);
+
+        expect(focus).toHaveBeenCalled();
+        expect(c().connect).toHaveBeenCalledWith('room-1', 'ch-1', 'Alice', 'device-secret-xyz', undefined);
+    });
+
+    it('only focuses the window when already in the requested room', async () => {
+        const store = await inCall();
+        const current = c();
+
+        await joinRequestedConference('room-1', 'ch-1', store);
+
+        expect(focus).toHaveBeenCalled();
+        expect(c()).toBe(current);
+        expect(current.connect).toHaveBeenCalledTimes(1);
+        expect(joinMeeting).not.toHaveBeenCalled();
+    });
+
+    it('switches when the user is in another call', async () => {
+        const store = await inCall();
+        const current = c();
+
+        await joinRequestedConference('room-2', 'ch-2', store);
+
+        expect(focus).toHaveBeenCalled();
+        expect(joinMeeting).toHaveBeenCalledWith('room-2', 'ch-2', 'device-secret-xyz');
+        expect(c()).not.toBe(current);
+        expect(c().connect).toHaveBeenCalledWith('room-2', 'ch-2', 'Alice', 'device-secret-xyz', 'wss://ot.example/v1/signaling/switch-tok');
+    });
+
+    it('surfaces a join failure through the existing notice', async () => {
+        const store = requestStore();
+        helpers.reg.clientConnectFactory = () => Promise.reject(new SignalingError('could not connect to the signaling server'));
+
+        await joinRequestedConference('room-1', 'ch-1', store);
+
+        expect(focus).toHaveBeenCalled();
+        expect(dispatched.filter((a) => a.type === 'opentalk/notice/set').map((a) => a.payload.message)).toEqual(['Could not join the call: The connection to OpenTalk failed']);
     });
 });
 
