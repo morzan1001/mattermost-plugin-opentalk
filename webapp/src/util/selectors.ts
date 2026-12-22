@@ -2,7 +2,7 @@ import {capturesVideo} from '../conference/signaling/modules/consent';
 import manifest from '../manifest';
 import {isConsentPending, type ConsentSliceState} from '../store/slice_consent';
 import {incomingCallDeadline, type IncomingCall} from '../store/slice_incoming_calls';
-import {REJOIN_MAX_ATTEMPTS, type ReconnectFailure} from '../store/slice_session';
+import {OUTGOING_CALL_RING_MS, REJOIN_MAX_ATTEMPTS, type DirectCallOutcomeState, type KickedFrom, type ReconnectFailure} from '../store/slice_session';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type AnyState = any;
@@ -210,6 +210,61 @@ export function selectRingPromptShown(state: AnyState): boolean {
     return call !== null && (selectSessionStatus(state) === 'idle' || call.channelID !== selectChannelID(state));
 }
 
+// Moderation and direct-call state
+
+export function selectKickedFrom(state: AnyState): KickedFrom | null {
+    return (state?.[stateKey]?.session?.kickedFrom ?? null) as KickedFrom | null;
+}
+
+// The kick that belongs to this meeting, while the meeting is still the same room.
+export function selectKickedFromRoom(state: AnyState, channelID: string, roomID: string): KickedFrom | null {
+    const kicked = selectKickedFrom(state);
+    return kicked && kicked.channelID === channelID && kicked.roomID === roomID ? kicked : null;
+}
+
+export function selectOutgoingRingStartedAt(state: AnyState): number | undefined {
+    return state?.[stateKey]?.session?.outgoingRingStartedAt as number | undefined;
+}
+
+export function selectOutgoingRingDeadlineAt(state: AnyState): number | undefined {
+    const startedAt = selectOutgoingRingStartedAt(state);
+    return startedAt === undefined ? undefined : startedAt + OUTGOING_CALL_RING_MS;
+}
+
+export function selectIsOutgoingCallRinging(state: AnyState): boolean {
+    return selectSessionStatus(state) === 'connected' && selectOutgoingRingStartedAt(state) !== undefined;
+}
+
+// Names of the people a DM or GM call rings, derived from the channel's members.
+export function selectOutgoingCallRecipientNames(state: AnyState): string[] {
+    const channel = channelEntity(state, selectChannelID(state));
+    if (!channel) {
+        return [];
+    }
+    const me = selectCurrentUserId(state);
+    if (channel.type === 'D') {
+        const other = channel.name?.split('__').find((id) => id !== me);
+        const name = other ? selectUserDisplayName(state, other) : undefined;
+        return name ? [name] : [];
+    }
+    if (channel.type === 'G') {
+        const members = state?.entities?.channels?.membersInChannel?.[channel.id ?? ''] ?? {};
+        const names = Object.keys(members).
+            filter((id) => id !== me).
+            map((id) => selectUserDisplayName(state, id)).
+            filter((name): name is string => Boolean(name));
+        if (names.length > 0) {
+            return names;
+        }
+        return channel.display_name ? [channel.display_name] : [];
+    }
+    return [];
+}
+
+export function selectDirectCallOutcome(state: AnyState): DirectCallOutcomeState | null {
+    return (state?.[stateKey]?.session?.directCallOutcome ?? null) as DirectCallOutcomeState | null;
+}
+
 // OAuth slice
 
 export function selectOAuthConnection(state: AnyState): import('../store/slice_oauth').OAuthConnection {
@@ -297,6 +352,27 @@ interface ChannelEntity {
 
 function channelEntity(state: AnyState, channelId: string | undefined): ChannelEntity | undefined {
     return channelId ? state?.entities?.channels?.channels?.[channelId] : undefined;
+}
+
+interface ProfileEntity {
+    nickname?: string;
+    first_name?: string;
+    last_name?: string;
+    username?: string;
+}
+
+// Display name of a user profile: nickname > first and last name > username.
+export function selectUserDisplayName(state: AnyState, userID: string): string | undefined {
+    const profile = state?.entities?.users?.profiles?.[userID] as ProfileEntity | undefined;
+    if (!profile) {
+        return undefined;
+    }
+    const nick = (profile.nickname ?? '').trim();
+    if (nick) {
+        return nick;
+    }
+    const full = `${profile.first_name ?? ''} ${profile.last_name ?? ''}`.trim();
+    return full || profile.username || undefined;
 }
 
 export function selectChannel(state: AnyState, channelId: string | undefined): ChannelEntity | undefined {

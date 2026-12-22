@@ -206,7 +206,7 @@ import pluginReducer from '../store/reducer';
 import {activeMeetingStarted} from '../store/slice_active_meetings';
 import {incomingCallReceived, INCOMING_CALL_FRESHNESS_MS} from '../store/slice_incoming_calls';
 import {sessionReducer, setAudioBlocked, setCamEnabled, setExpanded, setPinnedParticipant, setScreenSharePermitted} from '../store/slice_session';
-import {selectActiveMeetingsByChannelID, selectIncomingCallsByChannelID, selectReconnect, selectReconnectFailed, selectSession} from '../util/selectors';
+import {selectActiveMeetingsByChannelID, selectDirectCallOutcome, selectIncomingCallsByChannelID, selectIsOutgoingCallRinging, selectKickedFrom, selectReconnect, selectReconnectFailed, selectSession} from '../util/selectors';
 
 const helpers = require('./controller.test.helpers');
 
@@ -2783,6 +2783,95 @@ describe('resumeRemoteAudio', () => {
 
         expect(lkRoom().startAudio).toHaveBeenCalledTimes(1);
         expect(selectSession(store.getState()).audioBlocked).toBe(false);
+    });
+});
+
+describe('initiator end and kick state', () => {
+    it('shows no second notice when the initiator ends the call and OpenTalk closes it in-band', async () => {
+        const store = makeTestStoreWithSession({channelID: 'ch-end', roomID: 'room-1'});
+        setActiveStore(store);
+        startConferenceConnection('room-1', 'ch-end', 'Alice', store);
+        await Promise.resolve();
+        c().trigger('connected', joinedEvent({isRoomOwner: true}));
+        let answer!: (outcome: 'ended') => void;
+        jest.mocked(endMeeting).mockReturnValueOnce(new Promise((resolve) => {
+            answer = resolve;
+        }));
+        dispatched = [];
+
+        const ending = endActiveMeeting();
+        c().trigger('closed', {recoverable: false, reason: 'room_deleted'});
+        await Promise.resolve();
+        answer('ended');
+        await ending;
+
+        expect(dispatched.filter((a) => a.type === 'opentalk/notice/set')).toEqual([]);
+        expect(selectSession(store.getState()).status).toBe('idle');
+    });
+
+    it('records a kick next to the kicked notice when a moderator removes the user', async () => {
+        const store = makePluginStore();
+        startConferenceConnection('room-1', 'ch-1', 'Alice', store);
+        await Promise.resolve();
+        c().trigger('connected', joinedEvent());
+        dispatched = [];
+
+        c().trigger('closed', {recoverable: false, reason: 'kicked'});
+        await Promise.resolve();
+        await Promise.resolve();
+
+        expect(selectKickedFrom(store.getState())).toMatchObject({channelID: 'ch-1', roomID: 'room-1'});
+        expect(dispatched.find((a) => a.type === 'opentalk/notice/set')?.payload?.kind).toBe('error');
+        expect(selectSession(store.getState()).status).toBe('idle');
+    });
+});
+
+describe('DM outgoing ring and outcome', () => {
+    function makeEntityStore(channel: {id: string; type: string; name?: string; display_name?: string}) {
+        dispatched = [];
+        const entities = {
+            users: {currentUserId: 'u1', profiles: {u1: {username: 'alice'}, u2: {username: 'bob', first_name: 'Bob', last_name: 'B'}}},
+            channels: {currentChannelId: channel.id, channels: {[channel.id]: channel}},
+        };
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        return createStore((state: any, action: AnyAction) => {
+            dispatched.push(action);
+            const current = state ?? {entities, [PLUGIN_KEY]: pluginReducer(undefined, {type: '@@INIT'})};
+            return {...current, [PLUGIN_KEY]: pluginReducer(current[PLUGIN_KEY], action)};
+        });
+    }
+
+    it('rings while a host is connected alone in a DM and stops when someone joins', async () => {
+        const store = makeEntityStore({id: 'dm-1', type: 'D', name: 'u1__u2'});
+        startConferenceConnection('room-1', 'dm-1', 'Alice', store);
+        await Promise.resolve();
+        c().trigger('connected', joinedEvent({isRoomOwner: true}));
+        expect(selectIsOutgoingCallRinging(store.getState())).toBe(true);
+
+        c().getParticipants.mockReturnValue([{id: 'self'}, {id: 'other'}]);
+        c().trigger('participant_joined', {id: 'other', displayName: 'Bob'});
+
+        expect(selectIsOutgoingCallRinging(store.getState())).toBe(false);
+    });
+
+    it('names a declined outcome from meeting_ended and stores it', async () => {
+        const store = makeEntityStore({id: 'dm-1', type: 'D', name: 'u1__u2'});
+        startConferenceConnection('room-1', 'dm-1', 'Alice', store);
+        await Promise.resolve();
+        c().trigger('connected', joinedEvent({isRoomOwner: true}));
+
+        leaveEndedMeeting('room-1', {outcome: 'declined', declinedUserIDs: ['u2']});
+
+        expect(selectDirectCallOutcome(store.getState())).toMatchObject({
+            channelID: 'dm-1',
+            roomID: 'room-1',
+            outcome: 'declined',
+            declinedUserIDs: ['u2'],
+        });
+        expect(dispatched.filter((a) => a.type === 'opentalk/notice/set').pop()?.payload).toEqual({
+            kind: 'info',
+            message: 'Bob B declined the call',
+        });
     });
 });
 

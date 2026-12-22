@@ -7,6 +7,7 @@ import {activeMeetingEnded} from '../store/slice_active_meetings';
 import {incomingCallCleared} from '../store/slice_incoming_calls';
 import {noticeSet, type NoticeAction, type NoticeKind} from '../store/slice_notice';
 import {setConnected} from '../store/slice_oauth';
+import type {DirectCallOutcome} from '../store/slice_session';
 import {t, type Translatable} from '../util/i18n';
 
 const MEETING_ENDED: Translatable = {de: 'Das Meeting wurde beendet', en: 'The meeting has ended'};
@@ -33,6 +34,24 @@ const ENDED_NOTICES: Record<EndReason, {kind: NoticeKind; text: Translatable}> =
 export function endedNotice(reason: EndReason): {kind: NoticeKind; message: string} {
     const {kind, text} = ENDED_NOTICES[reason];
     return {kind, message: t(text)};
+}
+
+// The outcome of a DM/GM call nobody answered, named instead of the generic call-ended notice.
+export function directCallOutcomeNotice(outcome: DirectCallOutcome, declinedNames: string[] = []): {kind: NoticeKind; message: string} {
+    if (outcome === 'no_answer') {
+        return {kind: 'info', message: t({de: 'Keine Antwort', en: 'No answer'})};
+    }
+    if (declinedNames.length === 0) {
+        return {kind: 'info', message: t({de: 'Der Anruf wurde abgelehnt', en: 'The call was declined'})};
+    }
+    const names = declinedNames.join(', ');
+    return {
+        kind: 'info',
+        message: t({
+            de: declinedNames.length === 1 ? `${names} hat abgelehnt` : `${names} haben abgelehnt`,
+            en: `${names} declined the call`,
+        }),
+    };
 }
 
 const OWNER_PROTECTED: Translatable = {de: 'Das ist beim Ersteller des Meetings nicht möglich', en: 'This is not possible for the meeting owner'};

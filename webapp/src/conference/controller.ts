@@ -17,7 +17,8 @@ import {
     stopLocalScreenShare,
 } from './local_media';
 import {commandErrorMessage, endedNotice, reportFailure, reportJoinFailure, reportMediaFailure} from './notices';
-import {cancelRejoin, clearFailedOfferForRoom, noteDrop, rejoinTarget, reportDropsExhausted, resetDrops, retryFailedCall, startRejoin, teardownSessionAction, type RejoinTarget} from './rejoin';
+import {cancelRejoin, noteDrop, rejoinTarget, reportDropsExhausted, resetDrops, retryFailedCall, startRejoin, teardownSessionAction, type RejoinTarget} from './rejoin';
+import {clearOutgoingRing, leaveEndedMeetingFlow, resetSessionFlow, syncOutgoingRing, terminalCloseActions} from './session_flow';
 import {JoinCancelledError, SessionEndedError, type LivekitAccess} from './signaling/conference_room';
 import type {Participant} from './signaling/modules/core';
 import {clearOpenTalkStatus, setOpenTalkStatus} from './status';
@@ -59,6 +60,7 @@ import {
     setReconnectAttempt,
     setAudioBlocked,
     waitingForAdmission,
+    type MeetingEndedOutcome,
     type SessionView,
 } from '../store/slice_session';
 import {tracksReset} from '../store/slice_tracks';
@@ -136,6 +138,7 @@ async function tearDownActiveConference(opts: {next?: CallTarget; keepSession?: 
 
     // UI must observe disconnect synchronously; socket teardown happens after.
     stopHeartbeat();
+    clearOutgoingRing();
     clearOpenTalkStatus();
     const lk = releaseMedia(activeStore);
     if (activeStore) {
@@ -302,6 +305,7 @@ async function establishConference(
             raiseHandsEnabled: data.raiseHandsEnabled,
             view: restore ? {expanded: restore.expanded, minimized: restore.minimized, pinnedParticipantId: pinStillHere ? restore.pinnedParticipantId : undefined} : undefined,
         }));
+        syncOutgoingRing(store);
 
         store.dispatch(participantsBulkSet({
             participants: participants.map(toParticipantInfo),
@@ -353,6 +357,7 @@ async function establishConference(
     });
     client.on('participant_joined', (p) => {
         store.dispatch(participantsChanged({participantCount: client.getParticipants().length}));
+        syncOutgoingRing(store);
         store.dispatch(participantAdded({participant: toParticipantInfo(p)}));
     });
     client.on('waiting_room_changed', (participants) => {
@@ -413,10 +418,8 @@ async function establishConference(
             }
             return;
         }
-        const notice = endedNotice(data.reason);
-        tearDownActiveConference().finally(() => {
-            store.dispatch(noticeSet(notice));
-        });
+        const actions = terminalCloseActions(store, {reason: data.reason, channelID, roomID, initiatedEnd: endingRoomID === roomID});
+        tearDownActiveConference().finally(() => actions.forEach((action) => store.dispatch(action)));
     });
 
     // A rejoin attempt keeps the session in reconnecting until it succeeds or the loop gives up.
@@ -577,12 +580,9 @@ export function retryFailedConference(): void {
 // The room this tab is ending; the end's own meeting_ended must not close the socket its fallback needs.
 let endingRoomID: string | undefined;
 
-export function leaveEndedMeeting(roomID: string): void {
+export function leaveEndedMeeting(roomID: string, ended?: MeetingEndedOutcome): void {
     if (activeStore) {
-        clearFailedOfferForRoom(activeStore, roomID);
-    }
-    if (activeConferenceRoomID() === roomID && endingRoomID !== roomID) {
-        leaveActiveConference();
+        leaveEndedMeetingFlow(activeStore, roomID, ended, endingRoomID === roomID, () => leaveActiveConference());
     }
 }
 
@@ -853,6 +853,7 @@ export function revokeScreenShare(participantId: string): void {
 export function _reset(): void {
     cancelPendingRejoin();
     resetDrops();
+    resetSessionFlow();
     activeClient = null;
     activeLiveKit = null;
     activeStore = null;

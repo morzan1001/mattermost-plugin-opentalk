@@ -22,6 +22,10 @@ const ACTION_TYPES = {
     REJOIN_STOPPED: 'opentalk/session/rejoin_stopped',
     RECONNECT_FAILED: 'opentalk/session/reconnect_failed',
     RECONNECT_FAILED_CLEARED: 'opentalk/session/reconnect_failed_cleared',
+    KICKED_FROM_ROOM: 'opentalk/session/kicked_from_room',
+    OUTGOING_RING_STARTED: 'opentalk/session/outgoing_ring_started',
+    OUTGOING_RING_ENDED: 'opentalk/session/outgoing_ring_ended',
+    DIRECT_CALL_OUTCOME: 'opentalk/session/direct_call_outcome',
     SET_AUDIO_BLOCKED: 'opentalk/session/set_audio_blocked',
 } as const;
 
@@ -37,6 +41,33 @@ export interface ReconnectFailure {
     channelID: string;
     roomID: string;
     reason: ReconnectFailureReason;
+}
+
+// A moderator kicked the user; a quick rejoin lands in the waiting room.
+export interface KickedFrom {
+    channelID: string;
+    roomID: string;
+    at: number;
+}
+
+export const KICKED_TOAST_SUPPRESS_MS = 30000;
+
+// How long a DM/GM call shows as calling before it counts as unanswered.
+export const OUTGOING_CALL_RING_MS = 30000;
+
+export type DirectCallOutcome = 'declined' | 'no_answer';
+
+export interface DirectCallOutcomeState {
+    channelID: string;
+    roomID: string;
+    outcome: DirectCallOutcome;
+    declinedUserIDs?: string[];
+}
+
+// What the server's meeting_ended event may say about a DM/GM call that ended without anyone joining.
+export interface MeetingEndedOutcome {
+    outcome?: DirectCallOutcome;
+    declinedUserIDs?: string[];
 }
 
 export interface SessionState {
@@ -77,6 +108,15 @@ export interface SessionState {
 
     // Set when the rejoin loop gave up, so the user can join the call again directly.
     reconnectFailed?: ReconnectFailure;
+
+    // The last kick of the local user, so the channel toast can account for the waiting room.
+    kickedFrom?: KickedFrom;
+
+    // Start of the host-side ring window of a DM/GM call; absent once someone joined or the ring timed out.
+    outgoingRingStartedAt?: number;
+
+    // Outcome of a DM/GM call the local user started that ended without anyone joining.
+    directCallOutcome?: DirectCallOutcomeState;
 
     // The browser refused to autoplay remote audio until the user interacts with the page.
     audioBlocked: boolean;
@@ -177,6 +217,22 @@ export function reconnectFailureCleared() {
     return {type: ACTION_TYPES.RECONNECT_FAILED_CLEARED};
 }
 
+export function kickedFromRoom(payload: KickedFrom) {
+    return {type: ACTION_TYPES.KICKED_FROM_ROOM, payload};
+}
+
+export function outgoingRingStarted(payload: {startedAt: number}) {
+    return {type: ACTION_TYPES.OUTGOING_RING_STARTED, payload};
+}
+
+export function outgoingRingEnded() {
+    return {type: ACTION_TYPES.OUTGOING_RING_ENDED};
+}
+
+export function directCallOutcomeSet(payload: DirectCallOutcomeState) {
+    return {type: ACTION_TYPES.DIRECT_CALL_OUTCOME, payload};
+}
+
 export function setAudioBlocked(value: boolean) {
     return {type: ACTION_TYPES.SET_AUDIO_BLOCKED, payload: {value}};
 }
@@ -207,6 +263,8 @@ export function sessionReducer(state: SessionState = initial, action: AnyAction)
             reconnectAttempt: 0,
             reconnectRetryAt: undefined,
             reconnectFailed: undefined,
+            kickedFrom: undefined,
+            directCallOutcome: undefined,
         };
     case ACTION_TYPES.WAITING_FOR_ADMISSION:
         // The expanded view only renders a joined call; the mini bar carries the waiting state.
@@ -244,6 +302,14 @@ export function sessionReducer(state: SessionState = initial, action: AnyAction)
         return {...initial, reconnectFailed: action.payload.reason};
     case ACTION_TYPES.RECONNECT_FAILED_CLEARED:
         return state.reconnectFailed ? {...state, reconnectFailed: undefined} : state;
+    case ACTION_TYPES.KICKED_FROM_ROOM:
+        return {...state, kickedFrom: action.payload};
+    case ACTION_TYPES.OUTGOING_RING_STARTED:
+        return {...state, outgoingRingStartedAt: action.payload.startedAt};
+    case ACTION_TYPES.OUTGOING_RING_ENDED:
+        return state.outgoingRingStartedAt === undefined ? state : {...state, outgoingRingStartedAt: undefined};
+    case ACTION_TYPES.DIRECT_CALL_OUTCOME:
+        return {...state, directCallOutcome: action.payload};
     case ACTION_TYPES.SET_MIC_ENABLED:
         return {...state, micEnabled: action.payload.value};
     case ACTION_TYPES.SET_CAM_ENABLED:
