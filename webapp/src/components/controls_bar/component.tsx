@@ -56,22 +56,6 @@ export interface ControlsBarProps {
     onMinimize: () => void;
 }
 
-// The expanded header shares this button shape.
-export const mutedButtonStyle: React.CSSProperties = {
-    display: 'inline-flex',
-    alignItems: 'center',
-    justifyContent: 'center',
-    width: 36,
-    height: 36,
-    padding: 0,
-    borderRadius: 8,
-    border: 'none',
-    background: 'rgba(255,255,255,0.08)',
-    color: 'rgba(255,255,255,0.92)',
-    cursor: 'pointer',
-    transition: 'background 120ms',
-};
-
 interface ControlButtonProps {
     testId: string;
     label: string;

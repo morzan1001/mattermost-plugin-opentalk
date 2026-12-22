@@ -1,7 +1,7 @@
 import {act, render, renderHook} from '@testing-library/react';
 import React, {useLayoutEffect} from 'react';
 
-import {CALL_SHORTCUTS, LAYOUT_SHORTCUTS, PANEL_SHORTCUT, FULLSCREEN_SHORTCUT, isCallShortcutsEnabled, setCallShortcutsEnabled, useCallShortcuts} from './use_call_shortcuts';
+import {CALL_SHORTCUTS, LAYOUT_SHORTCUTS, PANEL_SHORTCUT, FULLSCREEN_SHORTCUT, isCallShortcutsEnabled, setCallShortcutsEnabled, useCallShortcuts, useCallShortcutsEnabled} from './use_call_shortcuts';
 import type {CallShortcutHandlers} from './use_call_shortcuts';
 
 function makeHandlers(): CallShortcutHandlers {
@@ -162,6 +162,42 @@ it('stays off on a later mount when the setting is stored as off', () => {
     renderHook(() => useCallShortcuts(true, h));
     press(' ');
     expect(h.onToggleMic).not.toHaveBeenCalled();
+});
+
+it('keeps the toggle in memory when localStorage throws', () => {
+    const setItem = jest.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+        throw new Error('storage blocked');
+    });
+    const getItem = jest.spyOn(Storage.prototype, 'getItem').mockImplementation(() => {
+        throw new Error('storage blocked');
+    });
+    try {
+        act(() => setCallShortcutsEnabled(false));
+        expect(isCallShortcutsEnabled()).toBe(false);
+
+        const h = makeHandlers();
+        renderHook(() => useCallShortcuts(true, h));
+        press(' ');
+        expect(h.onToggleMic).not.toHaveBeenCalled();
+
+        act(() => setCallShortcutsEnabled(true));
+        expect(isCallShortcutsEnabled()).toBe(true);
+    } finally {
+        setItem.mockRestore();
+        getItem.mockRestore();
+        setCallShortcutsEnabled(true);
+    }
+});
+
+it('publishes the shortcut setting reactively', () => {
+    const {result} = renderHook(() => useCallShortcutsEnabled());
+    expect(result.current).toBe(true);
+
+    act(() => setCallShortcutsEnabled(false));
+    expect(result.current).toBe(false);
+
+    act(() => setCallShortcutsEnabled(true));
+    expect(result.current).toBe(true);
 });
 
 it('publishes tooltip hints for every chord it handles', () => {

@@ -1,4 +1,5 @@
-import {render, renderHook, screen, act} from '@testing-library/react';
+import {render, renderHook, screen, act, fireEvent} from '@testing-library/react';
+import {useState} from 'react';
 
 import {useAutoHide} from './use_auto_hide';
 
@@ -14,6 +15,29 @@ function ChromeHarness({enabled = true}: {enabled?: boolean}) {
                 <button data-testid='second'>{'Second'}</button>
             </div>
             <button data-testid='outside'>{'Outside'}</button>
+            <span data-testid='state'>{visible ? 'visible' : 'hidden'}</span>
+        </>
+    );
+}
+
+function RemovableFocusHarness() {
+    const [shown, setShown] = useState(true);
+    const {visible, holdProps} = useAutoHide(true, 4000);
+    return (
+        <>
+            <div
+                data-testid='chrome'
+                {...holdProps}
+            >
+                {shown && (
+                    <button
+                        data-testid='chip'
+                        onClick={() => setShown(false)}
+                    >
+                        {'Chip'}
+                    </button>
+                )}
+            </div>
             <span data-testid='state'>{visible ? 'visible' : 'hidden'}</span>
         </>
     );
@@ -184,4 +208,16 @@ it('does not hide while focus is inside even when activity re-arms the timer', (
         jest.advanceTimersByTime(5000);
     });
     expect(screen.getByTestId('state')).toHaveTextContent('visible');
+});
+
+it('hides once the focused control is removed and focus leaves the chrome', () => {
+    render(<RemovableFocusHarness/>);
+    focus('chip');
+    expect(screen.getByTestId('state')).toHaveTextContent('visible');
+
+    fireEvent.click(screen.getByTestId('chip'));
+    act(() => {
+        jest.advanceTimersByTime(4000);
+    });
+    expect(screen.getByTestId('state')).toHaveTextContent('hidden');
 });

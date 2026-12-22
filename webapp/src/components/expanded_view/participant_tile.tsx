@@ -34,7 +34,7 @@ const VideoTileInner: React.FC<{trackId: string; participantId: string; contain:
     );
 };
 
-export interface ParticipantTileProps {
+interface ParticipantTileProps {
     participantId: string;
 
     /** Override the tile's video-track id (e.g. force screen-track in screen-focus layout).
@@ -169,7 +169,7 @@ export const ParticipantTile: React.FC<ParticipantTileProps> = ({participantId, 
                     className={isPinned ? 'ot-stage-tile__control ot-stage-tile__control--pin ot-stage-tile__control--active' : 'ot-stage-tile__control ot-stage-tile__control--pin'}
                 >
                     {isPinned ? (
-                        <PinOffIcon size={12}/>
+                        <PinOffIcon/>
                     ) : (
                         <Icon
                             name='pin'

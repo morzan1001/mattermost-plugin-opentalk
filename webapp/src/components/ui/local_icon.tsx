@@ -36,7 +36,8 @@ export function MuteAllIcon({size = 18}: {size?: number}): ReactElement {
     );
 }
 
-export function PinOffIcon({size = 14}: {size?: number}): ReactElement {
+// Compass .icon-12 renders a 14.4px box; matching it keeps the pinned and unpinned glyphs the same size.
+export function PinOffIcon({size = 14.4}: {size?: number}): ReactElement {
     return (
         <svg
             {...svgProps}

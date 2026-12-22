@@ -5,16 +5,15 @@ import './component.css';
 
 import {LayoutSwitcher} from './layout_switcher';
 
-import {FULLSCREEN_SHORTCUT, PANEL_SHORTCUT} from '../../hooks/use_call_shortcuts';
+import {FULLSCREEN_SHORTCUT, PANEL_SHORTCUT, useCallShortcutsEnabled} from '../../hooks/use_call_shortcuts';
 import type {LayoutMode} from '../../hooks/use_layout_mode';
 import {useMeetingDuration} from '../../hooks/use_meeting_duration';
 import {useT} from '../../util/i18n';
 import {selectSessionChannelDisplayName, selectJoinedAt, selectParticipantsById, selectScreenSharerId, selectSession} from '../../util/selectors';
-import {mutedButtonStyle} from '../controls_bar/component';
 import {Icon} from '../ui/icon';
 import {Tooltip} from '../ui/tooltip';
 
-export interface ExpandedHeaderProps {
+interface ExpandedHeaderProps {
     mode: LayoutMode;
     onModeChange: (mode: LayoutMode) => void;
     panelOpen: boolean;
@@ -26,6 +25,7 @@ export interface ExpandedHeaderProps {
 
 export const ExpandedHeader: React.FC<ExpandedHeaderProps> = ({mode, onModeChange, panelOpen, onTogglePanel, isFullscreen, onToggleFullscreen, titleId}) => {
     const t = useT();
+    const shortcutsEnabled = useCallShortcutsEnabled();
     const channelName = useSelector(selectSessionChannelDisplayName);
     const {participantCount} = useSelector(selectSession);
     const joinedAt = useSelector(selectJoinedAt);
@@ -67,13 +67,12 @@ export const ExpandedHeader: React.FC<ExpandedHeaderProps> = ({mode, onModeChang
 
             <Tooltip
                 title={panelLabel}
-                shortcut={PANEL_SHORTCUT}
+                shortcut={shortcutsEnabled ? PANEL_SHORTCUT : undefined}
             >
                 <button
                     type='button'
                     data-testid='expanded-header-panel-toggle'
                     className='ot-expanded-header__button'
-                    style={mutedButtonStyle}
                     onClick={onTogglePanel}
                     aria-label={panelLabel}
                     aria-expanded={panelOpen}
@@ -88,13 +87,12 @@ export const ExpandedHeader: React.FC<ExpandedHeaderProps> = ({mode, onModeChang
 
             <Tooltip
                 title={fullscreenLabel}
-                shortcut={FULLSCREEN_SHORTCUT}
+                shortcut={shortcutsEnabled ? FULLSCREEN_SHORTCUT : undefined}
             >
                 <button
                     type='button'
                     data-testid='expanded-header-fullscreen-toggle'
                     className='ot-expanded-header__button'
-                    style={mutedButtonStyle}
                     onClick={onToggleFullscreen}
                     aria-label={fullscreenLabel}
                 >

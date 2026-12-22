@@ -73,7 +73,7 @@
     --ot-accent-danger-raw: var(--dnd-indicator);
     --ot-accent-danger-text: var(--error-text);
 
-    /* Persistent widget layers stay below Mattermost's modal backdrop (1040); only call-switch sits above. */
+    /* Persistent widget layers stay below Mattermost's modal backdrop (1040). */
     --ot-z-expanded: 101;
     --ot-z-widget: 1000;
     --ot-z-ring: 1001;
@@ -81,7 +81,6 @@
     --ot-z-dialog: var(--z-index-modal, 1050);
     --ot-z-menu: var(--z-index-menu, 1100);
     --ot-z-tooltip: var(--z-index-tooltip, 1350);
-    --ot-z-switch-dialog: 10000;
 }
 
 /* Raw theme accents miss 4.5:1; color-mix is baseline in Mattermost 12 browsers

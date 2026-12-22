@@ -1,5 +1,5 @@
 import type React from 'react';
-import {useEffect, useId, useRef, useState} from 'react';
+import {useEffect, useId, useLayoutEffect, useRef, useState} from 'react';
 import ReactDOM from 'react-dom';
 import {useSelector} from 'react-redux';
 
@@ -24,10 +24,8 @@ import {Icon} from '../ui/icon';
 import {Tooltip} from '../ui/tooltip';
 
 const MENU_ITEM_SELECTOR = '[role="menuitem"]:not(:disabled)';
-
-// Rough seven-row menu height for the flip-up decision; the real height is
-// unknown until the portal has rendered.
-const ESTIMATED_MENU_HEIGHT = 280;
+const MENU_GAP = 4;
+const VIEWPORT_MARGIN = 8;
 
 type MenuItem = {
     key: string;
@@ -38,7 +36,42 @@ type MenuItem = {
     action: () => void;
 };
 
-type MenuPosition = {top?: number; bottom?: number; right: number};
+type MenuPosition = {top: number; right: number; maxHeight: number};
+
+function menuTopLimit(trigger: HTMLElement): number {
+    const header = trigger.closest('.ot-expanded-view')?.querySelector('.ot-expanded-header');
+    return Math.max(VIEWPORT_MARGIN, (header?.getBoundingClientRect().bottom ?? 0) + VIEWPORT_MARGIN);
+}
+
+function menuPosition(trigger: HTMLElement, menuHeight: number): MenuPosition {
+    const rect = trigger.getBoundingClientRect();
+    const viewportHeight = window.innerHeight;
+    const topLimit = menuTopLimit(trigger);
+    const spaceBelow = Math.max(0, viewportHeight - rect.bottom - MENU_GAP - VIEWPORT_MARGIN);
+    const spaceAbove = Math.max(0, rect.top - MENU_GAP - topLimit);
+    const right = Math.max(VIEWPORT_MARGIN, window.innerWidth - rect.right);
+
+    let openUp: boolean;
+    if (menuHeight > 0 && menuHeight <= spaceBelow) {
+        openUp = false;
+    } else if (menuHeight > 0 && menuHeight <= spaceAbove) {
+        openUp = true;
+    } else {
+        openUp = spaceAbove > spaceBelow;
+    }
+
+    if (openUp) {
+        const maxHeight = menuHeight > 0 ? Math.min(menuHeight, spaceAbove) : spaceAbove;
+        const top = Math.max(topLimit, rect.top - MENU_GAP - maxHeight);
+        return {top, right, maxHeight: Math.min(maxHeight, Math.max(0, viewportHeight - VIEWPORT_MARGIN - top))};
+    }
+    const maxHeight = menuHeight > 0 ? Math.min(menuHeight, spaceBelow) : spaceBelow;
+    const top = Math.min(
+        Math.max(rect.bottom + MENU_GAP, topLimit),
+        Math.max(VIEWPORT_MARGIN, viewportHeight - VIEWPORT_MARGIN - maxHeight),
+    );
+    return {top, right, maxHeight: Math.min(maxHeight, Math.max(0, viewportHeight - VIEWPORT_MARGIN - top))};
+}
 
 export interface ParticipantMenuProps {
     participantId: string;
@@ -88,6 +121,19 @@ export const ParticipantMenu: React.FC<ParticipantMenuProps> = ({participantId})
         const index = focusLastOnOpen.current ? items.length - 1 : 0;
         items[index].focus();
         setActiveIndex(index);
+    }, [open]);
+
+    useLayoutEffect(() => {
+        if (!open) {
+            return;
+        }
+        const trigger = triggerRef.current;
+        const menu = menuRef.current;
+        if (!trigger || !menu) {
+            return;
+        }
+        const next = menuPosition(trigger, menu.scrollHeight);
+        setPosition((prev) => (prev && prev.top === next.top && prev.right === next.right && prev.maxHeight === next.maxHeight ? prev : next));
     }, [open]);
 
     useEscapeLayer(open, () => {
@@ -202,13 +248,7 @@ export const ParticipantMenu: React.FC<ParticipantMenuProps> = ({participantId})
 
     const openMenu = (focusLast: boolean) => {
         focusLastOnOpen.current = focusLast;
-        const rect = triggerRef.current!.getBoundingClientRect();
-        const right = Math.max(4, window.innerWidth - rect.right);
-        if (rect.bottom + ESTIMATED_MENU_HEIGHT > window.innerHeight) {
-            setPosition({bottom: (window.innerHeight - rect.top) + 4, right});
-        } else {
-            setPosition({top: rect.bottom + 4, right});
-        }
+        setPosition(menuPosition(triggerRef.current!, 0));
     };
 
     const toggleMenu = () => {

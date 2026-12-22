@@ -94,6 +94,15 @@ describe('ExpandedHeader', () => {
         expect(screen.getByTestId('expanded-header-fullscreen-toggle').querySelector('i')).toHaveClass('icon-arrow-collapse');
     });
 
+    it('styles the header toggles through the header button class without inline styles', () => {
+        renderHeader({});
+        for (const id of ['expanded-header-panel-toggle', 'expanded-header-fullscreen-toggle']) {
+            const button = screen.getByTestId(id);
+            expect(button).toHaveClass('ot-expanded-header__button');
+            expect(button).not.toHaveAttribute('style');
+        }
+    });
+
     it('labels browser fullscreen distinctly from the expanded view', () => {
         const {unmount} = renderHeader({isFullscreen: false});
         expect(screen.getByTestId('expanded-header-fullscreen-toggle')).toHaveAttribute('aria-label', 'Full screen');
@@ -126,6 +135,25 @@ describe('ExpandedHeader', () => {
         expect(fullscreen).not.toHaveAttribute('title');
         fireEvent.focus(fullscreen);
         expect(screen.getByRole('tooltip')).toHaveTextContent('Full screen');
+    });
+
+    it('omits shortcut hints when call shortcuts are disabled', () => {
+        localStorage.setItem('opentalk:call-shortcuts:v1', 'false');
+        try {
+            renderHeader({panelOpen: false, isFullscreen: false});
+            const panel = screen.getByTestId('expanded-header-panel-toggle');
+            fireEvent.focus(panel);
+            expect(screen.getByRole('tooltip')).toHaveTextContent('Show participant list');
+            expect(screen.getByRole('tooltip').querySelector('.ot-tooltip__shortcut')).toBeNull();
+
+            fireEvent.blur(panel);
+            const fullscreen = screen.getByTestId('expanded-header-fullscreen-toggle');
+            fireEvent.focus(fullscreen);
+            expect(screen.getByRole('tooltip')).toHaveTextContent('Full screen');
+            expect(screen.getByRole('tooltip').querySelector('.ot-tooltip__shortcut')).toBeNull();
+        } finally {
+            localStorage.removeItem('opentalk:call-shortcuts:v1');
+        }
     });
 
     it('toggles the panel and fullscreen through their buttons', () => {

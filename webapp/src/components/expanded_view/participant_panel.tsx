@@ -44,7 +44,8 @@ const ParticipantRow: React.FC<{participantId: string}> = ({participantId}) => {
     if (isSpeaking) {
         statusWords.push(t({de: 'spricht', en: 'speaking'}));
     }
-    const ariaLabel = [label, ...statusWords, t({de: 'für mich anheften', en: 'pin for me'})].join(', ');
+    const pinAction = isPinned ? t({de: 'Anheftung lösen', en: 'Unpin'}) : t({de: 'für mich anheften', en: 'pin for me'});
+    const ariaLabel = [initialsOf(displayName), label, ...statusWords, pinAction].join(', ');
 
     return (
         <div
@@ -134,7 +135,7 @@ const RaiseHandsToggle: React.FC = () => {
     );
 };
 
-export interface ParticipantPanelProps {
+interface ParticipantPanelProps {
     drawer?: boolean;
 }
 

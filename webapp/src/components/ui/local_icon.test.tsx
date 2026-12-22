@@ -12,6 +12,14 @@ describe('local icon fallbacks', () => {
         expect(svg?.querySelector('circle')).not.toBeNull();
     });
 
+    it('defaults the pin-off mark to the compass .icon-12 box', () => {
+        const {container} = render(<PinOffIcon/>);
+        const svg = container.querySelector('svg');
+
+        expect(svg).toHaveAttribute('width', '14.4');
+        expect(svg).toHaveAttribute('height', '14.4');
+    });
+
     it('renders the pin-off mark at the requested size', () => {
         const {container} = render(<PinOffIcon size={16}/>);
         const svg = container.querySelector('svg');

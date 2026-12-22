@@ -71,19 +71,19 @@ describe('ParticipantPanel', () => {
 
     it('pins the participant when the row is clicked', () => {
         const store = renderPanel({order: ['p1'], byId: {p1: {id: 'p1', displayName: 'Anna'}}});
-        fireEvent.click(screen.getByRole('button', {name: 'Anna, für mich anheften'}));
+        fireEvent.click(screen.getByRole('button', {name: 'AN, Anna, für mich anheften'}));
         expect(store.dispatch).toHaveBeenCalledWith(setPinnedParticipant('p1'));
     });
 
     it('unpins the participant when the pinned row is clicked again', () => {
         const store = renderPanel({order: ['p1'], byId: {p1: {id: 'p1', displayName: 'Anna'}}, pinnedParticipantId: 'p1'});
-        fireEvent.click(screen.getByRole('button', {name: 'Anna, für mich anheften'}));
+        fireEvent.click(screen.getByRole('button', {name: 'AN, Anna, Anheftung lösen'}));
         expect(store.dispatch).toHaveBeenCalledWith(setPinnedParticipant(null));
     });
 
     it('pins through a native toggle button that announces the pin and keeps the menu outside it', () => {
         renderPanel({order: ['p1'], byId: {p1: {id: 'p1', displayName: 'Anna'}}, localParticipantId: 'me', isHost: true, pinnedParticipantId: 'p1'});
-        const pin = screen.getByRole('button', {name: 'Anna, für mich anheften'});
+        const pin = screen.getByRole('button', {name: 'AN, Anna, Anheftung lösen'});
 
         expect(pin.tagName).toBe('BUTTON');
         expect(pin).toHaveAttribute('aria-pressed', 'true');
@@ -127,19 +127,27 @@ describe('ParticipantPanel', () => {
         expect(screen.getByTestId('participant-row-speaking-p2')).toBeInTheDocument();
     });
 
-    it('names the row after the participant and its states without repeating the avatar initials', () => {
+    it('names the row with the visible initials, participant, states and pin action', () => {
         renderPanel({
             order: ['p1'],
             byId: {p1: {id: 'p1', displayName: 'Alice Adams', muted: true, handRaised: true, role: 'moderator'}},
             activeSpeakers: ['p1'],
         });
-        expect(screen.getByRole('button', {name: 'Alice Adams, stummgeschaltet, Hand gehoben, Moderator, spricht, für mich anheften'})).toBeInTheDocument();
+        expect(screen.getByRole('button', {name: 'AA, Alice Adams, stummgeschaltet, Hand gehoben, Moderator, spricht, für mich anheften'})).toBeInTheDocument();
         const avatar = screen.getByText('AA');
         expect(avatar).toHaveAttribute('aria-hidden', 'true');
         expect(screen.getByTestId('participant-row-speaking-p1')).toHaveAttribute('aria-hidden', 'true');
         for (const id of ['muted', 'hand', 'moderator']) {
             expect(screen.getByTestId(`participant-row-${id}-p1`)).toHaveAttribute('aria-hidden', 'true');
         }
+    });
+
+    it('announces the unpin action while a row is pinned', () => {
+        renderPanel({order: ['p1'], byId: {p1: {id: 'p1', displayName: 'Anna'}}, pinnedParticipantId: 'p1'});
+        const pin = screen.getByRole('button', {name: 'AN, Anna, Anheftung lösen'});
+        expect(pin).toHaveAttribute('aria-pressed', 'true');
+        expect(pin).toHaveTextContent('AN');
+        expect(pin).toHaveTextContent('Anna');
     });
 
     it('labels the panel as a region and supports the narrow drawer variant', () => {
