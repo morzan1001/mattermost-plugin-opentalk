@@ -65,8 +65,9 @@ const NoticeStack: React.FC = () => {
             style={positionStyle}
         >
             <ReconnectingBanner/>
-            <NoticeBanner/>
+            {/* Action first: a height-capped column clips the bottom of the stack. */}
             <EnableAudioPrompt/>
+            <NoticeBanner/>
             {!toastHosted && <ChannelCallToast inline={true}/>}
         </div>,
         root,

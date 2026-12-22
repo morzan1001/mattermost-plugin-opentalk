@@ -107,6 +107,21 @@ describe('NoticeStack', () => {
         expect(screen.getByTestId('channel-call-toast')).toHaveClass('ot-channel-toast--inline');
     });
 
+    it('puts the enable-audio action ahead of the notice banner when the column is height-capped', () => {
+        setViewport(1024, 700);
+        setWidgetVars({left: 345, bottom: 112, width: 219, height: 220, gap: 8});
+        addColumnElement('channel_view', rect(329, 651));
+        addColumnElement('sidebar-right', rect(580, 400));
+        renderStack();
+
+        const stack = screen.getByTestId('opentalk-notice-stack');
+        expect(stack.firstElementChild).toHaveClass('ot-enable-audio');
+        const audio = screen.getByTestId('opentalk-enable-audio');
+        const banner = screen.getByTestId('opentalk-notice-banner');
+        expect(audio.compareDocumentPosition(banner) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+        expect(parseFloat(stack.style.bottom)).toBeGreaterThan(8);
+    });
+
     it('leaves the channel toast to Mattermost\'s post-list slot when it is hosted there', () => {
         setChannelToastHosted(true);
         renderStack();
