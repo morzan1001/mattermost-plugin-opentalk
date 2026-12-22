@@ -98,3 +98,25 @@
         --ot-accent-danger-text: color-mix(in srgb, var(--error-text) 75%, var(--center-channel-color));
     }
 }
+
+/* Always-dark surfaces such as the expanded view on light themes cannot use center-channel text/accents. */
+.ot-dark-surface {
+    --ot-text: var(--button-color);
+    --ot-text-secondary: rgba(var(--button-color-rgb), 0.72);
+    --ot-text-disabled: rgba(var(--button-color-rgb), 0.32);
+    --ot-icon-color: rgba(var(--button-color-rgb), 0.56);
+    --ot-icon-color-hover: rgba(var(--button-color-rgb), 0.8);
+    --ot-border-color: rgba(var(--button-color-rgb), 0.16);
+    --ot-border-strong-color: rgba(var(--button-color-rgb), 0.32);
+    --ot-tint-4: rgba(var(--button-color-rgb), 0.04);
+    --ot-hover-bg: rgba(var(--button-color-rgb), 0.08);
+    --ot-active-bg: rgba(var(--button-color-rgb), 0.16);
+    --ot-accent-text: var(--button-color);
+    --ot-accent-danger-text: var(--button-color);
+}
+
+@supports (color: color-mix(in srgb, red 50%, blue)) {
+    .ot-dark-surface {
+        --ot-accent-danger-text: color-mix(in srgb, var(--error-text) 75%, var(--button-color));
+    }
+}
