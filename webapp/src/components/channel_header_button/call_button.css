@@ -2,7 +2,11 @@
 .call-button.ot-call-button--connecting:hover,
 .call-button.ot-call-button--connecting:active {
     background: rgba(var(--button-bg-rgb), 0.12);
-    color: var(--button-bg);
+}
+
+.call-button.ot-call-button:not(.ot-call-button--blocked),
+.call-button.ot-call-button:not(.ot-call-button--blocked) .call-button-label {
+    color: var(--ot-accent-text);
 }
 
 .call-button.ot-call-button--blocked,
@@ -13,6 +17,46 @@
     border: 1px solid rgba(var(--center-channel-color-rgb), 0.16);
     margin-right: 4px;
     cursor: not-allowed;
+}
+
+.call-button.ot-call-button--blocked .call-button-label {
+    color: rgba(var(--center-channel-color-rgb), 0.48);
+}
+
+.call-button-dropdown .call-button-label,
+.call-button-dropdown:hover .call-button-label,
+.call-button-dropdown:focus-visible .call-button-label {
+    color: var(--center-channel-color);
+}
+
+/* Mirrors the host menu selector's specificity so the contrast-safe sublabel colour wins. */
+.call-button-dropdown .call-button-dropdown-sublabel,
+.call-button-dropdown:hover .call-button-dropdown-sublabel,
+.call-button-dropdown:focus-visible .call-button-dropdown-sublabel,
+.Menu .MenuItem > button.call-button-dropdown > div > .call-button-dropdown-sublabel {
+    color: rgba(var(--center-channel-color-rgb), 0.8);
+}
+
+.Menu .MenuItem > button.call-button-dropdown.ot-call-button--blocked,
+.call-button-dropdown.ot-call-button--blocked {
+    color: rgba(var(--center-channel-color-rgb), 0.48);
+    cursor: not-allowed;
+    pointer-events: auto;
+}
+
+.Menu .MenuItem > button.call-button-dropdown.ot-call-button--blocked .call-button-label,
+.call-button-dropdown.ot-call-button--blocked .call-button-label {
+    color: rgba(var(--center-channel-color-rgb), 0.48);
+}
+
+.Menu .MenuItem > button.call-button-dropdown.ot-call-button--blocked > div > .call-button-dropdown-sublabel,
+.call-button-dropdown.ot-call-button--blocked .call-button-dropdown-sublabel {
+    color: rgba(var(--center-channel-color-rgb), 0.32);
+}
+
+/* The menu row already shows CallButtonText; keep the icon-only label out of its accessible name. */
+.leading-element > .ot-call-button-icon-label {
+    display: none;
 }
 
 .ot-call-button__spinner {
