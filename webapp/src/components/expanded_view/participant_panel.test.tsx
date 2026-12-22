@@ -24,6 +24,7 @@ interface PanelOverrides {
     isHost?: boolean;
     raiseHandsEnabled?: boolean;
     activeSpeakers?: string[];
+    drawer?: boolean;
 }
 
 function renderPanel(overrides: PanelOverrides) {
@@ -44,7 +45,7 @@ function renderPanel(overrides: PanelOverrides) {
 
     render(
         <Provider store={store}>
-            <ParticipantPanel/>
+            <ParticipantPanel drawer={overrides.drawer}/>
         </Provider>,
     );
 
@@ -124,5 +125,29 @@ describe('ParticipantPanel', () => {
 
         expect(screen.queryByTestId('participant-row-speaking-p1')).toBeNull();
         expect(screen.getByTestId('participant-row-speaking-p2')).toBeInTheDocument();
+    });
+
+    it('names the row after the participant and its states without repeating the avatar initials', () => {
+        renderPanel({
+            order: ['p1'],
+            byId: {p1: {id: 'p1', displayName: 'Alice Adams', muted: true, handRaised: true, role: 'moderator'}},
+            activeSpeakers: ['p1'],
+        });
+        expect(screen.getByRole('button', {name: 'Alice Adams, stummgeschaltet, Hand gehoben, Moderator, spricht, für mich anheften'})).toBeInTheDocument();
+        const avatar = screen.getByText('AA');
+        expect(avatar).toHaveAttribute('aria-hidden', 'true');
+        expect(screen.getByTestId('participant-row-speaking-p1')).toHaveAttribute('aria-hidden', 'true');
+        for (const id of ['muted', 'hand', 'moderator']) {
+            expect(screen.getByTestId(`participant-row-${id}-p1`)).toHaveAttribute('aria-hidden', 'true');
+        }
+    });
+
+    it('labels the panel as a region and supports the narrow drawer variant', () => {
+        renderPanel({drawer: true});
+        const panel = screen.getByTestId('participant-panel');
+        expect(panel).toHaveAttribute('role', 'region');
+        expect(panel).toHaveAttribute('aria-label', 'Teilnehmer');
+        expect(panel).toHaveAttribute('id', 'participant-panel');
+        expect(panel).toHaveClass('ot-participant-panel', 'ot-participant-panel--drawer');
     });
 });

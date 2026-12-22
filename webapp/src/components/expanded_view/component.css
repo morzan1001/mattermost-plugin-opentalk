@@ -1,0 +1,552 @@
+.ot-expanded-view {
+    position: fixed;
+    inset: 0;
+    display: flex;
+    background: var(--ot-dark-bg, #0c1018);
+}
+
+.ot-expanded-view__surface {
+    flex: 1;
+    min-width: 0;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    background: var(--ot-surface);
+    color: var(--ot-text);
+    font-family: var(--ot-font-family-body);
+    font-size: var(--ot-font-size-14);
+    line-height: var(--ot-line-height-20);
+}
+
+/* The participant menu portals to the overlay root, outside the dark scope; scoping here keeps its focus ring intact. */
+.ot-expanded-view__surface :focus-visible {
+    outline-style: solid !important;
+    outline-width: var(--ot-focus-width) !important;
+    outline-color: var(--ot-focus-color) !important;
+    outline-offset: var(--ot-focus-offset);
+}
+
+.ot-expanded-chrome {
+    transition: opacity var(--ot-duration-moderate) var(--ot-ease-transition);
+}
+
+.ot-expanded-chrome--hidden {
+    opacity: 0;
+    pointer-events: none;
+}
+
+.ot-expanded-view__header {
+    flex-shrink: 0;
+}
+
+.ot-expanded-header {
+    flex-shrink: 0;
+    box-sizing: border-box;
+    height: 56px;
+    display: flex;
+    align-items: center;
+    gap: var(--ot-space-4);
+    padding: 0 var(--ot-space-4);
+    overflow: hidden;
+    background: var(--ot-tint-4);
+    border-bottom: 1px solid var(--ot-border-color);
+}
+
+.ot-expanded-header__title {
+    flex: 0 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: var(--ot-font-size-14);
+    line-height: var(--ot-line-height-20);
+    font-weight: 600;
+}
+
+.ot-expanded-header__meta {
+    flex-shrink: 0;
+    white-space: nowrap;
+    font-size: var(--ot-font-size-12);
+    line-height: var(--ot-line-height-16);
+    color: var(--ot-text-secondary);
+}
+
+.ot-expanded-header__sharing {
+    flex: 0 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.ot-expanded-header__layout {
+    flex-shrink: 0;
+    margin-left: auto;
+}
+
+.ot-expanded-header__button {
+    flex-shrink: 0;
+}
+
+@media (max-width: 700px) {
+    .ot-expanded-header__sharing {
+        display: none;
+    }
+}
+
+.ot-layout-switcher {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    padding: 2px;
+    border-radius: var(--ot-radius-m);
+    background: var(--ot-tint-4);
+}
+
+.ot-layout-switcher__button {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+    min-height: 36px;
+    padding: 0 var(--ot-space-3);
+    border: none;
+    border-radius: var(--ot-radius-s);
+    background: transparent;
+    color: var(--ot-text-secondary);
+    font-family: var(--ot-font-family-body);
+    font-size: var(--ot-font-size-14);
+    line-height: var(--ot-line-height-20);
+    font-weight: 600;
+    white-space: nowrap;
+    cursor: pointer;
+    transition: background-color var(--ot-duration-quick) var(--ot-ease-transition), color var(--ot-duration-quick) var(--ot-ease-transition);
+}
+
+.ot-layout-switcher__button:hover {
+    background: var(--ot-hover-bg);
+    color: var(--ot-text);
+}
+
+.ot-layout-switcher__button--active {
+    background: var(--ot-accent-primary-bg);
+    color: var(--ot-accent-primary-fg);
+}
+
+.ot-layout-switcher__button--active:hover {
+    background: var(--ot-accent-primary-bg-hover);
+}
+
+.ot-hand-queue {
+    flex-shrink: 0;
+    min-width: 0;
+    display: flex;
+    align-items: center;
+    gap: var(--ot-space-2);
+    padding: var(--ot-space-2) var(--ot-space-4);
+    overflow: hidden;
+    background: rgba(var(--online-indicator-rgb), 0.12);
+    border-bottom: 1px solid rgba(var(--online-indicator-rgb), 0.3);
+    font-size: var(--ot-font-size-14);
+    line-height: var(--ot-line-height-20);
+}
+
+.ot-hand-queue__icon {
+    display: inline-flex;
+    flex-shrink: 0;
+    color: var(--online-indicator);
+}
+
+.ot-hand-queue__heading {
+    flex-shrink: 0;
+    margin: 0;
+    font: inherit;
+    font-weight: 600;
+    white-space: nowrap;
+}
+
+.ot-hand-queue__chips {
+    flex: 1 1 auto;
+    min-width: 0;
+    display: flex;
+    flex-wrap: nowrap;
+    gap: var(--ot-space-2);
+    overflow-x: auto;
+    overflow-y: hidden;
+}
+
+.ot-hand-queue__chip {
+    flex: 0 0 auto;
+    box-sizing: border-box;
+    display: inline-flex;
+    align-items: center;
+    min-height: 24px;
+    max-width: 180px;
+    padding: 2px var(--ot-space-2);
+    border: none;
+    border-radius: var(--ot-radius-pill);
+    background: rgba(var(--online-indicator-rgb), 0.2);
+    color: var(--ot-text);
+    font: inherit;
+    white-space: nowrap;
+}
+
+.ot-hand-queue__chip--button {
+    cursor: pointer;
+    transition: background-color var(--ot-duration-quick) var(--ot-ease-transition);
+}
+
+.ot-hand-queue__chip--button:hover {
+    background: rgba(var(--online-indicator-rgb), 0.3);
+}
+
+/* The scrolling chip row clips outward rings; an inset ring keeps focus visible on every chip. */
+.ot-hand-queue__chip:focus-visible {
+    outline: none !important;
+    box-shadow: inset 0 0 0 2px var(--ot-focus-color);
+}
+
+.ot-hand-queue__chip-label {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.ot-hand-queue__lower-all {
+    flex-shrink: 0;
+    min-height: 24px;
+    margin-left: auto;
+    padding: 2px var(--ot-space-3);
+    border: 1px solid rgba(var(--online-indicator-rgb), 0.5);
+    border-radius: var(--ot-radius-pill);
+    background: transparent;
+    color: var(--ot-text);
+    font: inherit;
+    white-space: nowrap;
+    cursor: pointer;
+    transition: background-color var(--ot-duration-quick) var(--ot-ease-transition);
+}
+
+.ot-hand-queue__lower-all:hover {
+    background: rgba(var(--online-indicator-rgb), 0.16);
+}
+
+.ot-expanded-view__stage {
+    position: relative;
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    overflow: hidden;
+}
+
+.ot-expanded-view__layouts {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    overflow: hidden;
+}
+
+.ot-expanded-view__controls {
+    flex-shrink: 0;
+    display: flex;
+    justify-content: center;
+    padding: var(--ot-space-3) var(--ot-space-4);
+    background: var(--ot-tint-4);
+    border-top: 1px solid var(--ot-border-color);
+}
+
+.ot-layout-empty {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 100%;
+    height: 100%;
+    color: var(--ot-text-secondary);
+    font-size: var(--ot-font-size-14);
+    line-height: var(--ot-line-height-20);
+    font-style: italic;
+}
+
+.ot-stage-tile {
+    position: relative;
+    box-sizing: border-box;
+    flex-shrink: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    overflow: hidden;
+    border-radius: var(--ot-radius-m);
+    background: rgba(var(--button-color-rgb), 0.08);
+    color: var(--ot-text);
+    font-size: var(--ot-font-size-16);
+    line-height: var(--ot-line-height-24);
+    font-weight: 600;
+    transition: box-shadow var(--ot-duration-quick) var(--ot-ease-transition);
+}
+
+.ot-stage-tile--speaking {
+    box-shadow: inset 0 0 0 2px var(--online-indicator);
+}
+
+.ot-stage-tile__initials {
+    user-select: none;
+}
+
+.ot-stage-tile__video {
+    display: block;
+}
+
+.ot-stage-tile__video--contain {
+    background: #000;
+}
+
+.ot-stage-tile__badges {
+    position: absolute;
+    top: var(--ot-space-1);
+    left: var(--ot-space-1);
+    display: flex;
+    gap: var(--ot-space-1);
+}
+
+/* Fixed dark glyph on the theme indicators keeps the 16px badges above 3:1 in all five themes. */
+.ot-stage-tile__badge {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    padding: var(--ot-space-1);
+    border-radius: var(--ot-radius-s);
+    color: #1f232a;
+    line-height: 0;
+}
+
+.ot-stage-tile__badge--muted {
+    background: var(--dnd-indicator);
+}
+
+.ot-stage-tile__badge--hand {
+    background: var(--online-indicator);
+}
+
+.ot-stage-tile__badge--moderator {
+    background: var(--away-indicator);
+}
+
+.ot-stage-tile__label {
+    position: absolute;
+    bottom: 2px;
+    left: var(--ot-space-1);
+    right: var(--ot-space-1);
+    overflow: hidden;
+    padding: 2px var(--ot-space-2);
+    border-radius: var(--ot-radius-s);
+    background: rgba(0, 0, 0, 0.64);
+    color: var(--ot-text);
+    font-size: var(--ot-font-size-12);
+    line-height: var(--ot-line-height-16);
+    font-weight: 600;
+    text-align: center;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.ot-stage-tile__control {
+    position: absolute;
+    top: var(--ot-space-1);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 24px;
+    height: 24px;
+    padding: 0;
+    border: none;
+    border-radius: var(--ot-radius-s);
+    background: rgba(0, 0, 0, 0.56);
+    color: var(--ot-text);
+    line-height: 0;
+    cursor: pointer;
+    transition: background-color var(--ot-duration-quick) var(--ot-ease-transition), color var(--ot-duration-quick) var(--ot-ease-transition);
+}
+
+.ot-stage-tile__control--pin {
+    right: 32px;
+}
+
+.ot-stage-tile__control--pin:hover {
+    background: rgba(0, 0, 0, 0.72);
+}
+
+.ot-stage-tile__control--active,
+.ot-stage-tile__control--active:hover {
+    background: var(--ot-accent-primary-bg);
+    color: var(--ot-accent-primary-fg);
+}
+
+/* The tile clips overflow; a 1px offset keeps the ring inside its 4px inset. */
+.ot-stage-tile__control:focus-visible {
+    outline-offset: 1px;
+}
+
+.ot-participant-panel {
+    width: 280px;
+    flex-shrink: 0;
+    overflow-y: auto;
+    background: var(--ot-tint-4);
+    border-left: 1px solid var(--ot-border-color);
+    color: var(--ot-text);
+    font-size: var(--ot-font-size-14);
+    line-height: var(--ot-line-height-20);
+}
+
+.ot-participant-panel--drawer {
+    position: absolute;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 1;
+    width: min(280px, 100%);
+    background: var(--ot-surface);
+    box-shadow: var(--ot-shadow-menu);
+}
+
+.ot-participant-panel__raise-hands {
+    display: flex;
+    align-items: center;
+    gap: var(--ot-space-2);
+    padding: var(--ot-space-2) var(--ot-space-3);
+    border-bottom: 1px solid var(--ot-border-color);
+    font-size: var(--ot-font-size-12);
+    line-height: var(--ot-line-height-16);
+    cursor: pointer;
+}
+
+.ot-participant-panel__raise-hands input {
+    accent-color: var(--button-bg);
+}
+
+.ot-participant-panel__row {
+    position: relative;
+}
+
+.ot-participant-panel__row--pinned {
+    background: var(--ot-hover-bg);
+}
+
+.ot-participant-panel__row-button {
+    box-sizing: border-box;
+    display: flex;
+    align-items: center;
+    gap: var(--ot-space-2);
+    width: 100%;
+    min-height: 32px;
+    padding: 2px 36px 2px var(--ot-space-3);
+    border: none;
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+}
+
+.ot-participant-panel__row-button:hover {
+    background: var(--ot-hover-bg);
+}
+
+/* The scrolling panel clips outward rings; an inset ring stays visible across the full row. */
+.ot-participant-panel__row-button:focus-visible {
+    outline: none !important;
+    box-shadow: inset 0 0 0 2px var(--ot-focus-color);
+}
+
+.ot-participant-panel__avatar {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+    width: 28px;
+    height: 28px;
+    border-radius: 50%;
+    background: rgba(var(--button-color-rgb), 0.12);
+    font-size: var(--ot-font-size-12);
+    line-height: var(--ot-line-height-16);
+    font-weight: 600;
+}
+
+.ot-participant-panel__name {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.ot-participant-panel__speaking {
+    flex-shrink: 0;
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: var(--online-indicator);
+}
+
+.ot-participant-panel__status {
+    display: inline-flex;
+    flex-shrink: 0;
+    color: var(--ot-text);
+    line-height: 0;
+    opacity: 0.85;
+}
+
+.ot-speaker-layout,
+.ot-screen-focus-layout {
+    display: flex;
+    flex-direction: row;
+    width: 100%;
+    height: 100%;
+    gap: var(--ot-space-2);
+    padding: var(--ot-space-4);
+    box-sizing: border-box;
+}
+
+.ot-speaker-layout--narrow,
+.ot-screen-focus-layout--narrow {
+    flex-direction: column;
+}
+
+.ot-speaker-layout__main,
+.ot-screen-focus-layout__main {
+    flex: 1;
+    min-width: 0;
+    min-height: 0;
+}
+
+.ot-speaker-layout__filmstrip,
+.ot-screen-focus-layout__filmstrip {
+    display: flex;
+    flex-direction: column;
+    gap: var(--ot-space-2);
+    overflow-y: auto;
+    flex-shrink: 0;
+}
+
+.ot-speaker-layout__filmstrip {
+    width: clamp(160px, 15%, 260px);
+}
+
+.ot-screen-focus-layout__filmstrip {
+    width: 200px;
+}
+
+.ot-speaker-layout__filmstrip--narrow,
+.ot-screen-focus-layout__filmstrip--narrow {
+    flex-direction: row;
+    align-items: center;
+    width: 100%;
+    height: 96px;
+    overflow-x: auto;
+    overflow-y: hidden;
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .ot-expanded-view * {
+        transition-duration: 0.01ms !important;
+    }
+}

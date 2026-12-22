@@ -1,4 +1,4 @@
-import {render, screen} from '@testing-library/react';
+import {act, render, screen} from '@testing-library/react';
 import {Provider} from 'react-redux';
 import {createStore} from 'redux';
 
@@ -36,9 +36,19 @@ function makeParticipants(ids: string[]) {
     return {byId, order: ids};
 }
 
+const originalWidth = window.innerWidth;
+
+function setViewportWidth(width: number): void {
+    Object.defineProperty(window, 'innerWidth', {configurable: true, writable: true, value: width});
+    act(() => {
+        window.dispatchEvent(new Event('resize'));
+    });
+}
+
 beforeEach(() => {
     mockAttach.mockReset();
     mockDetach.mockReset();
+    setViewportWidth(originalWidth);
     (trackRegistry.get as jest.Mock).mockImplementation((id: string) => ({
         attach: mockAttach,
         detach: mockDetach,
@@ -55,7 +65,7 @@ describe('SpeakerLayout', () => {
             </Provider>,
         );
         expect(getByTestId('speaker-layout-empty')).toBeTruthy();
-        expect(screen.getByText('Nobody in the meeting')).toBeInTheDocument();
+        expect(screen.getByText('Nobody in the call')).toBeInTheDocument();
         expect(screen.queryByTestId('speaker-layout')).not.toBeInTheDocument();
     });
 
@@ -70,7 +80,7 @@ describe('SpeakerLayout', () => {
         expect(screen.getByTestId('participant-tile-p1')).toBeInTheDocument();
 
         // Only one tile rendered, no filmstrip column (no other participants)
-        const tiles = screen.getAllByTestId(/^participant-tile-(?!(video|muted|moderator|pin)-)/);
+        const tiles = screen.getAllByTestId(/^participant-tile-(?!(video|muted|moderator|pin|hand|label)-)/);
         expect(tiles).toHaveLength(1);
     });
 
@@ -90,7 +100,7 @@ describe('SpeakerLayout', () => {
         expect(screen.getByTestId('participant-tile-p4')).toBeInTheDocument();
 
         // p1 should be first (main pane), p2/p3/p4 in filmstrip
-        const tiles = screen.getAllByTestId(/^participant-tile-(?!(video|muted|moderator|pin)-)/);
+        const tiles = screen.getAllByTestId(/^participant-tile-(?!(video|muted|moderator|pin|hand|label)-)/);
         expect(tiles).toHaveLength(4);
         expect(tiles[0].getAttribute('data-testid')).toBe('participant-tile-p1');
     });
@@ -108,7 +118,7 @@ describe('SpeakerLayout', () => {
         expect(screen.getByTestId('speaker-layout')).toBeInTheDocument();
 
         // All 4 tiles should be rendered
-        const tiles = screen.getAllByTestId(/^participant-tile-(?!(video|muted|moderator|pin)-)/);
+        const tiles = screen.getAllByTestId(/^participant-tile-(?!(video|muted|moderator|pin|hand|label)-)/);
         expect(tiles).toHaveLength(4);
 
         // p3 should be the main tile (first in DOM)
@@ -134,7 +144,7 @@ describe('SpeakerLayout', () => {
         expect(screen.getByTestId('speaker-layout')).toBeInTheDocument();
 
         // p1 should be the main tile (ghost not in byId, fallback to order[0])
-        const tiles = screen.getAllByTestId(/^participant-tile-(?!(video|muted|moderator|pin)-)/);
+        const tiles = screen.getAllByTestId(/^participant-tile-(?!(video|muted|moderator|pin|hand|label)-)/);
         expect(tiles).toHaveLength(4);
         expect(tiles[0].getAttribute('data-testid')).toBe('participant-tile-p1');
     });
@@ -152,5 +162,33 @@ describe('SpeakerLayout', () => {
         );
         const main = screen.getByTestId('speaker-layout-main');
         expect(main.querySelector('[data-testid="participant-tile-p2"]')).not.toBeNull();
+    });
+
+    it('turns the filmstrip into a horizontal bottom strip below the narrow breakpoint', () => {
+        setViewportWidth(600);
+        const store = makeStore(makeParticipants(['p1', 'p2', 'p3', 'p4']));
+        render(
+            <Provider store={store}>
+                <SpeakerLayout/>
+            </Provider>,
+        );
+        expect(screen.getByTestId('speaker-layout')).toHaveClass('ot-speaker-layout--narrow');
+        const strip = screen.getByTestId('speaker-layout-filmstrip');
+        expect(strip).toHaveClass('ot-speaker-layout__filmstrip--narrow');
+        const tile = screen.getByTestId('participant-tile-p2');
+        expect(tile).toHaveStyle({width: '160px', height: '90px'});
+    });
+
+    it('keeps the vertical filmstrip on wide viewports', () => {
+        setViewportWidth(1280);
+        const store = makeStore(makeParticipants(['p1', 'p4']));
+        render(
+            <Provider store={store}>
+                <SpeakerLayout/>
+            </Provider>,
+        );
+        expect(screen.getByTestId('speaker-layout')).not.toHaveClass('ot-speaker-layout--narrow');
+        expect(screen.getByTestId('speaker-layout-filmstrip')).not.toHaveClass('ot-speaker-layout__filmstrip--narrow');
+        expect(screen.getByTestId('participant-tile-p4')).toHaveStyle({height: '120px'});
     });
 });

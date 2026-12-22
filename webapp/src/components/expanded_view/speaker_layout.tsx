@@ -1,8 +1,11 @@
 import type React from 'react';
 import {useSelector} from 'react-redux';
 
+import './component.css';
+
 import {ParticipantTile} from './participant_tile';
 
+import {useIsNarrowViewport} from '../../hooks/use_panel_open';
 import {useT} from '../../util/i18n';
 import {selectParticipantOrder, selectParticipantsById, selectActiveSpeakers, selectPinnedParticipantId} from '../../util/selectors';
 
@@ -12,23 +15,15 @@ export const SpeakerLayout: React.FC = () => {
     const byId = useSelector(selectParticipantsById);
     const activeSpeakers = useSelector(selectActiveSpeakers);
     const pinnedId = useSelector(selectPinnedParticipantId);
+    const narrow = useIsNarrowViewport();
 
     if (order.length === 0) {
         return (
             <div
                 data-testid='speaker-layout-empty'
-                style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    width: '100%',
-                    height: '100%',
-                    color: 'rgba(255,255,255,0.5)',
-                    fontSize: 14,
-                    fontStyle: 'italic',
-                }}
+                className='ot-layout-empty'
             >
-                {t({de: 'Niemand im Meeting', en: 'Nobody in the meeting'})}
+                {t({de: 'Niemand im Anruf', en: 'Nobody in the call'})}
             </div>
         );
     }
@@ -41,11 +36,11 @@ export const SpeakerLayout: React.FC = () => {
     return (
         <div
             data-testid='speaker-layout'
-            style={{display: 'flex', width: '100%', height: '100%', gap: 8, padding: 16, boxSizing: 'border-box'}}
+            className={narrow ? 'ot-speaker-layout ot-speaker-layout--narrow' : 'ot-speaker-layout'}
         >
             <div
                 data-testid='speaker-layout-main'
-                style={{flex: 1, minWidth: 0}}
+                className='ot-speaker-layout__main'
             >
                 <ParticipantTile
                     participantId={speakerId}
@@ -54,13 +49,16 @@ export const SpeakerLayout: React.FC = () => {
                 />
             </div>
             {otherIds.length > 0 && (
-                <div style={{width: 'clamp(160px, 15%, 260px)', display: 'flex', flexDirection: 'column', gap: 8, overflowY: 'auto', flexShrink: 0}}>
+                <div
+                    data-testid='speaker-layout-filmstrip'
+                    className={narrow ? 'ot-speaker-layout__filmstrip ot-speaker-layout__filmstrip--narrow' : 'ot-speaker-layout__filmstrip'}
+                >
                     {otherIds.map((id) => (
                         <ParticipantTile
                             key={id}
                             participantId={id}
-                            width='100%'
-                            height={120}
+                            width={narrow ? 160 : '100%'}
+                            height={narrow ? 90 : 120}
                         />
                     ))}
                 </div>
