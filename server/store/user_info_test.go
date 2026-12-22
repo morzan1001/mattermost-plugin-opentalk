@@ -112,9 +112,37 @@ func TestUserInfo_Delete(t *testing.T) {
 	api.AssertExpectations(t)
 }
 
+func TestConnectionRevision_MissingIsNil(t *testing.T) {
+	api := &plugintest.API{}
+	api.On("KVGet", ConnectionRevisionKey("u1")).Return([]byte(nil), nil)
+
+	rev, err := New(api).LoadConnectionRevision("u1")
+	require.NoError(t, err)
+	assert.Nil(t, rev)
+}
+
+func TestConnectionRevision_BumpsToNewValues(t *testing.T) {
+	api := &plugintest.API{}
+	s := New(api)
+	var stored [][]byte
+	api.On("KVSetWithExpiry", ConnectionRevisionKey("u1"), mock.Anything, int64(0)).
+		Run(func(args mock.Arguments) { stored = append(stored, args.Get(1).([]byte)) }).Return(nil)
+
+	require.NoError(t, s.BumpConnectionRevision("u1"))
+	require.NoError(t, s.BumpConnectionRevision("u1"))
+	require.Len(t, stored, 2)
+	assert.NotEmpty(t, stored[0])
+	assert.NotEqual(t, stored[0], stored[1])
+
+	api.On("KVGet", ConnectionRevisionKey("u1")).Return(stored[1], nil)
+	rev, err := s.LoadConnectionRevision("u1")
+	require.NoError(t, err)
+	assert.Equal(t, stored[1], rev)
+}
+
 func TestDeleteLegacyUserInfo_RemovesOnlyRecordsBeforeV2(t *testing.T) {
 	api := &plugintest.API{}
-	api.On("KVList", 0, 200).Return([]string{"user_info_0123456789abcdef", UserInfoKey("u1"), "meeting_ch-1", "user_info_fedcba9876543210"}, nil)
+	api.On("KVList", 0, 200).Return([]string{"user_info_0123456789abcdef", UserInfoKey("u1"), ConnectionRevisionKey("u1"), "meeting_ch-1", "user_info_fedcba9876543210"}, nil)
 	api.On("KVDelete", "user_info_0123456789abcdef").Return(nil).Once()
 	api.On("KVDelete", "user_info_fedcba9876543210").Return(nil).Once()
 

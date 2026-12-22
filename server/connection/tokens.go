@@ -96,20 +96,40 @@ func (m *Manager) accessToken(ctx context.Context, mmUserID, rejected string) (s
 	refreshed.AccessExpiry = tok.Expiry
 	saved, err := m.Store.SaveUserInfoCAS(m.EncryptionKey, &refreshed, raw)
 	if err != nil {
-		// A rotated refresh token that is not stored leaves a revoked one behind.
 		m.API.LogError("[opentalk] storing refreshed OpenTalk tokens failed", "user", mmUserID,
 			"refresh_token_rotated", tok.RefreshToken != info.RefreshToken, "err", err.Error())
+		m.revokeUnlessStored(ctx, mmUserID, tok.RefreshToken)
 		return "", fmt.Errorf("store refreshed tokens: %w", err)
 	}
 	if !saved {
-		// Only a disconnect or a new connect writes without the lock; neither may be overwritten.
 		current, err := m.Load(mmUserID)
 		if err != nil {
+			m.revokeRotated(ctx, mmUserID, tok.RefreshToken)
 			return "", err
+		}
+		if current.RefreshToken != tok.RefreshToken {
+			m.revokeRotated(ctx, mmUserID, tok.RefreshToken)
 		}
 		return current.AccessToken, nil
 	}
 	return refreshed.AccessToken, nil
+}
+
+func (m *Manager) revokeUnlessStored(ctx context.Context, mmUserID, refreshToken string) {
+	info, _, err := m.Store.LoadUserInfo(m.EncryptionKey, mmUserID)
+	if err == nil && info.RefreshToken == refreshToken {
+		return
+	}
+	m.revokeRotated(ctx, mmUserID, refreshToken)
+}
+
+func (m *Manager) revokeRotated(ctx context.Context, mmUserID, refreshToken string) {
+	if err := m.OIDC.RevokeRefreshToken(context.WithoutCancel(ctx), refreshToken); err != nil {
+		m.API.LogError("[opentalk] revoking a rotated refresh token that could not be stored failed",
+			"user", mmUserID, "err", err.Error())
+		return
+	}
+	m.API.LogInfo("[opentalk] revoked a rotated refresh token that could not be stored", "user", mmUserID)
 }
 
 func usable(info *store.UserInfo, rejected string) bool {

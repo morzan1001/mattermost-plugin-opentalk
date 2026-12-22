@@ -32,7 +32,8 @@ const (
 type Plugin struct {
 	plugin.MattermostPlugin
 
-	runtime atomic.Pointer[runtimeConfig]
+	runtime          atomic.Pointer[runtimeConfig]
+	configGeneration atomic.Uint64
 
 	botUserID string
 
@@ -155,6 +156,7 @@ func (p *Plugin) UserHasBeenDeactivated(_ *plugin.Context, user *model.User) {
 }
 
 func (p *Plugin) connections(rc *runtimeConfig) *connection.Manager {
+	generation := rc.generation
 	return &connection.Manager{
 		API:                  p.API,
 		Store:                p.store,
@@ -163,6 +165,10 @@ func (p *Plugin) connections(rc *runtimeConfig) *connection.Manager {
 		OpenTalk:             rc.openTalk,
 		RequireMatchingEmail: rc.cfg.RequireMatchingEmail,
 		DeviceFlows:          p.deviceFlows,
+		ConfigChanged: func() bool {
+			current := p.runtime.Load()
+			return current == nil || current.generation != generation
+		},
 	}
 }
 

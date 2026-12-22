@@ -1,6 +1,7 @@
 package connection
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"sync"
@@ -51,10 +52,11 @@ type DeviceOutcome struct {
 }
 
 var (
-	errDeviceReplaced  = errors.New("device connect replaced")
-	errDeviceCancelled = errors.New("device connect cancelled")
-	errDeviceStopped   = errors.New("plugin stopped")
-	errDeviceOutdated  = errors.New("plugin settings changed")
+	errDeviceReplaced     = errors.New("device connect replaced")
+	errDeviceCancelled    = errors.New("device connect cancelled")
+	errDeviceDisconnected = errors.New("device connect ended by disconnect")
+	errDeviceStopped      = errors.New("plugin stopped")
+	errDeviceOutdated     = errors.New("plugin settings changed")
 )
 
 // DeviceFlows runs the device-code connects started on this node, at most one per user. It lives as
@@ -69,7 +71,8 @@ type DeviceFlows struct {
 }
 
 type deviceFlow struct {
-	cancel context.CancelCauseFunc
+	cancel     context.CancelCauseFunc
+	completing bool
 }
 
 func NewDeviceFlows() *DeviceFlows {
@@ -85,7 +88,7 @@ func (f *DeviceFlows) Stop() {
 	f.wg.Wait()
 }
 
-// CancelAll ends every flow: each polls and connects with the settings it started with.
+// CancelAll ends every flow, including one committing its result under the old settings.
 func (f *DeviceFlows) CancelAll() {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -95,9 +98,9 @@ func (f *DeviceFlows) CancelAll() {
 	clear(f.pending)
 }
 
-// run starts poll for the user's new flow. poll calls settle once a cancel can no longer stop its
-// outcome, so a late cancel neither finds the flow nor reports it as cancelled.
-func (f *DeviceFlows) run(mmUserID string, poll func(ctx context.Context, settle func())) error {
+// run starts poll for the user's new flow and keeps it visible until poll returns, so a settings
+// change, disconnect or replacement can still abort a completing flow.
+func (f *DeviceFlows) run(mmUserID string, poll func(ctx context.Context, completing func())) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.ctx.Err() != nil {
@@ -109,12 +112,19 @@ func (f *DeviceFlows) run(mmUserID string, poll func(ctx context.Context, settle
 	ctx, cancel := context.WithCancelCause(f.ctx)
 	flow := &deviceFlow{cancel: cancel}
 	f.pending[mmUserID] = flow
-	settle := func() { f.release(mmUserID, flow) }
 	f.wg.Go(func() {
-		defer settle()
-		poll(ctx, settle)
+		defer f.release(mmUserID, flow)
+		poll(ctx, func() { f.markCompleting(mmUserID, flow) })
 	})
 	return nil
+}
+
+func (f *DeviceFlows) markCompleting(mmUserID string, flow *deviceFlow) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.pending[mmUserID] == flow {
+		flow.completing = true
+	}
 }
 
 func (f *DeviceFlows) release(mmUserID string, flow *deviceFlow) {
@@ -126,21 +136,28 @@ func (f *DeviceFlows) release(mmUserID string, flow *deviceFlow) {
 	flow.cancel(nil)
 }
 
-func (f *DeviceFlows) cancel(mmUserID string) bool {
+func (f *DeviceFlows) cancel(mmUserID string, cause error, includeCompleting bool) (cancelled, completing bool) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	flow := f.pending[mmUserID]
 	if flow == nil {
-		return false
+		return false, false
+	}
+	if flow.completing && !includeCompleting {
+		return false, true
 	}
 	delete(f.pending, mmUserID)
-	flow.cancel(errDeviceCancelled)
-	return true
+	flow.cancel(cause)
+	return true, false
 }
 
 // StartDeviceConnect asks the IdP for a device code (RFC 8628) and polls for the user's approval in the
 // background, replacing a pending device connect of the user. notify, if set, learns how it ended.
 func (m *Manager) StartDeviceConnect(ctx context.Context, mmUserID string, notify func(DeviceOutcome)) (*store.DeviceFlow, error) {
+	revision, err := m.Store.LoadConnectionRevision(mmUserID)
+	if err != nil {
+		return nil, err
+	}
 	claimed, err := m.Store.ClaimDeviceFlowStart(mmUserID, deviceRestartWindow)
 	if err != nil {
 		return nil, err
@@ -183,8 +200,8 @@ func (m *Manager) StartDeviceConnect(ctx context.Context, mmUserID string, notif
 	if notify == nil {
 		notify = func(DeviceOutcome) {}
 	}
-	err = m.DeviceFlows.run(mmUserID, func(ctx context.Context, settle func()) {
-		m.pollDevice(ctx, settle, mmUserID, da, verifier, record, notify)
+	err = m.DeviceFlows.run(mmUserID, func(ctx context.Context, completing func()) {
+		m.pollDevice(ctx, completing, mmUserID, da, verifier, record, notify, revision)
 	})
 	if err != nil {
 		_, _ = m.Store.DeleteDeviceFlowCAS(mmUserID, record)
@@ -198,63 +215,100 @@ func (m *Manager) StartDeviceConnect(ctx context.Context, mmUserID string, notif
 	return flow, nil
 }
 
-func (m *Manager) pollDevice(ctx context.Context, settle func(), mmUserID string, da *oauth2.DeviceAuthResponse, verifier string, record []byte, notify func(DeviceOutcome)) {
+func (m *Manager) pollDevice(ctx context.Context, completing func(), mmUserID string, da *oauth2.DeviceAuthResponse, verifier string, record []byte, notify func(DeviceOutcome), revision []byte) {
 	tok, info, err := m.OIDC.DeviceToken(ctx, da, verifier)
-	if err != nil && ctx.Err() != nil {
+	if err != nil {
+		if ctx.Err() != nil {
+			m.endCancelledDevice(ctx, mmUserID, record, notify)
+			return
+		}
+		completing()
+		m.commitDeviceOutcome(mmUserID, record, m.idpDeviceOutcome(mmUserID, err), notify)
+		return
+	}
+	completing()
+	if ctx.Err() != nil {
+		m.revokeUnstored(ctx, mmUserID, tok)
 		m.endCancelledDevice(ctx, mmUserID, record, notify)
 		return
 	}
-	// A cancel from here on comes too late to stop the outcome, which takes only a moment.
-	ctx = context.WithoutCancel(ctx)
-	settle()
 
-	// Only the flow that is still the user's current one may connect or report.
-	current, dErr := m.Store.DeleteDeviceFlowCAS(mmUserID, record)
-	if dErr != nil {
-		m.API.LogWarn("[opentalk] finishing a device connect failed", "user", mmUserID, "err", dErr.Error())
-		if tok != nil {
-			m.revokeUnstored(ctx, mmUserID, tok)
+	deviceErr := m.completeConnect(ctx, mmUserID, tok, info, &deviceCompletion{
+		revision: revision,
+		current:  func() (bool, error) { return m.deviceFlowCurrent(mmUserID, record) },
+	})
+	if deviceErr == nil {
+		if _, dErr := m.Store.DeleteDeviceFlowCAS(mmUserID, record); dErr != nil {
+			m.API.LogWarn("[opentalk] removing a finished device connect failed", "user", mmUserID, "err", dErr.Error())
 		}
-		m.broadcastDeviceState(mmUserID, DeviceFailed)
-		notify(DeviceOutcome{Status: DeviceFailed})
+		notify(DeviceOutcome{Status: DeviceConnected, Email: info.Email})
 		return
 	}
-	if !current {
-		// Replaced or cancelled, possibly through another node; that start or cancel has told the user.
-		if tok != nil {
-			m.revokeUnstored(ctx, mmUserID, tok)
-		}
+	if ctx.Err() != nil {
+		m.endCancelledDevice(ctx, mmUserID, record, notify)
+		return
+	}
+	switch {
+	case errors.Is(deviceErr, errDeviceFlowReplaced):
 		notify(DeviceOutcome{Status: DeviceReplaced})
-		return
+	case errors.Is(deviceErr, ErrIdentityMismatch):
+		m.commitDeviceOutcome(mmUserID, record, DeviceOutcome{Status: DeviceIdentityMismatch}, notify)
+	case errors.Is(deviceErr, errConfigChanged), errors.Is(deviceErr, ErrConnectSuperseded):
+		m.cancelUncommittedDeviceFlow(mmUserID, record, notify)
+	default:
+		m.API.LogWarn("[opentalk] device connect could not be completed", "user", mmUserID, "err", deviceErr.Error())
+		m.commitDeviceOutcome(mmUserID, record, DeviceOutcome{Status: DeviceFailed}, notify)
 	}
-
-	outcome := m.deviceOutcome(ctx, mmUserID, tok, info, err)
-	if outcome.Status != DeviceConnected {
-		// A success is announced by CompleteConnect as user_connected_state.
-		m.broadcastDeviceState(mmUserID, outcome.Status)
-	}
-	notify(outcome)
 }
 
-func (m *Manager) deviceOutcome(ctx context.Context, mmUserID string, tok *oauth2.Token, info *oidc.UserInfo, err error) DeviceOutcome {
+func (m *Manager) deviceFlowCurrent(mmUserID string, record []byte) (bool, error) {
+	stored, err := m.Store.Get(store.DeviceFlowKey(mmUserID))
+	if errors.Is(err, store.ErrNotFound) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return bytes.Equal(stored, record), nil
+}
+
+func (m *Manager) idpDeviceOutcome(mmUserID string, err error) DeviceOutcome {
 	switch {
 	case errors.Is(err, oidc.ErrDeviceDenied):
 		return DeviceOutcome{Status: DeviceDenied}
 	case errors.Is(err, oidc.ErrDeviceExpired):
 		return DeviceOutcome{Status: DeviceExpired}
-	case err != nil:
+	default:
 		m.API.LogWarn("[opentalk] device connect failed at the IdP", "user", mmUserID, "err", err.Error())
 		return DeviceOutcome{Status: DeviceFailed}
 	}
-	err = m.CompleteConnect(ctx, mmUserID, tok, info)
-	if errors.Is(err, ErrIdentityMismatch) {
-		return DeviceOutcome{Status: DeviceIdentityMismatch}
-	}
+}
+
+func (m *Manager) commitDeviceOutcome(mmUserID string, record []byte, outcome DeviceOutcome, notify func(DeviceOutcome)) {
+	current, err := m.Store.DeleteDeviceFlowCAS(mmUserID, record)
 	if err != nil {
-		m.API.LogWarn("[opentalk] device connect could not be completed", "user", mmUserID, "err", err.Error())
-		return DeviceOutcome{Status: DeviceFailed}
+		m.API.LogWarn("[opentalk] finishing a device connect failed", "user", mmUserID, "err", err.Error())
+		m.broadcastDeviceState(mmUserID, DeviceFailed)
+		notify(DeviceOutcome{Status: DeviceFailed})
+		return
 	}
-	return DeviceOutcome{Status: DeviceConnected, Email: info.Email}
+	if !current {
+		notify(DeviceOutcome{Status: DeviceReplaced})
+		return
+	}
+	m.broadcastDeviceState(mmUserID, outcome.Status)
+	notify(outcome)
+}
+
+func (m *Manager) cancelUncommittedDeviceFlow(mmUserID string, record []byte, notify func(DeviceOutcome)) {
+	current, err := m.Store.DeleteDeviceFlowCAS(mmUserID, record)
+	if err != nil {
+		m.API.LogWarn("[opentalk] finishing a device connect failed", "user", mmUserID, "err", err.Error())
+	}
+	if current {
+		m.broadcastDeviceState(mmUserID, DeviceCancelled)
+	}
+	notify(DeviceOutcome{Status: DeviceCancelled})
 }
 
 func (m *Manager) endCancelledDevice(ctx context.Context, mmUserID string, record []byte, notify func(DeviceOutcome)) {
@@ -290,15 +344,26 @@ func (m *Manager) PendingDeviceConnect(mmUserID string) (*store.DeviceFlow, erro
 	return flow, err
 }
 
-// CancelDeviceConnect ends the user's device connect: a poller on this node stops at once, one on
-// another node can no longer complete it.
+// CancelDeviceConnect ends the user's pending device connect: a poller on this node stops at once, one on
+// another node can no longer complete it. A flow already committing its result is too late to cancel.
 func (m *Manager) CancelDeviceConnect(mmUserID string) error {
-	local := m.DeviceFlows.cancel(mmUserID)
+	return m.cancelDeviceConnect(mmUserID, errDeviceCancelled, false)
+}
+
+func (m *Manager) abortDeviceConnect(mmUserID string) error {
+	return m.cancelDeviceConnect(mmUserID, errDeviceDisconnected, true)
+}
+
+func (m *Manager) cancelDeviceConnect(mmUserID string, cause error, includeCompleting bool) error {
+	cancelled, completing := m.DeviceFlows.cancel(mmUserID, cause, includeCompleting)
+	if completing {
+		return nil
+	}
 	stored, err := m.Store.DeleteDeviceFlow(mmUserID)
 	if err != nil {
 		return err
 	}
-	if local || stored {
+	if cancelled || stored {
 		m.broadcastDeviceState(mmUserID, DeviceCancelled)
 	}
 	return nil
