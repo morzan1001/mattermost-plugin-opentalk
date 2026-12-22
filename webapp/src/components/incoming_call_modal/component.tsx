@@ -174,12 +174,12 @@ const IncomingCallModal: React.FC = () => {
             aria-modal={true}
             aria-label={`${call.hostName} ${t({de: 'ruft an', en: 'is calling'})}`}
             tabIndex={-1}
+            className='ot-z-ring'
             style={{
                 outline: 'none',
                 position: 'fixed',
                 inset: 0,
                 background: 'rgba(0,0,0,0.55)',
-                zIndex: 99999,
                 display: 'flex',
                 alignItems: 'center',
                 justifyContent: 'center',

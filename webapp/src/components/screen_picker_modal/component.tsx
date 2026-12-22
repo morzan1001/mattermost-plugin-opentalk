@@ -33,11 +33,11 @@ const ScreenPickerModal: React.FC = () => {
     return ReactDOM.createPortal(
         <div
             data-testid='screen-picker-modal'
+            className='ot-z-dialog'
             style={{
                 position: 'fixed',
                 inset: 0,
                 background: 'rgba(0,0,0,0.55)',
-                zIndex: 99998,
                 display: 'flex',
                 alignItems: 'center',
                 justifyContent: 'center',

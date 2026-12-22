@@ -42,6 +42,7 @@ describe('ReconnectingBanner', () => {
             </Provider>,
         );
         expect(screen.getByTestId('reconnecting-banner')).toBeInTheDocument();
+        expect(screen.getByTestId('reconnecting-banner')).toHaveClass('ot-z-widget');
         expect(screen.getByText('Restoring connection…')).toBeInTheDocument();
     });
 

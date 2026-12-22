@@ -105,11 +105,11 @@ const ExpandedView: React.FC = () => {
             <div
                 ref={overlayRef}
                 data-testid='expanded-view'
+                className='ot-z-expanded'
                 style={{
                     position: 'fixed',
                     inset: 0,
                     background: '#0c1018',
-                    zIndex: 9998,
                     display: 'flex',
                     flexDirection: 'column',
                     color: 'white',

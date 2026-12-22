@@ -8,14 +8,12 @@ import {useOverlayRoot} from '../../hooks/use_overlay_root';
 import {useT} from '../../util/i18n';
 import {selectIsHost, selectSessionStatus, selectWaitingParticipants} from '../../util/selectors';
 
-// Above the expanded view (9998) and the mini bar (9999).
 const panelStyle: React.CSSProperties = {
     position: 'fixed',
     left: 16,
     bottom: 16,
     width: 300,
     maxWidth: 'calc(100vw - 32px)',
-    zIndex: 10000,
     background: '#22293a',
     color: 'white',
     borderRadius: 10,
@@ -69,6 +67,7 @@ const WaitingRoomCard: React.FC<{participants: WaitingParticipant[]}> = ({partic
             data-testid='waiting-room-panel'
             role='region'
             aria-label={t({de: 'Warteraum', en: 'Waiting room'})}
+            className='ot-z-widget'
             style={panelStyle}
         >
             <div

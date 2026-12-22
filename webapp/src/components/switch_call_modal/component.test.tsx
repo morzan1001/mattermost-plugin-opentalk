@@ -105,6 +105,7 @@ describe('SwitchCallModal', () => {
         );
         renderModal(store);
         expect(screen.getByTestId('switch-call-modal')).toBeInTheDocument();
+        expect(screen.getByTestId('switch-call-modal')).toHaveClass('ot-z-switch-dialog');
         expect(screen.getByText('You are already in a meeting')).toBeInTheDocument();
         expect(screen.getByText('Bob Caller')).toBeInTheDocument();
         expect(screen.getByText('Switch')).toBeInTheDocument();

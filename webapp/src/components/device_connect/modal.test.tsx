@@ -85,6 +85,7 @@ describe('DeviceConnectModal', () => {
         const store = makeStore();
         await openWithCode(store);
         const backdrop = screen.getByTestId('opentalk-device-connect-backdrop');
+        expect(backdrop).toHaveClass('ot-z-dialog');
 
         fireEvent.mouseDown(screen.getByTestId('opentalk-device-code'));
         fireEvent.click(backdrop);

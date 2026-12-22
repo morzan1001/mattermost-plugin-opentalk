@@ -39,10 +39,10 @@ const ConsentDialog: React.FC<{features: ConsentFeature[]}> = ({features}) => {
 
     return ReactDOM.createPortal(
         <div
+            className='ot-z-dialog'
             style={{
                 position: 'fixed',
                 inset: 0,
-                zIndex: 10001,
                 display: 'flex',
                 alignItems: 'center',
                 justifyContent: 'center',

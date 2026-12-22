@@ -11,7 +11,6 @@ const stackStyle: React.CSSProperties = {
     top: 60,
     left: '50%',
     transform: 'translateX(-50%)',
-    zIndex: 100000,
     maxWidth: '90vw',
     display: 'flex',
     flexDirection: 'column',
@@ -30,6 +29,7 @@ const NoticeStack: React.FC = () => {
     return ReactDOM.createPortal(
         <div
             data-testid='opentalk-notice-stack'
+            className='ot-z-widget'
             style={stackStyle}
         >
             <NoticeBanner/>

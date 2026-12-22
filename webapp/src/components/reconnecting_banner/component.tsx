@@ -17,7 +17,6 @@ const bannerStyle: React.CSSProperties = {
     boxShadow: '0 8px 28px rgba(0,0,0,0.35)',
     fontFamily: 'Inter, system-ui, sans-serif',
     fontSize: 13,
-    zIndex: 9997,
     maxWidth: '90vw',
     display: 'flex',
     alignItems: 'center',
@@ -46,6 +45,7 @@ const ReconnectingBanner: React.FC = () => {
         <div
             data-testid='reconnecting-banner'
             role='status'
+            className='ot-z-widget'
             style={bannerStyle}
         >
             <span>{t({de: 'Verbindung wird wiederhergestellt …', en: 'Restoring connection…'})}</span>

@@ -40,6 +40,7 @@ describe('WaitingRoomPanel', () => {
     it('lists everyone waiting and admits a single participant', () => {
         renderPanel({});
         const panel = screen.getByTestId('waiting-room-panel');
+        expect(panel).toHaveClass('ot-z-widget');
         expect(panel).toHaveTextContent('2 people are waiting to join');
         expect(panel).toHaveTextContent('Guest One');
         expect(panel).toHaveTextContent('Guest Two');

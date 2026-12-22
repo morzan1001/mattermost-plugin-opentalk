@@ -29,10 +29,10 @@ export const LeaveCallModal: React.FC<LeaveCallModalProps> = ({open, onClose, on
 
     return (
         <div
+            className='ot-z-dialog'
             style={{
                 position: 'fixed',
                 inset: 0,
-                zIndex: 10000,
                 display: 'flex',
                 alignItems: 'center',
                 justifyContent: 'center',
@@ -51,7 +51,6 @@ export const LeaveCallModal: React.FC<LeaveCallModalProps> = ({open, onClose, on
                     borderRadius: 10,
                     boxShadow: '0 12px 32px rgba(0,0,0,0.45)',
                     minWidth: 260,
-                    zIndex: 10001,
                 }}
                 role='dialog'
                 aria-modal={true}

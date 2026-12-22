@@ -50,6 +50,7 @@ const DeviceConnectModal: React.FC = () => {
     return ReactDOM.createPortal(
         <div
             data-testid='opentalk-device-connect-backdrop'
+            className='ot-z-dialog'
             onMouseDown={(e) => {
                 pressedBackdrop.current = e.target === e.currentTarget;
             }}
@@ -61,7 +62,6 @@ const DeviceConnectModal: React.FC = () => {
             style={{
                 position: 'fixed',
                 inset: 0,
-                zIndex: 10050,
                 background: 'rgba(0, 0, 0, 0.64)',
                 display: 'flex',
                 alignItems: 'center',

@@ -159,7 +159,7 @@ describe('MeetingMiniBar', () => {
             </Provider>,
         );
         const restore = screen.getByRole('button', {name: 'Restore OpenTalk meeting (3 participants)'});
-        expect(restore.style.zIndex).toBe('9999');
+        expect(restore).toHaveClass('ot-z-widget');
         expect(restore.style.right).toBe('60px');
     });
 

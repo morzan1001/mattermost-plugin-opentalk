@@ -31,6 +31,7 @@ describe('NoticeStack', () => {
         renderStack();
 
         const stack = screen.getByTestId('opentalk-notice-stack');
+        expect(stack).toHaveClass('ot-z-widget');
         expect(stack).toContainElement(screen.getByTestId('opentalk-notice-banner'));
         expect(stack).toContainElement(screen.getByTestId('opentalk-enable-audio'));
         expect(stack).toContainElement(screen.getByTestId('channel-call-toast'));

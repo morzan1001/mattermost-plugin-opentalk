@@ -125,6 +125,7 @@ describe('ExpandedView', () => {
             </Provider>,
         );
         expect(screen.getByTestId('expanded-view')).toBeInTheDocument();
+        expect(screen.getByTestId('expanded-view')).toHaveClass('ot-z-expanded');
     });
 
     it('renders the OpenTalk meeting label in the header', () => {

@@ -107,6 +107,7 @@ describe('ParticipantMenu', () => {
             </Provider>,
         );
         openMenu();
+        expect(screen.getByTestId('participant-menu-mute-p1').parentElement).toHaveClass('ot-z-menu');
         fireEvent.click(screen.getByTestId('participant-menu-mute-p1'));
         expect(mute).toHaveBeenCalledWith('p1');
         expect(screen.queryByTestId('participant-menu-mute-p1')).not.toBeInTheDocument();

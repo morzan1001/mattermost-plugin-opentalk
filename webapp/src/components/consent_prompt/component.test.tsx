@@ -44,6 +44,7 @@ describe('ConsentPrompt', () => {
     it('tells that only the mic is held back for audio-only features', () => {
         renderPrompt([{feature: 'automatic_meeting_protocol', pseudonymous: false}]);
         const dialog = screen.getByTestId('consent-prompt');
+        expect(dialog.parentElement).toHaveClass('ot-z-dialog');
         expect(dialog).toHaveTextContent('Automatic meeting minutes (with names)');
         expect(dialog).toHaveTextContent('Without your consent, your microphone stays off.');
     });

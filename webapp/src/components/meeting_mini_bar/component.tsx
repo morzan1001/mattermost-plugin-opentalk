@@ -108,6 +108,7 @@ const MeetingMiniBar: React.FC = () => {
             <button
                 type='button'
                 data-testid='mini-bar-restore'
+                className='ot-z-widget'
                 onClick={() => dispatch(setMinimized(false))}
                 title={restoreLabel}
                 aria-label={restoreLabel}
@@ -115,7 +116,6 @@ const MeetingMiniBar: React.FC = () => {
                     position: 'fixed',
                     bottom: MARGIN,
                     right: APP_BAR_INSET,
-                    zIndex: 9999,
                     width: 60,
                     height: 60,
                     borderRadius: '50%',
@@ -141,7 +141,7 @@ const MeetingMiniBar: React.FC = () => {
         <>
             <div
                 ref={nodeRef}
-                className='opentalk-mini-bar'
+                className='opentalk-mini-bar ot-z-widget'
                 style={{
                     background: '#1c2230',
                     color: 'white',
@@ -149,7 +149,6 @@ const MeetingMiniBar: React.FC = () => {
                     borderRadius: 12,
                     display: 'flex',
                     flexDirection: 'column',
-                    zIndex: 9999,
                     boxShadow: '0 8px 28px rgba(0,0,0,0.45)',
                     fontFamily: 'Inter, system-ui, sans-serif',
                     overflow: 'hidden',

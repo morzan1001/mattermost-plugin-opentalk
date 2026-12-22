@@ -119,11 +119,11 @@ const SwitchCallModal: React.FC = () => {
     return ReactDOM.createPortal(
         <div
             data-testid='switch-call-modal'
+            className='ot-z-switch-dialog'
             style={{
                 position: 'fixed',
                 inset: 0,
                 background: 'rgba(0,0,0,0.5)',
-                zIndex: 99999,
                 display: 'flex',
                 alignItems: 'center',
                 justifyContent: 'center',

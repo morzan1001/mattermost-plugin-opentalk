@@ -79,6 +79,7 @@ describe('ScreenPickerModal', () => {
         });
 
         expect(screen.getByTestId('screen-picker-modal')).toBeTruthy();
+        expect(screen.getByTestId('screen-picker-modal')).toHaveClass('ot-z-dialog');
         expect(screen.getByTestId('screen-picker-tile-screen:0:0')).toBeTruthy();
         expect(screen.getByTestId('screen-picker-tile-window:1:0')).toBeTruthy();
         const close = screen.getByLabelText('Close');

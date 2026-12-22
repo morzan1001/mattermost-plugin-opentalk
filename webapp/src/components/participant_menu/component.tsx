@@ -36,9 +36,7 @@ const triggerStyle: React.CSSProperties = {
     cursor: 'pointer',
 };
 
-// Portaled out of the tree: the tile root clips overflow, so an in-tree
-// popover would be cut off. z-index above the expanded view (9998), mini
-// bar (9999) and leave modal (10001).
+// Portaled out of the tree: the tile root clips overflow, so an in-tree popover would be cut off.
 const menuStyle: React.CSSProperties = {
     position: 'fixed',
     background: '#22293a',
@@ -46,7 +44,6 @@ const menuStyle: React.CSSProperties = {
     boxShadow: '0 12px 32px rgba(0,0,0,0.45)',
     padding: 4,
     minWidth: 190,
-    zIndex: 10002,
     display: 'flex',
     flexDirection: 'column',
 };
@@ -168,6 +165,7 @@ export const ParticipantMenu: React.FC<ParticipantMenuProps> = ({participantId})
             {position && ReactDOM.createPortal(
                 <div
                     ref={menuRef}
+                    className='ot-z-menu'
                     style={{...menuStyle, ...position}}
                 >
                     <button

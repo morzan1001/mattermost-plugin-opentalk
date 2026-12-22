@@ -165,6 +165,7 @@ describe('IncomingCallModal', () => {
         );
         renderModal(store);
         expect(screen.getByTestId('incoming-call-modal')).toBeInTheDocument();
+        expect(screen.getByTestId('incoming-call-modal')).toHaveClass('ot-z-ring');
         expect(screen.getByText('Alice Tester is calling')).toBeInTheDocument();
         expect(screen.getByText('ringing …')).toBeInTheDocument();
     });
