@@ -182,7 +182,7 @@ func (c *Client) Exchange(ctx context.Context, code, pkceVerifier string) (*oaut
 	info, err := c.fetchUserInfo(ctx, d, tok)
 	if err != nil {
 		if tok.RefreshToken != "" {
-			_ = c.revoke(ctx, d, tok.RefreshToken)
+			_ = c.revoke(context.WithoutCancel(ctx), d, tok.RefreshToken)
 		}
 		return nil, nil, fmt.Errorf("userinfo: %w", classify(err))
 	}
@@ -352,9 +352,50 @@ func (c *Client) revoke(ctx context.Context, d *discovery, refreshToken string) 
 	return nil
 }
 
+// statusRecorder exposes the HTTP status of go-oidc's userinfo call, whose error is otherwise only the status line.
+type statusRecorder struct {
+	endpoint string
+	next     http.RoundTripper
+	mu       sync.Mutex
+	status   int
+}
+
+func (r *statusRecorder) RoundTrip(req *http.Request) (*http.Response, error) {
+	resp, err := r.next.RoundTrip(req)
+	if err == nil && req.URL.String() == r.endpoint {
+		r.mu.Lock()
+		r.status = resp.StatusCode
+		r.mu.Unlock()
+	}
+	return resp, err
+}
+
+func (r *statusRecorder) recorded() int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.status
+}
+
+type userInfoError struct {
+	status int
+	err    error
+}
+
+func (e *userInfoError) Error() string { return e.err.Error() }
+func (e *userInfoError) Unwrap() error { return e.err }
+
 func (c *Client) fetchUserInfo(ctx context.Context, d *discovery, tok *oauth2.Token) (*UserInfo, error) {
-	raw, err := d.provider.UserInfo(c.withHTTP(ctx), oauth2.StaticTokenSource(tok))
+	rec := &statusRecorder{endpoint: d.provider.UserInfoEndpoint(), next: c.http.Transport}
+	if rec.next == nil {
+		rec.next = http.DefaultTransport
+	}
+	client := *c.http
+	client.Transport = rec
+	raw, err := d.provider.UserInfo(coreos.ClientContext(ctx, &client), oauth2.StaticTokenSource(tok))
 	if err != nil {
+		if status := rec.recorded(); status != 0 {
+			return nil, &userInfoError{status: status, err: err}
+		}
 		return nil, err
 	}
 	var info UserInfo
@@ -365,6 +406,14 @@ func (c *Client) fetchUserInfo(ctx context.Context, d *discovery, tok *oauth2.To
 }
 
 func classify(err error) error {
+	if uiErr, ok := errors.AsType[*userInfoError](err); ok {
+		switch {
+		case uiErr.status == http.StatusTooManyRequests || uiErr.status >= http.StatusInternalServerError:
+			return fmt.Errorf("%w: %w", ErrUnavailable, err)
+		default:
+			return fmt.Errorf("%w: %w", ErrRejected, err)
+		}
+	}
 	if re, ok := errors.AsType[*oauth2.RetrieveError](err); ok {
 		status := re.Response.StatusCode
 		switch {

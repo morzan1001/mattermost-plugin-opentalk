@@ -256,6 +256,62 @@ func TestExchange_RevokesTheTokenWhenUserinfoFails(t *testing.T) {
 	assert.Equal(t, "refresh-jwt", idp.revocations[0].form.Get("token"))
 }
 
+func TestExchange_ClassifiesUserinfoFailuresByHTTPStatus(t *testing.T) {
+	cases := []struct {
+		status int
+		want   error
+	}{
+		{http.StatusTooManyRequests, ErrUnavailable},
+		{http.StatusBadGateway, ErrUnavailable},
+		{http.StatusServiceUnavailable, ErrUnavailable},
+		{http.StatusUnauthorized, ErrRejected},
+		{http.StatusForbidden, ErrRejected},
+		{http.StatusBadRequest, ErrRejected},
+	}
+	for _, tc := range cases {
+		t.Run(http.StatusText(tc.status), func(t *testing.T) {
+			idp := newFakeIdP(t)
+			idp.userinfo = func(w http.ResponseWriter) { w.WriteHeader(tc.status) }
+			c := idp.client("test-secret")
+
+			_, _, err := c.Exchange(context.Background(), "code", "verifier")
+
+			require.ErrorIs(t, err, tc.want)
+			require.Len(t, idp.revocations, 1, "the token is still revoked")
+		})
+	}
+}
+
+func TestExchange_ClassifiesAnUnreachableUserinfoEndpointAsUnavailable(t *testing.T) {
+	dead := httptest.NewServer(http.NotFoundHandler())
+	deadURL := dead.URL
+	dead.Close()
+	idp := newFakeIdP(t)
+	idp.metadata["userinfo_endpoint"] = deadURL + "/userinfo"
+	c := idp.client("test-secret")
+
+	_, _, err := c.Exchange(context.Background(), "code", "verifier")
+
+	require.ErrorIs(t, err, ErrUnavailable)
+	require.Len(t, idp.revocations, 1)
+}
+
+func TestExchange_RevocationOutlivesTheRequest(t *testing.T) {
+	idp := newFakeIdP(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	idp.userinfo = func(w http.ResponseWriter) {
+		cancel()
+		w.WriteHeader(http.StatusServiceUnavailable)
+	}
+	c := idp.client("test-secret")
+
+	_, _, err := c.Exchange(ctx, "code", "verifier")
+
+	require.Error(t, err)
+	require.Len(t, idp.revocations, 1, "cleanup must not depend on the cancelled request context")
+	assert.Equal(t, "refresh-jwt", idp.revocations[0].form.Get("token"))
+}
+
 func TestRevokeRefreshToken(t *testing.T) {
 	t.Run("confidential client", func(t *testing.T) {
 		idp := newFakeIdP(t)
