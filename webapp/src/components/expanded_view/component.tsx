@@ -11,7 +11,7 @@ import {SpeakerLayout} from './speaker_layout';
 
 import {leaveActiveConference, endActiveMeeting, lowerAllHands, resetHand, toggleMic, toggleCam, toggleScreenShare, raiseLocalHand, lowerLocalHand} from '../../conference/controller';
 import {useAutoHide} from '../../hooks/use_auto_hide';
-import {useCallShortcuts} from '../../hooks/use_call_shortcuts';
+import {CALL_SHORTCUTS, useCallShortcuts} from '../../hooks/use_call_shortcuts';
 import {useEscapeLayer} from '../../hooks/use_escape_layer';
 import {useFullscreen} from '../../hooks/use_fullscreen';
 import {useLayoutMode} from '../../hooks/use_layout_mode';
@@ -57,13 +57,29 @@ const ExpandedView: React.FC = () => {
     const active = expanded && status === 'connected';
     const chrome = useAutoHide(active);
 
+    const onLeaveClick = () => {
+        // Only the room owner can end for everyone; the server end-endpoint
+        // authorizes the meeting creator, not mid-call moderators. DM owners end
+        // outright -- "leave just for me" would strand an empty room in KV until
+        // the reaper, blocking re-rings. Mirrors the mini-bar hangup.
+        if (isRoomOwner && isDM) {
+            endActiveMeeting();
+        } else if (isRoomOwner) {
+            setShowLeavePrompt(true);
+        } else {
+            leaveActiveConference();
+        }
+    };
+
     useCallShortcuts(active, {
         onToggleMic: () => toggleMic(),
         onToggleCam: () => toggleCam(),
         onToggleScreen: () => toggleScreenShare(),
         onToggleHand: () => (isRaised ? lowerLocalHand() : raiseLocalHand()),
         onToggleFullscreen: toggleFullscreen,
+        onTogglePanel: () => setPanelOpen(!panelOpen),
         onSetLayout: setMode,
+        onLeave: onLeaveClick,
     });
     useEscapeLayer(active, collapse);
 
@@ -84,20 +100,6 @@ const ExpandedView: React.FC = () => {
         opacity: chrome.visible ? 1 : 0,
         pointerEvents: chrome.visible ? 'auto' : 'none',
         transition: 'opacity 200ms ease',
-    };
-
-    const onLeaveClick = () => {
-        // Only the room owner can end for everyone; the server end-endpoint
-        // authorizes the meeting creator, not mid-call moderators. DM owners end
-        // outright -- "leave just for me" would strand an empty room in KV until
-        // the reaper, blocking re-rings. Mirrors the mini-bar hangup.
-        if (isRoomOwner && isDM) {
-            endActiveMeeting();
-        } else if (isRoomOwner) {
-            setShowLeavePrompt(true);
-        } else {
-            leaveActiveConference();
-        }
     };
 
     return (
@@ -233,6 +235,7 @@ const ExpandedView: React.FC = () => {
                 >
                     <ControlsBar
                         showExpand={false}
+                        shortcuts={CALL_SHORTCUTS}
                         onLeave={onLeaveClick}
                         onMinimize={collapse}
                     />

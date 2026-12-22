@@ -325,16 +325,33 @@ describe('ExpandedView', () => {
             expect(store.dispatch).not.toHaveBeenCalledWith(setExpanded(false));
         });
 
-        it('toggles the microphone on M', () => {
+        it('toggles the microphone on Ctrl/Cmd+Shift+Space', () => {
             renderExpanded({});
-            fireEvent.keyDown(window, {key: 'm'});
+            fireEvent.keyDown(window, {key: ' ', ctrlKey: true, shiftKey: true});
             expect(toggleMic).toHaveBeenCalled();
         });
 
-        it('switches to the grid layout on 2', () => {
-            renderExpanded({order: ['p1'], byId: {p1: {id: 'p1', displayName: 'Anna'}}});
+        it('ignores bare single-key shortcuts', () => {
+            renderExpanded({});
+            fireEvent.keyDown(window, {key: 'm'});
             fireEvent.keyDown(window, {key: '2'});
+            expect(toggleMic).not.toHaveBeenCalled();
+            expect(screen.queryByTestId('grid-layout')).not.toBeInTheDocument();
+        });
+
+        it('switches to the grid layout on Ctrl/Cmd+2', () => {
+            renderExpanded({order: ['p1'], byId: {p1: {id: 'p1', displayName: 'Anna'}}});
+            fireEvent.keyDown(window, {key: '2', ctrlKey: true});
             expect(screen.getByTestId('grid-layout')).toBeInTheDocument();
+        });
+
+        it('shows shortcut hints in the control tooltips', () => {
+            renderExpanded({});
+            fireEvent.focus(screen.getByTestId('controls-mic'));
+            const tooltip = screen.getByRole('tooltip');
+            expect(tooltip).toHaveTextContent('Ctrl');
+            expect(tooltip).toHaveTextContent('Shift');
+            expect(tooltip).toHaveTextContent('Space');
         });
 
         it('renders the participant panel when it is open', () => {
@@ -351,7 +368,7 @@ describe('ExpandedView', () => {
 
         it('binds no shortcuts while collapsed', () => {
             renderExpanded({expanded: false});
-            fireEvent.keyDown(window, {key: 'm'});
+            fireEvent.keyDown(window, {key: ' ', ctrlKey: true, shiftKey: true});
             expect(toggleMic).not.toHaveBeenCalled();
         });
 

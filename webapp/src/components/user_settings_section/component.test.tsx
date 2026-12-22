@@ -55,6 +55,21 @@ describe('OpenTalkSettingsSection', () => {
         renderSection('de');
 
         expect(screen.getByRole('checkbox', {name: 'Anrufen stummgeschaltet beitreten'})).toBeInTheDocument();
+        expect(screen.getByRole('checkbox', {name: 'Tastaturkürzel für Anrufe'})).toBeInTheDocument();
+    });
+
+    it('turns the call keyboard shortcuts off and on', () => {
+        renderSection();
+        const box = screen.getByRole('checkbox', {name: 'Call keyboard shortcuts'}) as HTMLInputElement;
+
+        expect(box.checked).toBe(true);
+        fireEvent.click(box);
+        expect(box.checked).toBe(false);
+        expect(localStorage.getItem('opentalk:call-shortcuts:v1')).toBe('false');
+
+        fireEvent.click(box);
+        expect(box.checked).toBe(true);
+        expect(localStorage.getItem('opentalk:call-shortcuts:v1')).toBe('true');
     });
 
     it('renders both device selects with theme form-control values and a matching color scheme', () => {
