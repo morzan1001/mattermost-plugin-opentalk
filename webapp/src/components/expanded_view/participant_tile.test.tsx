@@ -218,6 +218,27 @@ describe('ParticipantTile', () => {
         expect(screen.getByTestId('participant-tile-moderator-p7')).toBeInTheDocument();
     });
 
+    it('renders muted, hand and moderator badges as compass glyphs', () => {
+        const store = makeStore({
+            participants: {byId: {p7: {id: 'p7', displayName: 'Grace Hill', muted: true, handRaised: true, role: 'moderator'}}},
+        });
+        const {container} = render(
+            <Provider store={store}>
+                <ParticipantTile
+                    participantId='p7'
+                    width={128}
+                    height={72}
+                />
+            </Provider>,
+        );
+
+        const muted = screen.getByTestId('participant-tile-muted-p7').querySelector('i');
+        expect(muted).toHaveClass('icon', 'icon-microphone-off', 'icon-16', 'icon--no-spacing');
+        expect(muted).toHaveAttribute('aria-hidden', 'true');
+        expect(container.querySelector('i.icon-hand-right')).not.toBeNull();
+        expect(screen.getByTestId('participant-tile-moderator-p7').querySelector('i')).toHaveClass('icon-crown-outline');
+    });
+
     it('shows a crown badge when isHost is true, regardless of role', () => {
         const store = makeStore({
             participants: {byId: {p8: {id: 'p8', displayName: 'Hank Irving', isHost: true}}},
@@ -282,6 +303,38 @@ describe('ParticipantTile', () => {
             </Provider>,
         );
         expect(screen.queryByTestId('participant-menu-trigger-p11')).not.toBeInTheDocument();
+    });
+
+    it('renders the compass pin glyph and the local pin-off fallback', () => {
+        const unpinned = makeStore({participants: {byId: {p1: {id: 'p1', displayName: 'Anna'}}, order: ['p1']}});
+        const {unmount} = render(
+            <Provider store={unpinned}>
+                <ParticipantTile
+                    participantId='p1'
+                    width={320}
+                    height={180}
+                />
+            </Provider>,
+        );
+        expect(screen.getByTestId('participant-tile-pin-p1').querySelector('i')).toHaveClass('icon', 'icon-pin');
+        unmount();
+
+        const pinned = makeStore({
+            participants: {byId: {p1: {id: 'p1', displayName: 'Anna'}}, order: ['p1']},
+            session: {pinnedParticipantId: 'p1'},
+        });
+        render(
+            <Provider store={pinned}>
+                <ParticipantTile
+                    participantId='p1'
+                    width={320}
+                    height={180}
+                />
+            </Provider>,
+        );
+        const button = screen.getByTestId('participant-tile-pin-p1');
+        expect(button.querySelector('i')).toBeNull();
+        expect(button.querySelector('svg')).toHaveAttribute('aria-hidden', 'true');
     });
 
     it('pins an unpinned participant', () => {

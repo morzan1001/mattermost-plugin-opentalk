@@ -22,8 +22,8 @@ import {setExpanded} from '../../store/slice_session';
 import {useT} from '../../util/i18n';
 import {selectIsExpanded, selectIsHost, selectIsRoomOwner, selectLocalParticipantId, selectSessionStatus, selectParticipantOrder, selectParticipantsById, selectSessionChannelType} from '../../util/selectors';
 import {ControlsBar} from '../controls_bar/component';
-import {HandIcon} from '../icons';
 import {LeaveCallModal} from '../leave_call_modal';
+import {Icon} from '../ui/icon';
 
 const ExpandedView: React.FC = () => {
     const t = useT();
@@ -146,7 +146,10 @@ const ExpandedView: React.FC = () => {
                         }}
                         {...chrome.holdProps}
                     >
-                        <HandIcon/>
+                        <Icon
+                            name='hand-right'
+                            size={16}
+                        />
                         <span style={{color: '#00B59C', fontWeight: 600, marginRight: 6}}>{t({de: 'Wartereihe:', en: 'Queue:'})}</span>
                         <div style={{display: 'flex', flexWrap: 'wrap', gap: 6}}>
                             {raisedParticipants.map((p) => {

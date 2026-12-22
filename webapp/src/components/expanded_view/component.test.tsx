@@ -219,6 +219,8 @@ describe('ExpandedView', () => {
             );
             expect(screen.getByTestId('raised-hand-chip-p1')).toBeInTheDocument();
             expect(screen.getByTestId('raised-hand-chip-p2')).toBeInTheDocument();
+            const queueIcon = screen.getByTestId('raised-hand-chip-p1').closest('div')?.parentElement?.querySelector('i.icon-hand-right');
+            expect(queueIcon).toHaveAttribute('aria-hidden', 'true');
         });
 
         it('host chips are clickable and call resetHand with that participant\'s id', () => {

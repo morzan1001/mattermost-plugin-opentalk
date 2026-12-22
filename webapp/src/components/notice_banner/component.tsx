@@ -6,6 +6,7 @@ import {startConnectFlow} from '../../client/connect';
 import {noticeCleared} from '../../store/slice_notice';
 import {useT} from '../../util/i18n';
 import {selectConnectMethod, selectNotice} from '../../util/selectors';
+import {Icon} from '../ui/icon';
 
 // Persistent root component: surfaces transient plugin notices (join failures,
 // create errors) that would otherwise be swallowed when the widget tears down
@@ -88,7 +89,10 @@ const NoticeBanner: React.FC = () => {
                     marginLeft: 4,
                 }}
             >
-                {'×'}
+                <Icon
+                    name='close'
+                    size={16}
+                />
             </button>
         </div>
     );

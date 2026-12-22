@@ -5,7 +5,7 @@ import {useStore, useSelector} from 'react-redux';
 import {startConferenceConnection} from '../../conference/controller';
 import {useT} from '../../util/i18n';
 import {selectCurrentDisplayName, selectSessionStatus} from '../../util/selectors';
-import {OpenTalkLogoIcon, VideoIcon} from '../icons';
+import {Icon} from '../ui/icon';
 
 interface PostProps {
     room_id: string;
@@ -234,7 +234,10 @@ const PostTypeMeeting: React.FC<Props> = ({post}) => {
             <div style={innerStyle}>
                 <div style={headerStyle}>
                     <span style={logoBadgeStyle}>
-                        <OpenTalkLogoIcon size={20}/>
+                        <Icon
+                            name='video-outline'
+                            size={16}
+                        />
                     </span>
                     <div style={{display: 'flex', flexDirection: 'column', lineHeight: 1.25, minWidth: 0}}>
                         <span style={{fontSize: 14, fontWeight: 600}}>{t({de: 'OpenTalk-Meeting', en: 'OpenTalk meeting'})}</span>
@@ -275,7 +278,10 @@ const PostTypeMeeting: React.FC<Props> = ({post}) => {
                             disabled={inMeetingAlready}
                             title={inMeetingAlready ? t({de: 'Du bist bereits in einem Meeting', en: 'You are already in a meeting'}) : t({de: 'Meeting beitreten', en: 'Join meeting'})}
                         >
-                            <VideoIcon/>
+                            <Icon
+                                name='video-outline'
+                                size={16}
+                            />
                             <span>{inMeetingAlready ? t({de: 'Bereits im Meeting', en: 'Already in meeting'}) : t({de: 'Meeting beitreten', en: 'Join meeting'})}</span>
                         </button>
                     )}

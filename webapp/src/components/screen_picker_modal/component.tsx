@@ -7,6 +7,7 @@ import {subscribeScreenPicker, resolveScreenPicker} from '../../conference/livek
 import {useEscapeLayer} from '../../hooks/use_escape_layer';
 import {useOverlayRoot} from '../../hooks/use_overlay_root';
 import {useT} from '../../util/i18n';
+import {Icon} from '../ui/icon';
 
 const ScreenPickerModal: React.FC = () => {
     const [open, setOpen] = useState(false);
@@ -74,7 +75,10 @@ const ScreenPickerModal: React.FC = () => {
                         title={t({de: 'Schließen', en: 'Close'})}
                         aria-label={t({de: 'Schließen', en: 'Close'})}
                     >
-                        {'×'}
+                        <Icon
+                            name='close'
+                            size={16}
+                        />
                     </button>
                 </div>
                 {sources.length === 0 ? (

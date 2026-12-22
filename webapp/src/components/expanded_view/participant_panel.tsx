@@ -8,8 +8,8 @@ import {setPinnedParticipant} from '../../store/slice_session';
 import {useT} from '../../util/i18n';
 import {initialsOf} from '../../util/initials';
 import {selectIsHost, selectIsSpeaking, selectLocalParticipantId, selectParticipantOrder, selectParticipantsById, selectPinnedParticipantId, selectRaiseHandsEnabled} from '../../util/selectors';
-import {CrownIcon, HandIcon, MicOffIcon} from '../icons';
 import {ParticipantMenu} from '../participant_menu/component';
+import {Icon} from '../ui/icon';
 
 const badgeStyle: React.CSSProperties = {display: 'flex', lineHeight: 0, opacity: 0.85};
 
@@ -91,7 +91,10 @@ const ParticipantRow: React.FC<{participantId: string}> = ({participantId}) => {
                         data-testid={`participant-row-muted-${participantId}`}
                         style={badgeStyle}
                     >
-                        <MicOffIcon size={14}/>
+                        <Icon
+                            name='microphone-off'
+                            size={12}
+                        />
                     </span>
                 )}
                 {handRaised && (
@@ -99,7 +102,10 @@ const ParticipantRow: React.FC<{participantId: string}> = ({participantId}) => {
                         data-testid={`participant-row-hand-${participantId}`}
                         style={badgeStyle}
                     >
-                        <HandIcon size={14}/>
+                        <Icon
+                            name='hand-right'
+                            size={12}
+                        />
                     </span>
                 )}
                 {isModerator && (
@@ -107,7 +113,10 @@ const ParticipantRow: React.FC<{participantId: string}> = ({participantId}) => {
                         data-testid={`participant-row-moderator-${participantId}`}
                         style={badgeStyle}
                     >
-                        <CrownIcon size={14}/>
+                        <Icon
+                            name='crown-outline'
+                            size={12}
+                        />
                     </span>
                 )}
             </button>

@@ -14,8 +14,8 @@ import {setMinimized} from '../../store/slice_session';
 import {useT} from '../../util/i18n';
 import {selectSessionChannelType, selectIsRoomOwner, selectIsMinimized, selectLocalParticipantId, selectSession, selectParticipantOrder} from '../../util/selectors';
 import {ControlsBar, dangerButtonStyle} from '../controls_bar/component';
-import {HangupIcon} from '../icons';
 import {LeaveCallModal} from '../leave_call_modal';
+import {Icon} from '../ui/icon';
 
 const MeetingMiniBar: React.FC = () => {
     const dispatch = useDispatch();
@@ -203,7 +203,10 @@ const MeetingMiniBar: React.FC = () => {
                                 aria-label={t({de: 'Beitritt abbrechen', en: 'Cancel joining'})}
                                 style={dangerButtonStyle}
                             >
-                                <HangupIcon/>
+                                <Icon
+                                    name='phone-hangup'
+                                    size={16}
+                                />
                             </button>
                         </>
                     )}
@@ -223,7 +226,10 @@ const MeetingMiniBar: React.FC = () => {
                                 aria-label={t({de: 'Warteraum verlassen', en: 'Leave the waiting room'})}
                                 style={dangerButtonStyle}
                             >
-                                <HangupIcon/>
+                                <Icon
+                                    name='phone-hangup'
+                                    size={16}
+                                />
                             </button>
                         </>
                     )}

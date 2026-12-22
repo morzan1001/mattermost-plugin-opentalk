@@ -10,8 +10,9 @@ import {setPinnedParticipant} from '../../store/slice_session';
 import {useT} from '../../util/i18n';
 import {initialsOf} from '../../util/initials';
 import {selectIsSpeaking, selectParticipantsById, selectPinnedParticipantId, selectTracksPerParticipant} from '../../util/selectors';
-import {CrownIcon, HandIcon, MicOffIcon, PinIcon, PinOffIcon} from '../icons';
 import {ParticipantMenu} from '../participant_menu/component';
+import {Icon} from '../ui/icon';
+import {PinOffIcon} from '../ui/local_icon';
 
 const VideoTileInner: React.FC<{trackId: string; participantId: string}> = ({trackId, participantId}) => {
     const elRef = useRef<HTMLVideoElement | null>(null);
@@ -134,14 +135,20 @@ export const ParticipantTile: React.FC<ParticipantTileProps> = ({participantId, 
                             data-testid={`participant-tile-muted-${participantId}`}
                             style={{display: 'flex', padding: 5, borderRadius: 4, background: 'rgba(227,53,76,0.85)', color: 'white', lineHeight: 0}}
                         >
-                            <MicOffIcon/>
+                            <Icon
+                                name='microphone-off'
+                                size={16}
+                            />
                         </span>
                     )}
                     {handRaised && (
                         <span
                             style={{display: 'flex', padding: 5, borderRadius: 4, background: 'rgba(0,181,156,0.85)', color: 'white', lineHeight: 0}}
                         >
-                            <HandIcon size={18}/>
+                            <Icon
+                                name='hand-right'
+                                size={16}
+                            />
                         </span>
                     )}
                     {isModerator && (
@@ -149,7 +156,10 @@ export const ParticipantTile: React.FC<ParticipantTileProps> = ({participantId, 
                             data-testid={`participant-tile-moderator-${participantId}`}
                             style={{display: 'flex', padding: 5, borderRadius: 4, background: 'rgba(255,184,0,0.85)', color: 'white', lineHeight: 0}}
                         >
-                            <CrownIcon size={18}/>
+                            <Icon
+                                name='crown-outline'
+                                size={16}
+                            />
                         </span>
                     )}
                 </div>
@@ -175,7 +185,14 @@ export const ParticipantTile: React.FC<ParticipantTileProps> = ({participantId, 
                     lineHeight: 0,
                 }}
             >
-                {isPinned ? <PinOffIcon size={16}/> : <PinIcon size={16}/>}
+                {isPinned ? (
+                    <PinOffIcon/>
+                ) : (
+                    <Icon
+                        name='pin'
+                        size={12}
+                    />
+                )}
             </button>
             {showLabel && <span style={labelStyle}>{displayName || participantId.slice(0, 8)}</span>}
         </div>

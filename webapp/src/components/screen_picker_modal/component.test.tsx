@@ -81,6 +81,9 @@ describe('ScreenPickerModal', () => {
         expect(screen.getByTestId('screen-picker-modal')).toBeTruthy();
         expect(screen.getByTestId('screen-picker-tile-screen:0:0')).toBeTruthy();
         expect(screen.getByTestId('screen-picker-tile-window:1:0')).toBeTruthy();
+        const close = screen.getByLabelText('Close');
+        expect(close.querySelector('i')).toHaveClass('icon', 'icon-close');
+        expect(close.querySelector('i')).toHaveAttribute('aria-hidden', 'true');
     });
 
     it('clicking a tile calls resolveScreenPicker with the source id', () => {

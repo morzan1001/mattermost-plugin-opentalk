@@ -74,6 +74,16 @@ describe('ExpandedHeader', () => {
         expect(screen.queryByTestId('expanded-header-sharing')).toBeNull();
     });
 
+    it('uses compass glyphs for the panel and fullscreen toggles', () => {
+        const {unmount} = renderHeader({isFullscreen: false});
+        expect(screen.getByTestId('expanded-header-panel-toggle').querySelector('i')).toHaveClass('icon', 'icon-account-multiple-outline', 'icon-20');
+        expect(screen.getByTestId('expanded-header-fullscreen-toggle').querySelector('i')).toHaveClass('icon-arrow-expand-all');
+        unmount();
+
+        renderHeader({isFullscreen: true});
+        expect(screen.getByTestId('expanded-header-fullscreen-toggle').querySelector('i')).toHaveClass('icon-arrow-collapse');
+    });
+
     it('toggles the panel and fullscreen through their buttons', () => {
         const onTogglePanel = jest.fn();
         const onToggleFullscreen = jest.fn();

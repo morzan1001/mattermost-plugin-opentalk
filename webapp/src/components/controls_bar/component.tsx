@@ -18,19 +18,8 @@ import {
     selectParticipantsById,
     selectVideoBlockedByConsent,
 } from '../../util/selectors';
-import {
-    MicIcon,
-    MicOffIcon,
-    MuteAllIcon,
-    VideoIcon,
-    CameraOffIcon,
-    ScreenShareIcon,
-    ScreenShareOffIcon,
-    HandIcon,
-    HangupIcon,
-    MinimizeIcon,
-    ExpandIcon,
-} from '../icons';
+import {Icon} from '../ui/icon';
+import {MuteAllIcon} from '../ui/local_icon';
 
 const baseButtonStyle: React.CSSProperties = {
     display: 'inline-flex',
@@ -164,7 +153,17 @@ export const ControlsBar: React.FC<ControlsBarProps> = ({showExpand, onLeave, on
                 title={micTitle}
                 aria-label={micTitle}
             >
-                {micEnabled ? <MicIcon/> : <MicOffIcon/>}
+                {micEnabled ? (
+                    <Icon
+                        name='microphone'
+                        size={16}
+                    />
+                ) : (
+                    <Icon
+                        name='microphone-off'
+                        size={16}
+                    />
+                )}
             </button>
 
             <button
@@ -176,7 +175,17 @@ export const ControlsBar: React.FC<ControlsBarProps> = ({showExpand, onLeave, on
                 title={camTitle}
                 aria-label={camTitle}
             >
-                {camEnabled ? <VideoIcon/> : <CameraOffIcon/>}
+                {camEnabled ? (
+                    <Icon
+                        name='video-outline'
+                        size={16}
+                    />
+                ) : (
+                    <Icon
+                        name='video-off-outline'
+                        size={16}
+                    />
+                )}
             </button>
 
             <button
@@ -188,7 +197,17 @@ export const ControlsBar: React.FC<ControlsBarProps> = ({showExpand, onLeave, on
                 title={screenTitle}
                 aria-label={screenTitle}
             >
-                {screenShareEnabled ? <ScreenShareOffIcon/> : <ScreenShareIcon/>}
+                {screenShareEnabled ? (
+                    <Icon
+                        name='monitor-off'
+                        size={16}
+                    />
+                ) : (
+                    <Icon
+                        name='monitor-share'
+                        size={16}
+                    />
+                )}
             </button>
 
             <button
@@ -200,7 +219,17 @@ export const ControlsBar: React.FC<ControlsBarProps> = ({showExpand, onLeave, on
                 title={handTitle}
                 aria-label={handTitle}
             >
-                <HandIcon/>
+                {isRaised ? (
+                    <Icon
+                        name='hand-right'
+                        size={16}
+                    />
+                ) : (
+                    <Icon
+                        name='hand-right-outline'
+                        size={16}
+                    />
+                )}
             </button>
 
             {isHost && (
@@ -225,7 +254,10 @@ export const ControlsBar: React.FC<ControlsBarProps> = ({showExpand, onLeave, on
                 title={t({de: 'Minimieren', en: 'Minimize'})}
                 aria-label={t({de: 'Minimieren', en: 'Minimize'})}
             >
-                <MinimizeIcon/>
+                <Icon
+                    name='arrow-collapse'
+                    size={16}
+                />
             </button>
 
             {showExpand && (
@@ -236,7 +268,10 @@ export const ControlsBar: React.FC<ControlsBarProps> = ({showExpand, onLeave, on
                     title={t({de: 'Vollbild', en: 'Full screen'})}
                     aria-label={t({de: 'Vollbild', en: 'Full screen'})}
                 >
-                    <ExpandIcon/>
+                    <Icon
+                        name='arrow-expand'
+                        size={16}
+                    />
                 </button>
             )}
 
@@ -247,7 +282,10 @@ export const ControlsBar: React.FC<ControlsBarProps> = ({showExpand, onLeave, on
                 title={isRoomOwner ? t({de: 'Verlassen / Meeting beenden', en: 'Leave / End meeting'}) : t({de: 'Meeting verlassen', en: 'Leave meeting'})}
                 aria-label={isRoomOwner ? t({de: 'Verlassen oder Meeting beenden', en: 'Leave or end meeting'}) : t({de: 'Meeting verlassen', en: 'Leave meeting'})}
             >
-                <HangupIcon/>
+                <Icon
+                    name='phone-hangup'
+                    size={16}
+                />
             </button>
         </>
     );

@@ -8,7 +8,7 @@ import {useMeetingDuration} from '../../hooks/use_meeting_duration';
 import {useT} from '../../util/i18n';
 import {selectSessionChannelDisplayName, selectJoinedAt, selectParticipantsById, selectScreenSharerId, selectSession} from '../../util/selectors';
 import {mutedButtonStyle} from '../controls_bar/component';
-import {FullscreenExitIcon, FullscreenIcon, PanelIcon} from '../icons';
+import {Icon} from '../ui/icon';
 
 export interface ExpandedHeaderProps {
     mode: LayoutMode;
@@ -74,7 +74,10 @@ export const ExpandedHeader: React.FC<ExpandedHeaderProps> = ({mode, onModeChang
                 title={panelLabel}
                 aria-label={panelLabel}
             >
-                <PanelIcon/>
+                <Icon
+                    name='account-multiple-outline'
+                    size={20}
+                />
             </button>
 
             <button
@@ -85,7 +88,17 @@ export const ExpandedHeader: React.FC<ExpandedHeaderProps> = ({mode, onModeChang
                 title={fullscreenLabel}
                 aria-label={fullscreenLabel}
             >
-                {isFullscreen ? <FullscreenExitIcon/> : <FullscreenIcon/>}
+                {isFullscreen ? (
+                    <Icon
+                        name='arrow-collapse'
+                        size={20}
+                    />
+                ) : (
+                    <Icon
+                        name='arrow-expand-all'
+                        size={20}
+                    />
+                )}
             </button>
         </div>
     );

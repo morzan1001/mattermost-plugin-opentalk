@@ -83,7 +83,10 @@ describe('ParticipantMenu', () => {
                 <ParticipantMenu participantId='p1'/>
             </Provider>,
         );
-        expect(screen.getByTestId('participant-menu-trigger-p1')).toBeInTheDocument();
+        const trigger = screen.getByTestId('participant-menu-trigger-p1');
+        expect(trigger).toBeInTheDocument();
+        expect(trigger.querySelector('i')).toHaveClass('icon', 'icon-dots-horizontal', 'icon-12', 'icon--no-spacing');
+        expect(trigger.querySelector('i')).toHaveAttribute('aria-hidden', 'true');
     });
 
     it('does not show the menu items until the trigger is clicked', () => {

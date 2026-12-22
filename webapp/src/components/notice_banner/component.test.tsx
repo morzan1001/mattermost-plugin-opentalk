@@ -39,6 +39,9 @@ describe('NoticeBanner', () => {
 
         expect(screen.getByText('Failed')).toBeInTheDocument();
         expect(screen.queryByTestId('opentalk-notice-connect')).not.toBeInTheDocument();
+        const dismiss = screen.getByLabelText('Dismiss');
+        expect(dismiss.querySelector('i')).toHaveClass('icon', 'icon-close', 'icon-16', 'icon--no-spacing');
+        expect(dismiss.querySelector('i')).toHaveAttribute('aria-hidden', 'true');
     });
 
     it('opens the OpenTalk connect flow from the reconnect button', () => {

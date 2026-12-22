@@ -196,11 +196,14 @@ describe('ChannelCallToast', () => {
         expect(screen.getByText('Join')).toBeEnabled();
     });
 
-    it('click × dispatches activeMeetingDismissed', () => {
+    it('dismiss button dispatches activeMeetingDismissed', () => {
         const store = makeStore({channelType: 'O'});
         renderToast(store);
 
-        fireEvent.click(screen.getByLabelText('Dismiss notification'));
+        const dismiss = screen.getByLabelText('Dismiss notification');
+        expect(dismiss.querySelector('i')).toHaveClass('icon', 'icon-close');
+        expect(screen.getByTestId('channel-call-toast').querySelector('i.icon-phone-in-talk')).not.toBeNull();
+        fireEvent.click(dismiss);
 
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
         const dispatched = (store as any).dispatchedActions as unknown[];

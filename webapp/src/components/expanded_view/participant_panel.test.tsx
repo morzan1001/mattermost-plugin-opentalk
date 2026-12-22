@@ -63,6 +63,9 @@ describe('ParticipantPanel', () => {
         expect(screen.getByTestId('participant-row-muted-p1')).toBeInTheDocument();
         expect(screen.getByTestId('participant-row-hand-p1')).toBeInTheDocument();
         expect(screen.getByTestId('participant-row-moderator-p1')).toBeInTheDocument();
+        expect(screen.getByTestId('participant-row-muted-p1').querySelector('i')).toHaveClass('icon-microphone-off');
+        expect(screen.getByTestId('participant-row-hand-p1').querySelector('i')).toHaveClass('icon-hand-right');
+        expect(screen.getByTestId('participant-row-moderator-p1').querySelector('i')).toHaveClass('icon-crown-outline');
     });
 
     it('pins the participant when the row is clicked', () => {

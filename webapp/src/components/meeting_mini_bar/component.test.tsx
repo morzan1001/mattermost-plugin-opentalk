@@ -72,7 +72,9 @@ describe('MeetingMiniBar', () => {
         expect(screen.getByTestId('mini-bar-waiting')).toHaveTextContent('Waiting for a moderator to let you in');
         expect(screen.queryByTitle('Mute microphone')).not.toBeInTheDocument();
 
-        fireEvent.click(screen.getByRole('button', {name: 'Leave the waiting room'}));
+        const leave = screen.getByRole('button', {name: 'Leave the waiting room'});
+        expect(leave.querySelector('i')).toHaveClass('icon', 'icon-phone-hangup', 'icon-16', 'icon--no-spacing');
+        fireEvent.click(leave);
         expect(leaveActiveConference).toHaveBeenCalled();
     });
 

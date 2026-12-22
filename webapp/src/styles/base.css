@@ -5,6 +5,7 @@
 }
 
 /* Compass glyphs carry a .2em margin that plugin layout spacing would double. */
+.icon--no-spacing::before,
 :is(.ot-root, .ot-surface, .ot-dialog) .icon::before {
     margin: 0;
 }

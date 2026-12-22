@@ -17,7 +17,7 @@ import {useEscapeLayer} from '../../hooks/use_escape_layer';
 import {useOverlayRoot} from '../../hooks/use_overlay_root';
 import {useT} from '../../util/i18n';
 import {selectIsHost, selectIsRoomOwner, selectLocalParticipantId, selectParticipantsById} from '../../util/selectors';
-import {MoreVerticalIcon} from '../icons';
+import {Icon} from '../ui/icon';
 
 const triggerStyle: React.CSSProperties = {
     position: 'absolute',
@@ -160,7 +160,10 @@ export const ParticipantMenu: React.FC<ParticipantMenuProps> = ({participantId})
                 style={triggerStyle}
                 onClick={toggleMenu}
             >
-                <MoreVerticalIcon size={16}/>
+                <Icon
+                    name='dots-horizontal'
+                    size={12}
+                />
             </button>
             {position && ReactDOM.createPortal(
                 <div

@@ -93,6 +93,43 @@ describe('ControlsBar', () => {
         expect(buttons).toHaveLength(7);
     });
 
+    it('uses compass glyphs with reset spacing and hidden decoration', () => {
+        renderBar(makeStore());
+        const glyph = (testId: string) => screen.getByTestId(testId).querySelector('i');
+
+        expect(glyph('controls-mic')).toHaveClass('icon', 'icon-microphone-off', 'icon-16', 'icon--no-spacing');
+        expect(glyph('controls-cam')).toHaveClass('icon-video-off-outline');
+        expect(glyph('controls-screen')).toHaveClass('icon-monitor-share');
+        expect(glyph('controls-hand')).toHaveClass('icon-hand-right-outline');
+        expect(screen.getByTitle('Minimize').querySelector('i')).toHaveClass('icon-arrow-collapse');
+        expect(screen.getByTitle('Leave meeting').querySelector('i')).toHaveClass('icon-phone-hangup');
+        for (const button of screen.getAllByRole('button')) {
+            expect(button.querySelector('i')).toHaveAttribute('aria-hidden', 'true');
+        }
+    });
+
+    it('switches to the active compass glyphs for toggled controls', () => {
+        const store = makeStore(
+            {micEnabled: true, camEnabled: true, screenShareEnabled: true},
+            {participants: {byId: {me: {id: 'me', displayName: 'Me', handRaised: true}}, order: ['me']}},
+        );
+        render(
+            <Provider store={store}>
+                <ControlsBar
+                    showExpand={true}
+                    onLeave={jest.fn()}
+                    onMinimize={jest.fn()}
+                />
+            </Provider>,
+        );
+
+        expect(screen.getByTestId('controls-mic').querySelector('i')).toHaveClass('icon-microphone');
+        expect(screen.getByTestId('controls-cam').querySelector('i')).toHaveClass('icon-video-outline');
+        expect(screen.getByTestId('controls-screen').querySelector('i')).toHaveClass('icon-monitor-off');
+        expect(screen.getByTestId('controls-hand').querySelector('i')).toHaveClass('icon-hand-right');
+        expect(screen.getByTitle('Full screen').querySelector('i')).toHaveClass('icon-arrow-expand');
+    });
+
     it('clicking Mic calls toggleMic', () => {
         const store = makeStore({micEnabled: false});
         render(

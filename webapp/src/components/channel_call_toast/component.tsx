@@ -6,7 +6,7 @@ import {startConferenceConnection, switchConference} from '../../conference/cont
 import {activeMeetingDismissed, type ActiveMeeting} from '../../store/slice_active_meetings';
 import {useT} from '../../util/i18n';
 import {selectCurrentDisplayName, selectSessionStatus, selectCurrentChannelId, selectCurrentChannelType, selectActiveMeetingsByChannelID, selectChannelID, selectIsExpanded, selectReconnectAttempt, selectRingPromptShown} from '../../util/selectors';
-import {PhoneIcon} from '../icons';
+import {Icon} from '../ui/icon';
 
 const toastStyle: React.CSSProperties = {
     pointerEvents: 'auto',
@@ -103,7 +103,10 @@ const ChannelCallToast: React.FC = () => {
             data-testid='channel-call-toast'
             style={toastStyle}
         >
-            <PhoneIcon/>
+            <Icon
+                name='phone-in-talk'
+                size={16}
+            />
             <span>{`${t({de: 'Meeting läuft · gestartet von', en: 'Meeting running · started by'})} ${meeting.hostName}`}</span>
             <button
                 type='button'
@@ -121,7 +124,10 @@ const ChannelCallToast: React.FC = () => {
                 title={t({de: 'Hinweis ausblenden', en: 'Dismiss notification'})}
                 aria-label={t({de: 'Hinweis ausblenden', en: 'Dismiss notification'})}
             >
-                {'×'}
+                <Icon
+                    name='close'
+                    size={16}
+                />
             </button>
         </div>
     );

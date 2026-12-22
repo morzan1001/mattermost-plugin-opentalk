@@ -54,10 +54,13 @@ describe('PostTypeMeeting', () => {
     });
 
     it('renders host + join button for STARTED meeting', () => {
-        renderWithStore(basePost);
+        const {container} = renderWithStore(basePost);
         expect(screen.getByText(/alice/)).toBeInTheDocument();
         const join = screen.getByRole('button', {name: /Join meeting/i});
         expect(join).toBeInTheDocument();
+        expect(join.querySelector('i')).toHaveClass('icon', 'icon-video-outline');
+        expect(container.querySelectorAll('i.icon-video-outline')).toHaveLength(2);
+        expect(container.querySelector('svg')).toBeNull();
     });
 
     it('calls startConferenceConnection when JOIN clicked', () => {
