@@ -26,7 +26,7 @@ const pluginID = "com.github.morzan1001.mattermost-plugin-opentalk"
 const (
 	botUsername    = "opentalk-bot"
 	botDisplayName = "OpenTalk Bot"
-	botDescription = "Posts about OpenTalk meetings created from Mattermost."
+	botDescription = "Posts about OpenTalk calls created from Mattermost."
 )
 
 type Plugin struct {
@@ -68,7 +68,7 @@ func (p *Plugin) OnActivate() error {
 	if err := p.API.RegisterCommand(&model.Command{
 		Trigger:          command.Trigger,
 		AutoComplete:     true,
-		AutoCompleteDesc: "OpenTalk plugin commands",
+		AutoCompleteDesc: i18n.T(serverLocale, i18n.Translatable{DE: "OpenTalk-Plugin-Befehle", EN: "OpenTalk plugin commands"}),
 		AutoCompleteHint: "[connect|disconnect|info|start|dial-in|end|join|help]",
 		AutocompleteData: command.AutocompleteData(serverLocale),
 	}); err != nil {

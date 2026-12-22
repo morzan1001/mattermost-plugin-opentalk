@@ -25,7 +25,7 @@ func TestBuildMeetingPost_Initial(t *testing.T) {
 	post := BuildMeetingPost(am, "https://opentalk.example", "alice", "Alice Tester", "", false)
 	assert.Equal(t, MeetingPostType, post.Type)
 	assert.Equal(t, "ch-1", post.ChannelId)
-	assert.Equal(t, "OpenTalk meeting", post.Message)
+	assert.Equal(t, "OpenTalk call", post.Message)
 	assert.Equal(t, "room-1", post.GetProp("room_id"))
 	assert.Equal(t, "host-uid", post.GetProp("host_user_id"))
 	assert.Equal(t, "alice", post.GetProp("host_username"))
@@ -42,11 +42,26 @@ func TestBuildMeetingPost_LocaleDE(t *testing.T) {
 		ChannelID: "ch-1",
 		RoomID:    "r",
 	}
-	postDE := BuildMeetingPost(am, "https://o.example", "u", "u", "de", false)
-	assert.Equal(t, "OpenTalk-Meeting", postDE.Message)
+	postDE := BuildMeetingPost(am, "https://o.example", "u", "Alice", "de", false)
+	assert.Equal(t, "OpenTalk-Anruf", postDE.Message)
+	attDE := postDE.Attachments()[0]
+	assert.Equal(t, "OpenTalk-Anruf", attDE.Title)
+	assert.Contains(t, attDE.Text, "Gastgeber: Alice")
+	assert.Contains(t, attDE.Text, "**[Anruf beitreten](https://o.example/room/r)**")
+	assert.Equal(t, "Anruf beenden", attDE.Actions[0].Name)
 
-	postEN := BuildMeetingPost(am, "https://o.example", "u", "u", "en", false)
-	assert.Equal(t, "OpenTalk meeting", postEN.Message)
+	postEN := BuildMeetingPost(am, "https://o.example", "u", "Alice", "en", false)
+	assert.Equal(t, "OpenTalk call", postEN.Message)
+	attEN := postEN.Attachments()[0]
+	assert.Equal(t, "OpenTalk call", attEN.Title)
+	assert.Contains(t, attEN.Text, "Host: Alice")
+	assert.Contains(t, attEN.Text, "**[Join call](https://o.example/room/r)**")
+	assert.Equal(t, "End call", attEN.Actions[0].Name)
+
+	ApplyEndedStatus(postDE, time.Now(), "de")
+	assert.Equal(t, "OpenTalk-Anruf (beendet)", postDE.Attachments()[0].Title)
+	ApplyMissedStatus(postDE, time.Now(), "de")
+	assert.Equal(t, "OpenTalk-Anruf (verpasst)", postDE.Attachments()[0].Title)
 }
 
 func TestBuildMeetingPost_WithoutDialInHasNoDialInProps(t *testing.T) {
@@ -63,7 +78,7 @@ func TestMeetingCardTextHasNoRelativeTimes(t *testing.T) {
 	started := time.Now().Add(-35 * time.Minute)
 	p := BuildMeetingPost(&store.ActiveMeeting{ChannelID: "ch-1", RoomID: "r", CreatedAt: started},
 		"https://o.example", "u", "Alice", "en", true)
-	assert.Equal(t, "Host: Alice\n\n**[Join meeting](https://o.example/room/r)**\n", p.Attachments()[0].Text)
+	assert.Equal(t, "Host: Alice\n\n**[Join call](https://o.example/room/r)**\n", p.Attachments()[0].Text)
 
 	ApplyEndedStatus(p, started.Add(35*time.Minute), "en")
 	assert.Equal(t, "Ended, duration 35m.", p.Attachments()[0].Text)
@@ -126,7 +141,7 @@ func TestBuildMeetingPost_AttachmentSTARTED_Channel(t *testing.T) {
 	assert.Contains(t, att.Text, "https://opentalk.example/room/room-1",
 		"attachment text must include the join URL as a markdown link")
 	assert.Contains(t, att.Text, "[", "join URL must be wrapped in markdown link syntax")
-	assert.Contains(t, att.Text, "Dial-in: +49 30 555 1234 · conference ID 1234567890 · PIN 4242",
+	assert.Contains(t, att.Text, "Dial-in: +49 30 555 1234 · Conference ID 1234567890 · PIN 4242",
 		"mobile shows only the attachment, so it needs everything to dial in")
 
 	require.Len(t, att.Actions, 1, "channel post: only End meeting button, no Decline")

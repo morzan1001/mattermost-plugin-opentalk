@@ -33,7 +33,7 @@
                      "default": ""},
                     {"key": "OpenTalkFrontendURL", "type": "text",
                      "display_name": "Frontend URL",
-                     "help_text": "Base URL of the OpenTalk Web Frontend, used for the meeting links in posts.",
+                     "help_text": "Base URL of the OpenTalk Web Frontend, used for the call links in posts.",
                      "default": ""},
                     {"key": "SignalingURLOverride", "type": "text",
                      "display_name": "Signaling URL override",
@@ -86,15 +86,15 @@
             },
             {
                 "key": "defaults",
-                "title": "Meeting Defaults",
+                "title": "Call defaults",
                 "settings": [
                     {"key": "ShowDialInDetails", "type": "bool",
                      "display_name": "Show dial-in details",
-                     "help_text": "Shows the phone number, conference ID and PIN for dialling into a meeting on its card and in /opentalk dial-in. The controller provides them only when call-in is configured for it ([call_in] in controller.toml) and the host's tariff allows call-in.",
+                     "help_text": "Shows the phone number, conference ID and PIN for dialling into a call on its card and in /opentalk dial-in. The controller provides them only when call-in is configured for it ([call_in] in controller.toml) and the host's tariff allows call-in.",
                      "default": false},
                     {"key": "DefaultWaitingRoom", "type": "bool",
                      "display_name": "Enable waiting room by default",
-                     "help_text": "Off: everyone who joins from Mattermost or with the meeting link enters the meeting directly. On: they wait in the waiting room until a moderator admits them. The host always enters directly.",
+                     "help_text": "Off: everyone who joins from Mattermost or with the call link enters the call directly. On: they wait in the waiting room until a moderator admits them. The host always enters directly.",
                      "default": false}
                 ]
             }

@@ -12,15 +12,15 @@ func (h *Handler) join(args *model.CommandArgs) (*model.CommandResponse, *model.
 	locale := h.LocaleOf(args.UserId)
 
 	am, resp := h.requireActiveMeeting(args.ChannelId, locale, i18n.Translatable{
-		DE: "In diesem Channel läuft kein aktives Meeting. /opentalk start zum Beginnen.",
-		EN: "There is no active meeting in this channel. Use /opentalk start to begin one.",
+		DE: "In diesem Kanal läuft kein Anruf. Mit /opentalk start beginnst du einen.",
+		EN: "There is no active call in this channel. Use /opentalk start to begin one.",
 	})
 	if resp != nil {
 		return resp, nil
 	}
 	url := fmt.Sprintf("%s/room/%s", h.FrontendURL, am.RoomID)
 	return ephemeral(fmt.Sprintf(i18n.T(locale, i18n.Translatable{
-		DE: "[Meeting beitreten](%s)",
-		EN: "[Join meeting](%s)",
+		DE: "[Anruf beitreten](%s)",
+		EN: "[Join call](%s)",
 	}), url)), nil
 }

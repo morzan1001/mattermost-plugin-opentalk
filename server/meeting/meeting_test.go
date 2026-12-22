@@ -31,7 +31,7 @@ func TestCreate_RingsADirectCallAndStartsTheHost(t *testing.T) {
 	require.Len(t, create, 1)
 	assert.Equal(t, "Bearer tok-host", create[0].auth)
 	assert.Equal(t, "direct_access", create[0].body["guest_access"])
-	assert.Equal(t, "Mattermost meeting", create[0].body["title"])
+	assert.Equal(t, "Mattermost call", create[0].body["title"])
 	start := e.ctl.callsTo(http.MethodPost, "/v1/rooms/"+roomID+"/start")
 	require.Len(t, start, 1)
 	assert.Equal(t, "Bearer tok-host", start[0].auth, "the host starts its own room and so becomes moderator")

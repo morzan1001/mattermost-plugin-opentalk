@@ -151,14 +151,14 @@ func (h *Handlers) MeetingsEnd(w nethttp.ResponseWriter, r *nethttp.Request) {
 }
 
 var (
-	replyNoLongerActive = i18n.Translatable{DE: "Dieses Meeting ist nicht mehr aktiv.", EN: "This meeting is no longer active."}
-	replyOnlyHostEnds   = i18n.Translatable{DE: "Nur der Host kann dieses Meeting beenden.", EN: "Only the host can end this meeting."}
-	replyEnded          = i18n.Translatable{DE: "Meeting beendet.", EN: "Meeting ended."}
+	replyNoLongerActive = i18n.Translatable{DE: "Dieser Anruf ist nicht mehr aktiv.", EN: "This call is no longer active."}
+	replyOnlyHostEnds   = i18n.Translatable{DE: "Nur der Gastgeber kann diesen Anruf beenden.", EN: "Only the host can end this call."}
+	replyEnded          = i18n.Translatable{DE: "Anruf beendet.", EN: "Call ended."}
 	replyEndedHereOnly  = i18n.Translatable{
-		DE: "Das Meeting ist in Mattermost beendet, in OpenTalk ist das Beenden aber fehlgeschlagen: Wer noch im OpenTalk-Raum ist, bleibt verbunden.",
-		EN: "The meeting has ended in Mattermost, but ending it in OpenTalk failed: anyone still in the OpenTalk room stays connected.",
+		DE: "Der Anruf ist in Mattermost beendet, in OpenTalk ist das Beenden aber fehlgeschlagen: Wer noch im OpenTalk-Raum ist, bleibt verbunden.",
+		EN: "The call has ended in Mattermost, but ending it in OpenTalk failed: anyone still in the OpenTalk room stays connected.",
 	}
-	replyYouAreHost = i18n.Translatable{DE: "Du bist der Host dieses Meetings.", EN: "You are the host of this meeting."}
+	replyYouAreHost = i18n.Translatable{DE: "Du bist der Gastgeber dieses Anrufs.", EN: "You are the host of this call."}
 	replyDeclined   = i18n.Translatable{DE: "Anruf abgelehnt.", EN: "Call declined."}
 )
 

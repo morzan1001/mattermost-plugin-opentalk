@@ -312,9 +312,9 @@ func TestMeetingsPostActionEnd_Replies(t *testing.T) {
 		err  error
 		text string
 	}{
-		{"not the host", meeting.ErrNotHost, "Only the host can end this meeting."},
-		{"card not updated", nil, "Meeting ended."},
-		{"OpenTalk not told", notTold(errors.New("timeout")), "The meeting has ended in Mattermost, but ending it in OpenTalk failed: " +
+		{"not the host", meeting.ErrNotHost, "Only the host can end this call."},
+		{"card not updated", nil, "Call ended."},
+		{"OpenTalk not told", notTold(errors.New("timeout")), "The call has ended in Mattermost, but ending it in OpenTalk failed: " +
 			"anyone still in the OpenTalk room stays connected."},
 	}
 	for _, tc := range cases {
@@ -351,7 +351,7 @@ func TestMeetingsPostAction_StaleCardsComeFromTheCardLookup(t *testing.T) {
 
 			assert.Equal(t, []string{"ch-1", "post-1", "u1"}, asked)
 			assert.Equal(t, current.Id, resp.Update.Id)
-			assert.Equal(t, "This meeting is no longer active.", resp.EphemeralText)
+			assert.Equal(t, "This call is no longer active.", resp.EphemeralText)
 		})
 	}
 }
@@ -387,7 +387,7 @@ func TestMeetingsPostActionDismiss(t *testing.T) {
 	}{
 		{"declined", meeting.Declined, nil, "Call declined."},
 		{"missed", meeting.Missed, missed, ""},
-		{"host", meeting.HostDeclined, nil, "You are the host of this meeting."},
+		{"host", meeting.HostDeclined, nil, "You are the host of this call."},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -414,14 +414,19 @@ func TestMeetingsPostAction_RepliesInTheUsersLanguage(t *testing.T) {
 	}{
 		{"/api/v1/meetings/post-action/end", &stubMeetings{
 			endByHost: func(string, string, string) (*model.Post, error) { return nil, meeting.ErrNotHost },
-		}, "Nur der Host kann dieses Meeting beenden."},
+		}, "Nur der Gastgeber kann diesen Anruf beenden."},
 		{"/api/v1/meetings/post-action/end", &stubMeetings{
 			endByHost: func(string, string, string) (*model.Post, error) { return nil, nil },
-		}, "Meeting beendet."},
+		}, "Anruf beendet."},
 		{"/api/v1/meetings/post-action/end", &stubMeetings{
 			endByHost: func(string, string, string) (*model.Post, error) { return nil, meeting.ErrNoMeeting },
 			card:      func(string, string, string) *model.Post { return nil },
-		}, "Dieses Meeting ist nicht mehr aktiv."},
+		}, "Dieser Anruf ist nicht mehr aktiv."},
+		{"/api/v1/meetings/post-action/end", &stubMeetings{
+			endByHost: func(string, string, string) (*model.Post, error) {
+				return nil, notTold(errors.New("timeout"))
+			},
+		}, "Der Anruf ist in Mattermost beendet, in OpenTalk ist das Beenden aber fehlgeschlagen: Wer noch im OpenTalk-Raum ist, bleibt verbunden."},
 		{"/api/v1/meetings/post-action/dismiss", &stubMeetings{
 			dismiss: func(string, string, string) (meeting.Dismissal, *model.Post, error) {
 				return meeting.Declined, nil, nil
@@ -431,7 +436,7 @@ func TestMeetingsPostAction_RepliesInTheUsersLanguage(t *testing.T) {
 			dismiss: func(string, string, string) (meeting.Dismissal, *model.Post, error) {
 				return meeting.HostDeclined, nil, nil
 			},
-		}, "Du bist der Host dieses Meetings."},
+		}, "Du bist der Gastgeber dieses Anrufs."},
 	}
 	for _, tc := range cases {
 		t.Run(tc.text, func(t *testing.T) {

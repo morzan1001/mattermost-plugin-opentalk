@@ -121,7 +121,7 @@ func (s *Service) Create(ctx context.Context, channelID, hostID, deviceSecret st
 	err = s.Connections.WithAccessToken(ctx, hostID, func(token string) error {
 		var cErr error
 		event, cErr = s.OpenTalk.CreateEvent(token, opentalk.CreateEventRequest{
-			Title:       i18n.T(host.Locale, i18n.Translatable{DE: "Mattermost-Meeting", EN: "Mattermost meeting"}),
+			Title:       i18n.T(host.Locale, i18n.Translatable{DE: "Mattermost-Anruf", EN: "Mattermost call"}),
 			GuestAccess: guestAccess,
 		})
 		return cErr

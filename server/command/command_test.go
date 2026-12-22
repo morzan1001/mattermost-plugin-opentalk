@@ -88,6 +88,21 @@ func TestExecute_UnknownSubcommand(t *testing.T) {
 	h := newHandler(api)
 	resp, _ := h.Execute(mkArgs("u1", "/opentalk wiggle"))
 	assert.Contains(t, resp.Text, "Unknown subcommand")
+
+	h.LocaleOf = func(string) string { return "de" }
+	resp, _ = h.Execute(mkArgs("u1", "/opentalk wiggle"))
+	assert.Contains(t, resp.Text, "Unbekannter Unterbefehl: wiggle. /opentalk help zeigt die Hilfe.")
+}
+
+func TestStatus_IsAnAliasOfInfo(t *testing.T) {
+	for _, command := range []string{"/opentalk info", "/opentalk status"} {
+		api := &plugintest.API{}
+		api.On("KVGet", mock.AnythingOfType("string")).Return([]byte(nil), nil)
+		h := newHandler(api)
+		resp, _ := h.Execute(mkArgs("u1", command))
+		assert.Contains(t, resp.Text, "not connected to OpenTalk", command)
+		assert.Contains(t, resp.Text, "link your account", command)
+	}
 }
 
 func TestConnect_ReturnsLinkWhenNotConnected(t *testing.T) {
@@ -167,4 +182,27 @@ func TestAutocomplete_HasAllSubcommands(t *testing.T) {
 	}
 	sort.Strings(names)
 	assert.Equal(t, "connect,dial-in,disconnect,end,help,info,join,start", strings.Join(names, ","))
+}
+
+func TestAutocomplete_UsesCallWordingAndExplainsFallback(t *testing.T) {
+	en := AutocompleteData("en")
+	for _, sc := range en.SubCommands {
+		switch sc.Trigger {
+		case "info":
+			assert.Contains(t, sc.HelpText, "alias: status")
+		case "join":
+			assert.Contains(t, sc.HelpText, "browser")
+			assert.Contains(t, sc.HelpText, "fallback")
+		}
+		assert.NotContains(t, sc.HelpText, "meeting", sc.Trigger)
+		assert.NotContains(t, sc.Trigger, "ring")
+	}
+	de := AutocompleteData("de")
+	for _, sc := range de.SubCommands {
+		assert.NotContains(t, sc.HelpText, "Meeting", sc.Trigger)
+		assert.NotContains(t, sc.HelpText, "Channel", sc.Trigger)
+		if sc.Trigger == "start" {
+			assert.Equal(t, "Starte einen OpenTalk-Anruf im aktuellen Kanal", sc.HelpText)
+		}
+	}
 }

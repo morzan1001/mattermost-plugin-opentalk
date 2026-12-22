@@ -61,7 +61,26 @@ func TestHelp_IncludesMobileSection(t *testing.T) {
 		"German mobile section must mention that the call opens in the browser")
 
 	enOut := buildHelp("en")
-	assert.Contains(t, enOut, "Mobile")
+	assert.Contains(t, enOut, "On mobile")
 	assert.Contains(t, enOut, "browser",
 		"English mobile section must mention that the call opens in the browser")
+}
+
+func TestBuildHelp_CallWordingStatusAliasAndFallback(t *testing.T) {
+	de := buildHelp("de")
+	assert.Contains(t, de, "**OpenTalk-Plugin – Befehle**")
+	assert.Contains(t, de, "Kanal")
+	assert.Contains(t, de, "Gastgeber")
+	assert.Contains(t, de, "/opentalk status")
+	assert.Contains(t, de, "Browser-Link als Fallback")
+	assert.Contains(t, de, "*Anruf beenden*")
+	assert.NotContains(t, de, "ring")
+
+	en := buildHelp("en")
+	assert.Contains(t, en, "**OpenTalk plugin – commands**")
+	assert.Contains(t, en, "call")
+	assert.Contains(t, en, "/opentalk status")
+	assert.Contains(t, en, "browser link as a fallback")
+	assert.Contains(t, en, "*End call*")
+	assert.NotContains(t, en, "ring")
 }

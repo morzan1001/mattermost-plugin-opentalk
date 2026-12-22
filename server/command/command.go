@@ -63,7 +63,7 @@ func (h *Handler) Execute(args *model.CommandArgs) (*model.CommandResponse, *mod
 		return h.connect(args)
 	case "disconnect":
 		return h.disconnect(args)
-	case "info":
+	case "info", "status":
 		return h.info(args)
 	case "start":
 		return h.start(args)
@@ -78,7 +78,7 @@ func (h *Handler) Execute(args *model.CommandArgs) (*model.CommandResponse, *mod
 	default:
 		locale := h.LocaleOf(args.UserId)
 		return ephemeral(fmt.Sprintf(i18n.T(locale, i18n.Translatable{
-			DE: "Unbekannter Subcommand: %s. /opentalk help für Hilfe.",
+			DE: "Unbekannter Unterbefehl: %s. /opentalk help zeigt die Hilfe.",
 			EN: "Unknown subcommand: %s. Use /opentalk help for help.",
 		}), sub)), nil
 	}
@@ -86,8 +86,8 @@ func (h *Handler) Execute(args *model.CommandArgs) (*model.CommandResponse, *mod
 
 var (
 	notConnected = i18n.Translatable{
-		DE: "Du bist nicht mit OpenTalk verbunden. /opentalk connect zum Starten.",
-		EN: "You are not connected to OpenTalk. Use /opentalk connect to get started.",
+		DE: "Du bist nicht mit OpenTalk verbunden. Mit /opentalk connect verbindest du dein Konto.",
+		EN: "You are not connected to OpenTalk. Use /opentalk connect to link your account.",
 	}
 	tryAgainLater = i18n.Translatable{
 		DE: "Das hat gerade nicht geklappt. Versuche es bitte noch einmal.",
